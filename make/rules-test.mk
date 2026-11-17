@@ -1669,11 +1669,11 @@ test-runtime-spectral-source: $(TEST_BIN)
 	TEST_RUNNER_GROUP=runtime_spectral $(TEST_BIN)
 
 test: $(APP_TARGET) $(TEST_BIN)
-	./$(TEST_BIN)
+	$(TEST_BIN)
 
 test-ray-tracing-triangle-topology-stability: $(TEST_BIN)
-	@TEST_RUNNER_GROUP=runtime_native_3d_denoise ./$(TEST_BIN)
-	@TEST_RUNNER_GROUP=runtime_disney_v2_topology_stability ./$(TEST_BIN)
+	@TEST_RUNNER_GROUP=runtime_native_3d_denoise $(TEST_BIN)
+	@TEST_RUNNER_GROUP=runtime_disney_v2_topology_stability $(TEST_BIN)
 	@echo "ray tracing triangle topology stability lane passed"
 
 RAY_TRACING_FOLDER_PICKER_TEST_BIN := $(BUILD_DIR)/tests/ray_tracing_folder_picker_test
@@ -1713,13 +1713,13 @@ test-ray-tracing-path-opener: $(RAY_TRACING_PATH_OPENER_TEST_BIN)
 	@echo "ray tracing path opener lane passed"
 
 test-runtime-scene-bridge-contract: $(APP_TARGET) $(TEST_BIN)
-	@TEST_RUNNER_GROUP=runtime_scene_bridge_core ./$(TEST_BIN) || (echo "ray tracing runtime scene bridge core contract test failed."; exit 1)
-	@TEST_RUNNER_GROUP=runtime_scene_bridge_writeback ./$(TEST_BIN) || (echo "ray tracing runtime scene bridge writeback contract test failed."; exit 1)
+	@TEST_RUNNER_GROUP=runtime_scene_bridge_core $(TEST_BIN) || (echo "ray tracing runtime scene bridge core contract test failed."; exit 1)
+	@TEST_RUNNER_GROUP=runtime_scene_bridge_writeback $(TEST_BIN) || (echo "ray tracing runtime scene bridge writeback contract test failed."; exit 1)
 	@echo "ray tracing runtime scene bridge contract lane passed"
 
 test-water-surface-import-contract: $(APP_TARGET) $(TEST_BIN)
-	@TEST_RUNNER_GROUP=fluid_volume_import_3d ./$(TEST_BIN) || (echo "ray tracing water surface import contract test failed."; exit 1)
-	@TEST_RUNNER_GROUP=water_surface_runtime ./$(TEST_BIN) || (echo "ray tracing water surface heightfield builder test failed."; exit 1)
+	@TEST_RUNNER_GROUP=fluid_volume_import_3d $(TEST_BIN) || (echo "ray tracing water surface import contract test failed."; exit 1)
+	@TEST_RUNNER_GROUP=water_surface_runtime $(TEST_BIN) || (echo "ray tracing water surface heightfield builder test failed."; exit 1)
 	@echo "ray tracing water surface import and builder contract lane passed"
 
 PROCEDURAL_SURFACE_DERIVED_ASSET_LOAD_SRCS := \
@@ -2283,7 +2283,7 @@ $(RUNTIME_MESH_ASSET_LOADER_TEST_BIN): $(RUNTIME_MESH_ASSET_LOADER_TEST_SRCS)
 		-o $@ $(RUNTIME_MESH_ASSET_LOADER_TEST_SRCS) $(JSON_LIBS) -lm
 
 test-runtime-mesh-asset-loader: $(APP_TARGET) $(TEST_BIN)
-	@TEST_RUNNER_GROUP=runtime_mesh_asset_loader ./$(TEST_BIN) || (echo "ray tracing runtime mesh asset loader test failed."; exit 1)
+	@TEST_RUNNER_GROUP=runtime_mesh_asset_loader $(TEST_BIN) || (echo "ray tracing runtime mesh asset loader test failed."; exit 1)
 	@echo "ray tracing runtime mesh asset loader lane passed"
 
 RUNTIME_MESH_ASSET_PACK_TEST_BIN := $(BUILD_DIR)/tests/runtime_mesh_asset_pack_test
@@ -2788,7 +2788,7 @@ $(BUILD_DIR)/tests/scene_editor_workspace_app.o: $(SRC_DIR)/app/animation.c
 	$(CC) $(CFLAGS) -Dmain=scene_editor_workspace_unused_app_main -c $< -o $@
 
 $(SCENE_EDITOR_WORKSPACE_VISUAL_BIN): $(BUILD_DIR)/tests/preview_shared_ui_native_test.o $(BUILD_DIR)/tests/scene_editor_workspace_visual_test.o $(BUILD_DIR)/tests/scene_editor_workspace_app.o $(filter-out $(BUILD_DIR)/app/animation.o,$(OBJ))
-	$(CC) $^ -o $@ $(LDFLAGS)
+	$(CC) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS)
 
 .PHONY: scene-editor-workspace-visual-test
 scene-editor-workspace-visual-test: $(SCENE_EDITOR_WORKSPACE_VISUAL_BIN)
@@ -3510,7 +3510,7 @@ test-managed-mesh-assets: $(SMOOTH_MESH_RUNTIME_COMPILE_TOOL_BIN) $(RAY_TRACING_
 
 .PHONY: test-scene-editor-foundation-a
 test-scene-editor-foundation-a: $(TEST_BIN) $(SMOOTH_MESH_RUNTIME_COMPILE_TOOL_BIN) $(RAY_TRACING_RENDER_HEADLESS_BIN)
-	TEST_RUNNER_GROUP=runtime_scene_editor ./$(TEST_BIN)
+	TEST_RUNNER_GROUP=runtime_scene_editor $(TEST_BIN)
 	python3 tests/integration/test_managed_mesh_assets.py
 
 .PHONY: test-smooth-mesh-connectivity capture-smooth-mesh-connectivity-before
@@ -3550,7 +3550,7 @@ test-scene-editor-timeline-view: $(BUILD_DIR)/tests/scene_editor_timeline_view_t
 	@$<
 $(BUILD_DIR)/tests/scene_editor_timeline_view_test: tests/scene_editor_timeline_view_test.c $(BUILD_DIR)/editor/scene_editor_timeline_view.o
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS)
+	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS)
 
 RAY_TRACING_WINDOW_LIFECYCLE_TEST_BIN := $(BUILD_DIR)/tests/ray_tracing_window_lifecycle_contract_test
 RAY_TRACING_WINDOW_LIFECYCLE_TEST_SRCS := \
@@ -3560,7 +3560,7 @@ RAY_TRACING_WINDOW_LIFECYCLE_TEST_SRCS := \
 	$(KIT_UI_DIR)/src/kit_ui_window_sdl.c
 $(RAY_TRACING_WINDOW_LIFECYCLE_TEST_BIN): $(RAY_TRACING_WINDOW_LIFECYCLE_TEST_SRCS)
 	@mkdir -p $(dir $@)
-	$(CC) $(filter-out -include $(VK_RENDERER_DIR)/include/vk_renderer_sdl.h,$(CFLAGS)) -Werror -o $@ $^ -lm
+	$(CC) $(filter-out -include $(VK_RENDERER_DIR)/include/vk_renderer_sdl.h,$(CFLAGS)) -Werror -o $@ $(filter %.c %.m %.o %.a,$^) -lm
 .PHONY: test-ray-tracing-window-lifecycle-contract
 test-ray-tracing-window-lifecycle-contract: $(RAY_TRACING_WINDOW_LIFECYCLE_TEST_BIN)
 	@$<
@@ -3574,7 +3574,7 @@ MENU_SHARED_CONTROLS_TEST_SRCS := $(TEST_DIR)/menu_shared_controls_contract_test
 	$(KIT_UI_DIR)/src/kit_ui_window_sdl.c
 $(MENU_SHARED_CONTROLS_TEST_BIN): $(MENU_SHARED_CONTROLS_TEST_SRCS)
 	@mkdir -p $(dir $@)
-	$(CC) $(filter-out -include $(VK_RENDERER_DIR)/include/vk_renderer_sdl.h,$(CFLAGS)) -Werror -o $@ $^ $(SDL_LIBS) -lm
+	$(CC) $(filter-out -include $(VK_RENDERER_DIR)/include/vk_renderer_sdl.h,$(CFLAGS)) -Werror -o $@ $(filter %.c %.m %.o %.a,$^) $(SDL_LIBS) -lm
 .PHONY: test-menu-shared-controls-contract
 test-menu-shared-controls-contract: $(MENU_SHARED_CONTROLS_TEST_BIN)
 	@$<
@@ -3582,7 +3582,7 @@ test-menu-shared-controls-contract: $(MENU_SHARED_CONTROLS_TEST_BIN)
 PREVIEW_SHARED_CONTROLS_TEST_BIN := $(BUILD_DIR)/tests/preview_shared_controls_contract_test
 $(PREVIEW_SHARED_CONTROLS_TEST_BIN): $(TEST_DIR)/preview_shared_controls_contract_test.c $(SRC_DIR)/app/preview_shared_controls.c $(KIT_UI_DIR)/src/kit_ui_interaction.c $(KIT_UI_DIR)/src/kit_ui_interaction_sdl.c $(KIT_UI_DIR)/src/kit_ui_surface.c
 	@mkdir -p $(dir $@)
-	$(CC) $(filter-out -include $(VK_RENDERER_DIR)/include/vk_renderer_sdl.h,$(CFLAGS)) -Werror -o $@ $^ $(SDL_LIBS) -lm
+	$(CC) $(filter-out -include $(VK_RENDERER_DIR)/include/vk_renderer_sdl.h,$(CFLAGS)) -Werror -o $@ $(filter %.c %.m %.o %.a,$^) $(SDL_LIBS) -lm
 .PHONY: test-preview-shared-controls-contract
 test-preview-shared-controls-contract: $(PREVIEW_SHARED_CONTROLS_TEST_BIN)
 	@$<
@@ -3603,7 +3603,7 @@ $(BUILD_DIR)/tests/test_spectral_reconstruction.o: $(TEST_DIR)/spectral_mesh_rec
 
 $(BUILD_DIR)/tests/spectral_reconstruction_test: $(BUILD_DIR)/tests/test_spectral_reconstruction.o $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $^ -o $@ $(LDFLAGS)
+	$(CC) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS)
 
 .PHONY: test-headless-spectral-reconstruction
 test-headless-spectral-reconstruction: $(RAY_TRACING_RENDER_HEADLESS_BIN)
@@ -3614,7 +3614,7 @@ test-spectral-sampling: $(BUILD_DIR)/tests/spectral_sampling_test
 	$(BUILD_DIR)/tests/spectral_sampling_test
 $(BUILD_DIR)/tests/spectral_sampling_test: tests/spectral_sampling_test.c $(BUILD_DIR)/render/runtime_spectral_sampling.o $(BUILD_DIR)/render/runtime_camera_pixel_sampling_3d.o
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS) $(LIBS)
+	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS) $(LIBS)
 test-headless-spectral-sampling: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 	python3 tests/integration/test_headless_spectral_sampling.py --cli $(RAY_TRACING_RENDER_HEADLESS_BIN) --output-root $(BUILD_DIR)/spectral-sampling-proof-$$(date +%s)-$$$$
 
@@ -3623,7 +3623,7 @@ test-spectral-convergence: $(BUILD_DIR)/tests/spectral_convergence_test
 	$(BUILD_DIR)/tests/spectral_convergence_test
 $(BUILD_DIR)/tests/spectral_convergence_test: tests/spectral_convergence_test.c $(BUILD_DIR)/render/runtime_spectral_sampling.o $(BUILD_DIR)/render/runtime_spectral_convergence.o
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS) $(LIBS)
+	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS) $(LIBS)
 
 .PHONY: test-headless-spectral-surface-path
 test-headless-spectral-surface-path: $(RAY_TRACING_RENDER_HEADLESS_BIN)
@@ -3640,27 +3640,27 @@ test-headless-spectral-ordinary-glass: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 .PHONY: test-spectral-components
 $(BUILD_DIR)/tests/runtime_spectral_components_test: tests/runtime_spectral_components_test.c $(BUILD_DIR)/render/runtime_spectral_components.o $(BUILD_DIR)/app/ray_tracing_sha256.o
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $^ -o $@
+	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@
 test-spectral-components: $(BUILD_DIR)/tests/runtime_spectral_components_test
 	@$<
 
 .PHONY: test-spectral-path-sampling
 $(BUILD_DIR)/tests/spectral_path_sampling_test: tests/spectral_path_sampling_test.c $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS) $(LIBS)
+	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS) $(LIBS)
 test-spectral-path-sampling: $(BUILD_DIR)/tests/spectral_path_sampling_test
 	@$<
 
 .PHONY: test-spectral-estimator
 $(BUILD_DIR)/tests/spectral_estimator_test: tests/spectral_estimator_test.c $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS) $(LIBS)
+	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS) $(LIBS)
 test-spectral-estimator: $(BUILD_DIR)/tests/spectral_estimator_test
 	@$<
 
 .PHONY: test-spectral-volume-sampling
 $(BUILD_DIR)/tests/spectral_volume_sampling_test: tests/spectral_volume_sampling_test.c $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $^ -o $@ $(LDFLAGS) $(LIBS)
+	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS) $(LIBS)
 test-spectral-volume-sampling: $(BUILD_DIR)/tests/spectral_volume_sampling_test
 	@$<

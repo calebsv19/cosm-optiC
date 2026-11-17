@@ -1,3 +1,4 @@
+#include "test_semantic_equality.h"
 #include "render/runtime_specular_bsdf_3d.h"
 #include "test_runtime_curved_reflection_footprint.h"
 /* The independent oracle reruns the real sampler with the same u/v for the
@@ -29,7 +30,7 @@ static void test_runtime_specular_footprint(void) {
         assert_true("ggx_central_origin_direction_unchanged",!memcmp(&before.origin,&ray.origin,sizeof(Vec3)) &&
             !memcmp(&before.direction,&ray.direction,sizeof(Vec3)));
         RuntimeSpecularBSDF3DSample replay=RuntimeSpecularBSDF3D_Sample(&b,&h,view,.25,u,v);
-        assert_true("ggx_pdf_weight_sample_unchanged",!memcmp(&replay,&saved,sizeof(saved)));
+        assert_true("ggx_pdf_weight_sample_unchanged",test_specular_sample_equal(&replay, &saved));
         assert_close("ggx_neighbor_origin",vec3_length(vec3_sub(ray.originDx,vec3_add(ray.origin,h.pixelDpDx))),0,1e-12);
         assert_true("ggx_bounded",ray.hasDifferentials && ray.hasDifferentialOrigins && ray.footprintTransported && !ray.footprintUnbounded);
         for(int bad=0;bad<12;++bad) {

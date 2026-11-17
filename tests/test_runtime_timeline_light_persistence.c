@@ -15,6 +15,7 @@
 #include "editor/scene_editor_light_timeline_tracks.h"
 #include "editor/scene_editor_runtime_scene_persistence.h"
 #include "test_support.h"
+#include "test_semantic_equality.h"
 
 #include <json-c/json.h>
 #include <math.h>
@@ -364,16 +365,14 @@ static int test_light_timeline_schema_v2_multitrack_contract(void) {
     assert_true("light_v2_reopen_exact",
                 reopened.has_intensity_track &&
                 reopened.timeline.track_count == 2u &&
-                memcmp(&legacy.timeline.tracks[
+                test_timeline_track_equal(&legacy.timeline.tracks[
                            legacy.progress_track_index],
                        &reopened.timeline.tracks[
-                           reopened.progress_track_index],
-                       sizeof(TimelineTrack)) == 0 &&
-                memcmp(&legacy.timeline.tracks[
+                           reopened.progress_track_index]) &&
+                test_timeline_track_equal(&legacy.timeline.tracks[
                            legacy.intensity_track_index],
                        &reopened.timeline.tracks[
-                           reopened.intensity_track_index],
-                       sizeof(TimelineTrack)) == 0);
+                           reopened.intensity_track_index]));
 
     invalid = legacy;
     invalid.timeline.tracks[invalid.intensity_track_index]
@@ -1215,11 +1214,10 @@ static int test_light_timeline_ui_acceptance_roundtrip(void) {
                  before_save.world_speed_per_second, 1e-9);
     assert_true("light_acceptance_roundtrip_intensity_track",
                 reopened.has_intensity_track &&
-                memcmp(&current_before_save.timeline.tracks[
+                test_timeline_track_equal(&current_before_save.timeline.tracks[
                            current_before_save.intensity_track_index],
                        &reopened.timeline.tracks[
-                           reopened.intensity_track_index],
-                       sizeof(TimelineTrack)) == 0);
+                           reopened.intensity_track_index]));
 
     unlink(runtime_path);
     json_object_put(scene);
@@ -1687,9 +1685,8 @@ static int test_light_timeline_cubic_operability_and_validity(void) {
                     wrapper, 1.0, &reopened, diagnostics,
                     sizeof(diagnostics)) == TIMELINE_STATUS_OK);
     assert_true("light_cubic_reopen_exact_track",
-                memcmp(&document.timeline.tracks[0],
-                       &reopened.timeline.tracks[0],
-                       sizeof(TimelineTrack)) == 0);
+                test_timeline_track_equal(&document.timeline.tracks[0],
+                       &reopened.timeline.tracks[0]));
     json_object_put(wrapper);
     {
         json_object* invalid_encoded = NULL;

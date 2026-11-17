@@ -1993,8 +1993,9 @@ static int test_runtime_direct_light_3d_authored_light_motion_contract(void) {
     assert_true("runtime_direct_light_3d_motion_end_visible", end_result.visible);
     assert_true("runtime_direct_light_3d_motion_radiance_changes",
                 fabs(start_result.radiance - end_result.radiance) > 1e-6);
+    FISICS_DIM(length) FISICS_UNIT(meter) const double distance_tolerance = 1e-6;
     assert_true("runtime_direct_light_3d_motion_distance_changes",
-                fabs(start_result.lightDistance - end_result.lightDistance) > 1e-6);
+                fabs(start_result.lightDistance - end_result.lightDistance) > distance_tolerance);
 
     RuntimeScene3D_Free(&scene_start);
     RuntimeScene3D_Free(&scene_end);

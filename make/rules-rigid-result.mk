@@ -24,18 +24,18 @@ DEP += $(RIGID_RESULT_CORE_OBJS:.o=.d)
 rigid-result-consumer-probe: $(BUILD_DIR)/tests/rigid_result_consumer_probe
 $(BUILD_DIR)/tests/rigid_result_consumer_probe: $(BUILD_DIR)/tests/rigid_result_consumer_probe.o $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $(sort $^) -o $@ $(LDFLAGS)
+	$(CC) $(sort $(filter %.c %.m %.o %.a,$^)) -o $@ $(LDFLAGS)
 .PHONY: rigid-result-profile-probe
 .PHONY: rigid-contact-pixel-probe
 rigid-contact-pixel-probe: $(BUILD_DIR)/tests/rigid_contact_pixel_probe
 $(BUILD_DIR)/tests/rigid_contact_pixel_probe: $(BUILD_DIR)/tests/rigid_contact_pixel_probe.o $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $(sort $^) -o $@ $(LDFLAGS)
+	$(CC) $(sort $(filter %.c %.m %.o %.a,$^)) -o $@ $(LDFLAGS)
 
 rigid-result-profile-probe: $(BUILD_DIR)/tests/rigid_result_profile_probe
 $(BUILD_DIR)/tests/rigid_result_profile_probe: tests/rigid_result_profile_probe.c $(RIGID_RESULT_CORE_OBJS) $(BUILD_DIR)/core_scene_compile/core_scene_compile_digest.o $(BUILD_DIR)/timer_hud_external/cJSON.o
 	@mkdir -p $(dir $@)
-	$(CC) $(CSTD) $(CFLAGS) $^ -o $@ $(LDFLAGS)
+	$(CC) $(CSTD) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS)
 # Instrument every new/consumed rigid module and the native integration probe.
 # Existing surrounding renderer objects are reused; this is not a whole-app
 # sanitizer qualification or a numerical solver qualification.
@@ -64,9 +64,9 @@ $(BUILD_DIR)/rigid_asan/tests/%.o: tests/%.c
 .PHONY: rigid-result-consumer-sanitize
 rigid-result-consumer-sanitize: $(BUILD_DIR)/rigid_asan/consumer $(BUILD_DIR)/rigid_asan/profile
 $(BUILD_DIR)/rigid_asan/consumer: $(BUILD_DIR)/rigid_asan/tests/rigid_result_consumer_probe.o $(RIGID_ASAN_CORE) $(RIGID_ASAN_APP) $(filter-out $(RIGID_RESULT_CORE_OBJS) $(RIGID_RESULT_APP_OBJS) $(RIGID_CLOCK_NORMAL_OBJS),$(RAY_TRACING_RENDER_HEADLESS_DEPS))
-	$(CLANG_CC) $(sort $^) -o $@ $(LDFLAGS) $(RIGID_ASAN_FLAGS)
+	$(CLANG_CC) $(sort $(filter %.c %.m %.o %.a,$^)) -o $@ $(LDFLAGS) $(RIGID_ASAN_FLAGS)
 $(BUILD_DIR)/rigid_asan/profile: $(BUILD_DIR)/rigid_asan/tests/rigid_result_profile_probe.o $(RIGID_ASAN_CORE) $(BUILD_DIR)/core_scene_compile/core_scene_compile_digest.o $(BUILD_DIR)/timer_hud_external/cJSON.o
-	$(CLANG_CC) $(sort $^) -o $@ $(LDFLAGS) $(RIGID_ASAN_FLAGS)
+	$(CLANG_CC) $(sort $(filter %.c %.m %.o %.a,$^)) -o $@ $(LDFLAGS) $(RIGID_ASAN_FLAGS)
 
 ifeq ($(RIGID_RESULT_ENABLED),1)
 $(RIGID_ASAN_CORE) $(RIGID_ASAN_APP): | rigid-result-inputs-check
@@ -76,7 +76,7 @@ endif
 rigid-workflow-probe: $(BUILD_DIR)/tests/rigid_workflow_probe
 $(BUILD_DIR)/tests/rigid_workflow_probe: $(BUILD_DIR)/tests/rigid_workflow_probe.o $(TEST_DEPS) $(BUILD_DIR)/tests/test_support.o $(BUILD_DIR)/tests/test_stubs.o $(if $(filter Darwin,$(UNAME_S)),$(BUILD_DIR)/platform/ray_tracing_macos_file_panel.o)
 	@mkdir -p $(dir $@)
-	$(CC) $(sort $^) -o $@ $(LDFLAGS)
+	$(CC) $(sort $(filter %.c %.m %.o %.a,$^)) -o $@ $(LDFLAGS)
 
 .PHONY: rigid-compound-metadata-contract
 rigid-compound-metadata-contract: $(BUILD_DIR)/tests/rigid_compound_metadata_contract
@@ -89,4 +89,4 @@ $(BUILD_DIR)/tests/rigid_compound_metadata_contract: tests/rigid_compound_metada
 rigid-job-profile-probe: $(BUILD_DIR)/tests/rigid_job_profile_probe
 $(BUILD_DIR)/tests/rigid_job_profile_probe: $(BUILD_DIR)/tests/rigid_job_profile_probe.o $(TEST_DEPS) $(BUILD_DIR)/tests/test_support.o $(BUILD_DIR)/tests/test_stubs.o $(if $(filter Darwin,$(UNAME_S)),$(BUILD_DIR)/platform/ray_tracing_macos_file_panel.o)
 	@mkdir -p $(dir $@)
-	$(CC) $(sort $^) -o $@ $(LDFLAGS)
+	$(CC) $(sort $(filter %.c %.m %.o %.a,$^)) -o $@ $(LDFLAGS)
