@@ -164,12 +164,12 @@ void menu_state_build_manifest_label(const char *path, char *out, size_t out_siz
     if (!path || !*path) return;
     const char *filename = strrchr(path, '/');
     filename = filename ? filename + 1 : path;
+    char parent_buf[PATH_MAX]; /* The selected label remains live through snprintf. */
 
-    if (strcmp(filename, "manifest.json") == 0 ||
+    if (filename>path && (strcmp(filename, "manifest.json") == 0 ||
         strcmp(filename, "scene_bundle.json") == 0 ||
         strcmp(filename, "scene_runtime.json") == 0 ||
-        strcmp(filename, "scene_authoring.json") == 0) {
-        char parent_buf[PATH_MAX];
+        strcmp(filename, "scene_authoring.json") == 0)) {
         size_t len = (size_t)(filename - path - 1);
         if (len >= sizeof(parent_buf)) len = sizeof(parent_buf) - 1;
         memcpy(parent_buf, path, len);

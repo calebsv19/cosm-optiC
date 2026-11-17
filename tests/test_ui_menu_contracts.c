@@ -2068,6 +2068,10 @@ static int test_menu_state_manifest_label_uses_scene_directory_name(void) {
                                     sizeof(label));
     assert_true("menu_manifest_label_runtime_dir_name",
                 strcmp(label, "My Lobby") == 0);
+    menu_state_build_manifest_label("scene_runtime.json", label, sizeof(label));
+    assert_true("menu_manifest_label_bare_filename", strcmp(label, "scene_runtime.json") == 0);
+    menu_state_build_manifest_label("manifest.json", label, sizeof(label));
+    assert_true("menu_manifest_label_bare_manifest", strcmp(label, "manifest.json") == 0);
     return 0;
 }
 
