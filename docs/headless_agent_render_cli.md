@@ -3,6 +3,10 @@
 
 ## Selecting a qualified renderer
 
+For opt-in, single-image physical exposure using an authored continuous timeline, see
+[local V3 physical shutter stills](v3_physical_shutter.md). This route has its own
+versioned request and exposure receipt.
+
 For ordinary opaque spectral indirect lighting, see the [V3 surface path workflow](spectral_surface_path.md) and [backend contract](spectral_transport_backend.md). Native rendering, editor jobs and local headless v2 requests share the versioned quality default, scene policy and diagnostics. Explicit per-object spectra, native RGB adapters, mesh geometry and a homogeneous scattering medium are supported within the documented limits. The prism calibration and glass photon-map estimator remain separate routes.
 
 Disney V3 Spectral is available on the local headless route using a v2 request

@@ -1,3 +1,11 @@
+## 2026-11-17 — Local V3 physical shutter stills
+
+Main Edit adds opt-in physical shutter stills for self-contained authored matte
+scenes. The headless route resolves exact exposure times, evaluates authored
+camera and geometry for each sample, and integrates unexposed XYZ. The
+completion receipt binds the linear film and display image to the resolved plan.
+See [the Stage 1 command and admission contract](v3_physical_shutter.md).
+
 ## 2026-11-17 — Mie phase tables with VF3D density
 
 The local spectral calibration renderer admits a shared Mie phase table with

@@ -1,5 +1,6 @@
 #include "render/runtime_spectral_transport.h"
 #include "tools/ray_tracing_headless_spectral.h"
+#include "tools/ray_tracing_headless_shutter.h"
 #include "render/runtime_surface_graph.h"
 #include "animation/sequence_frame_receipt.h"
 #ifndef _POSIX_C_SOURCE
@@ -1153,6 +1154,7 @@ int main(int argc, char **argv) {
         if(graph)json_object_put(graph);puts(diagnostic);return ok?0:2;
     }
     const char *request_path = NULL;
+    const char *shutter_request_path = NULL;
     const char *summary_override = NULL;
     const char *job_id = NULL;
     const char *job_status_path = NULL;
@@ -1174,6 +1176,8 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--request") == 0 && i + 1 < argc) {
             request_path = argv[++i];
+        } else if (strcmp(argv[i], "--shutter-request") == 0 && i + 1 < argc && !shutter_request_path) {
+            shutter_request_path = argv[++i];
         } else if (strcmp(argv[i], "--summary") == 0 && i + 1 < argc) {
             summary_override = argv[++i];
         } else if (strcmp(argv[i], "--summary-file-only") == 0) {
@@ -1202,6 +1206,13 @@ int main(int argc, char **argv) {
     if ((photon_capture && render_mode) || (photon_path_ids && !photon_capture)) {
         fprintf(stderr, "photon diagnostics require preparation-only mode\n");
         return 2;
+    }
+    if (shutter_request_path) {
+        if (request_path || summary_override || summary_file_only || job_id || job_status_path || photon_capture) {
+            fprintf(stderr, "shutter requests use local preflight or render and an exposure receipt\n");
+            return 2;
+        }
+        return RayTracingHeadlessShutter_Run(shutter_request_path, argv[0], render_mode);
     }
     if (!request_path) {
         ray_tracing_render_headless_usage(argv[0]);

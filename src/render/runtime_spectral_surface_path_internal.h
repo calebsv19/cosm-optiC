@@ -40,6 +40,8 @@ struct RuntimeSpectralSurfacePath {
     char component_path[4096];
     bool component_overwrite;
     SpectralComponentWriter *component_writer;
+    RuntimeSpectralPixelConsumer pixel_consumer;
+    void *pixel_consumer_context;
     const RuntimeSpectralPencil *profile;
     const RuntimeScene3D *scene;
     RuntimeSpectralProfile *spectrum;

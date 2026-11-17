@@ -77,6 +77,13 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
     return true;
 }
 
+void RuntimeSpectralSurfacePath_SetPixelConsumer(RuntimeSpectralSurfacePath *state,
+                                                RuntimeSpectralPixelConsumer consumer,
+                                                void *context) {
+    state->pixel_consumer = consumer;
+    state->pixel_consumer_context = context;
+}
+
 void RuntimeSpectralSurfacePath_Defaults(RuntimeSpectralPencil *p) {
     p->surface_path=(RuntimeSpectralSurfacePathConfig){.enabled=true,.native_sources=true,.native_materials=true,.linear_components=true,
         .samples=512,.max_depth=12,.seed=19,.caustic_cell_m=.04,.knot_count=2,.knots={{380,1},{780,1}}};
@@ -304,6 +311,12 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
         if(state->component_writer && !spectral_components_pixel(state->component_writer,&value)) {
             snprintf(diag,size,"surface_path_v1: linear component write failed");ok=false;break;
         }
+        if (state->pixel_consumer && !state->pixel_consumer(&value, state->pixel_consumer_context)) {
+            snprintf(diag, size, "surface_path_v1: linear film consumer refused pixel");
+            ok = false;
+            break;
+        }
+        if (!pixels && !radiance) continue;
         Vec3 components[]={value.total,value.direct,value.indirect,value.volume,value.caustic,value.caustic_bounce,
                            value.volume_caustic};
         Vec3 rgb=RuntimeSpectral_LinearRGB(vec3_scale(components[p->output_component],profile->exposure));

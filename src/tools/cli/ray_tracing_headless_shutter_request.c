@@ -1,0 +1,282 @@
+#include "ray_tracing_headless_shutter_request.h"
+
+#include "app/ray_tracing_request_utils.h"
+#include "app/ray_tracing_sha256.h"
+#include "import/runtime_camera_rig.h"
+#include "import/runtime_scene_object_timeline.h"
+#include "import/runtime_scene_timeline.h"
+#include "render/runtime_spectral_scene_profile.h"
+#include <stdlib.h>
+#include <string.h>
+
+static bool refuse(char *diag, size_t size, const char *message) {
+    snprintf(diag, size, "%s", message);
+    return false;
+}
+
+static json_object *read_document(const char *path, size_t limit, char sha[65]) {
+    FILE *file = fopen(path, "rb");
+    if (!file) return NULL;
+    char *bytes = malloc(limit + 1);
+    if (!bytes) {
+        fclose(file);
+        return NULL;
+    }
+    size_t n = fread(bytes, 1, limit + 1, file);
+    bool read_ok = !ferror(file) && n && n <= limit && !memchr(bytes, 0, n);
+    fclose(file);
+
+    json_tokener *tokener = read_ok ? json_tokener_new() : NULL;
+    json_object *document = NULL;
+    if (tokener) {
+        json_tokener_set_flags(tokener, JSON_TOKENER_STRICT | JSON_TOKENER_VALIDATE_UTF8);
+        document = json_tokener_parse_ex(tokener, bytes, (int)n);
+        if (json_tokener_get_error(tokener) != json_tokener_success ||
+            !json_object_is_type(document, json_type_object) ||
+            !ray_tracing_sha256_bytes(bytes, n, sha)) {
+            json_object_put(document);
+            document = NULL;
+        }
+        json_tokener_free(tokener);
+    }
+    free(bytes);
+    return document;
+}
+
+static json_object *field(json_object *owner, const char *key) {
+    json_object *value = NULL;
+    if (owner) json_object_object_get_ex(owner, key, &value);
+    return value;
+}
+
+static bool fields(json_object *object, size_t count) {
+    return json_object_is_type(object, json_type_object) &&
+           (size_t)json_object_object_length(object) == count;
+}
+
+static const char *word(json_object *object, const char *key) {
+    json_object *value = field(object, key);
+    if (!json_object_is_type(value, json_type_string)) return "";
+    const char *s = json_object_get_string(value);
+    return strlen(s) == (size_t)json_object_get_string_len(value) ? s : "";
+}
+
+static bool natural(json_object *object, const char *key, uint64_t limit, uint64_t *out) {
+    json_object *value = field(object, key);
+    if (!json_object_is_type(value, json_type_int) || json_object_get_int64(value) < 0 ||
+        json_object_get_uint64(value) > limit) return false;
+    *out = json_object_get_uint64(value);
+    return true;
+}
+
+static bool ratio(json_object *object, const char *key, SequenceTime *out) {
+    json_object *value = field(object, key);
+    return fields(value, 2) && natural(value, "numerator", INT64_MAX, &out->numerator) &&
+           natural(value, "denominator", INT64_MAX, &out->denominator) &&
+           SequenceTimeReduce(*out, out) == SEQUENCE_OK;
+}
+
+static json_object *authoring(json_object *scene) {
+    return field(field(field(scene, "extensions"), "ray_tracing"), "authoring");
+}
+
+static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
+    json_object *extensions = field(q->scene, "extensions");
+    json_object *ray = field(extensions, "ray_tracing");
+    json_object *author = authoring(q->scene);
+    json_object *objects = field(q->scene, "objects");
+    if (strcmp(word(q->scene, "schema_variant"), "scene_runtime_v1") ||
+        strcmp(word(q->scene, "unit_system"), "meters") ||
+        !json_object_is_type(objects, json_type_array) || !json_object_array_length(objects) ||
+        json_object_array_length(objects) > 32 ||
+        !fields(extensions, 1) || !fields(ray, 2) || !fields(author, 2) ||
+        !field(author, "scene_timeline") || !field(author, "camera_rig") ||
+        !field(ray, "spectral_transport_v1")) {
+        return refuse(diag, size, "shutter needs a meter-scale authored camera rig and timeline with a saved diffuse V3 profile; recorded and attached sources are outside this route");
+    }
+    json_object_object_foreach(q->scene, key, value) {
+        (void)value;
+        if (strcmp(key, "schema_family") && strcmp(key, "schema_variant") &&
+            strcmp(key, "schema_version") && strcmp(key, "scene_id") &&
+            strcmp(key, "space_mode_default") && strcmp(key, "unit_system") &&
+            strcmp(key, "world_scale") && strcmp(key, "objects") &&
+            strcmp(key, "lights") && strcmp(key, "cameras") && strcmp(key, "extensions")) {
+            return refuse(diag, size, "shutter stage 1 requires a self-contained runtime scene");
+        }
+    }
+    for (size_t i = 0; i < json_object_array_length(objects); ++i) {
+        json_object *object = json_object_array_get_idx(objects, i);
+        const char *kind = word(object, "object_type");
+        if ((strcmp(kind, "plane_primitive") && strcmp(kind, "rect_prism_primitive")) ||
+            json_object_object_get_ex(object, "extensions", NULL) ||
+            json_object_object_get_ex(object, "geometry_ref", NULL)) {
+            return refuse(diag, size, "shutter stage 1 supports inline planes and boxes");
+        }
+    }
+    if (!RuntimeSpectralProfile_FromScene(q->scene, q->scene_path, false, &q->profile)) {
+        return refuse(diag, size, "invalid saved V3 profile");
+    }
+    RuntimeSpectralSurfacePathConfig *p = &q->profile.surface_path;
+    if (!p->enabled || p->native_materials || p->native_sources || !p->material_count ||
+        p->medium || q->profile.glass_id[0] || q->profile.map.enabled ||
+        q->profile.volume.kind || !p->linear_components || p->output_component ||
+        p->probe_count || p->trace_enabled || p->sample_audit_enabled) {
+        return refuse(diag, size, "shutter needs explicit opaque diffuse materials and a full linear beauty film without media, glass or diagnostic probes");
+    }
+    for (int i = 0; i < p->material_count; ++i) {
+        if (p->materials[i].ggx) return refuse(diag, size, "only diffuse materials are qualified for shutter stage 1");
+    }
+    uint64_t work = (uint64_t)q->width * q->height * q->settings.strata *
+                    q->settings.replicates * q->settings.spp * (uint64_t)p->max_depth;
+    if (work > UINT64_C(300000000)) {
+        return refuse(diag, size, "aggregate shutter work budget exceeds 300 million pixel paths times max depth");
+    }
+    return true;
+}
+
+static bool parse_request(json_object *root, const char *dir, ShutterStillRequest *q,
+                          char *diag, size_t size) {
+    if (!fields(root, 7) || strcmp(word(root, "schema"), "optic_v3_shutter_capture_v1")) {
+        return refuse(diag, size, "expected optic_v3_shutter_capture_v1 and its seven declared fields");
+    }
+    json_object *capture = field(root, "capture");
+    json_object *shutter = field(root, "shutter");
+    json_object *sampling = field(root, "sampling");
+    json_object *render = field(root, "render");
+    json_object *scene = field(root, "scene");
+    json_object *output = field(root, "output");
+    const char *camera = word(capture, "camera_id");
+    if (!fields(capture, 3) || strcmp(word(capture, "domain"), "simulation") ||
+        !camera[0] || !RayTracingCopyString(q->camera_id, sizeof(q->camera_id), camera) ||
+        !ratio(capture, "timestamp_s", &q->settings.timestamp)) {
+        return refuse(diag, size, "capture needs an exact simulation timestamp and camera_id");
+    }
+    const char *alignment = word(shutter, "alignment");
+    q->settings.centered = !strcmp(alignment, "center");
+    if (!fields(shutter, 4) || strcmp(word(shutter, "mode"), "physical") ||
+        strcmp(word(shutter, "response"), "normalized") ||
+        (!q->settings.centered && strcmp(alignment, "open")) ||
+        !ratio(shutter, "duration_s", &q->settings.duration) || !q->settings.duration.numerator) {
+        return refuse(diag, size, "shutter needs physical mode, positive rational duration, center/open alignment and normalized response");
+    }
+    uint64_t strata, spp, replicates, seed, width, height;
+    if (!fields(sampling, 4) || !natural(sampling, "time_strata", SHUTTER_MAX_STRATA, &strata) ||
+        !natural(sampling, "replicates", SHUTTER_MAX_REPLICATES, &replicates) ||
+        !natural(sampling, "camera_spp_per_stratum", 8192, &spp) ||
+        !natural(sampling, "seed", INT_MAX, &seed) || !strata || !replicates || !spp) {
+        return refuse(diag, size, "invalid shutter sampling budget or seed");
+    }
+    if (!fields(render, 2) || !natural(render, "width", 4096, &width) ||
+        !natural(render, "height", 4096, &height) || !width || !height || width*height > 1048576) {
+        return refuse(diag, size, "shutter film must have positive dimensions and at most 1048576 pixels");
+    }
+    q->settings.strata = (unsigned)strata;
+    q->settings.replicates = (unsigned)replicates;
+    q->settings.spp = (unsigned)spp;
+    q->settings.seed = (unsigned)seed;
+    q->width = (int)width;
+    q->height = (int)height;
+    const char *scene_path = word(scene, "runtime_scene_path");
+    const char *output_root = word(output, "root");
+    if (!fields(scene, 1) || !scene_path[0] ||
+        !RayTracingResolveRequestInputPath(dir, scene_path, q->scene_path, sizeof(q->scene_path)) ||
+        !fields(output, 1) || !output_root[0] ||
+        !RayTracingResolveRequestOutputPath(dir, output_root, q->output_root, sizeof(q->output_root))) {
+        return refuse(diag, size, "shutter needs a runtime scene path and a fresh output root");
+    }
+    return true;
+}
+
+bool ShutterStillRequest_Read(const char *path, ShutterStillRequest *out, char *diag, size_t size) {
+    char dir[PATH_MAX];
+    RayTracingDirnameOf(path, dir, sizeof(dir));
+    json_object *root = read_document(path, 65536, out->request_sha256);
+    if (!root) return refuse(diag, size, "could not read strict shutter request JSON");
+    bool ok = parse_request(root, dir, out, diag, size);
+    json_object_put(root);
+    if (!ok) return false;
+    out->scene = read_document(out->scene_path, 4*1024*1024, out->scene_sha256);
+    if (!out->scene) return refuse(diag, size, "could not read strict runtime scene JSON");
+    return admitted_scene(out, diag, size);
+}
+
+static int compare_key(int64_t frame, TimelineSample sample) {
+    if (frame < sample.absolute_frame) return -1;
+    if (frame > sample.absolute_frame) return 1;
+    return sample.subframe_numerator ? -1 : 0;
+}
+
+static bool tracks_cover(const ShutterStillRequest *q, const ShutterExposurePlan *plan,
+                         TimelineSample camera_open, TimelineSample camera_close,
+                         char *diag, size_t size) {
+    const TimelineDocument *document = RuntimeSceneTimelineRead();
+    if (!document) return refuse(diag, size, "missing authored timeline");
+    for (size_t i = 0; i < document->track_count; ++i) {
+        const TimelineTrack *t = &document->tracks[i];
+        if (!t->enabled) continue;
+        bool camera = !strcmp(t->target_id, q->camera_id);
+        if (!camera && !strncmp(t->target_id, "camera/", 7)) continue;
+        if (t->source != TIMELINE_CHANNEL_SOURCE_AUTHORED ||
+            (!camera && RuntimeObjectTimelineAxis(t->property_id) < 0) ||
+            (camera && strcmp(t->property_id, "camera/position") &&
+             strcmp(t->property_id, "camera/yaw") && strcmp(t->property_id, "camera/pitch") &&
+             strcmp(t->property_id, "camera/fov_y"))) {
+            return refuse(diag, size, "shutter stage 1 admits authored object position and camera pose/lens tracks");
+        }
+        TimelineSample open = camera ? camera_open : plan->open_sample;
+        TimelineSample close = camera ? camera_close : plan->close_sample;
+        if (t->key_count > 1 && (compare_key(t->keys[0].frame, open) > 0 ||
+            compare_key(t->keys[t->key_count-1].frame, close) < 0)) {
+            return refuse(diag, size, "shutter extends beyond an animated track's key coverage");
+        }
+        for (size_t k = 1; k < t->key_count; ++k) {
+            if (t->keys[k-1].interpolation_to_next == TIMELINE_INTERPOLATION_STEP &&
+                compare_key(t->keys[k].frame, open) > 0 && compare_key(t->keys[k].frame, close) < 0) {
+                return refuse(diag, size, "shutter crosses a stepped animation key");
+            }
+        }
+    }
+    return true;
+}
+
+bool ShutterStillRequest_Plan(const ShutterStillRequest *q, TimelineRate rate,
+                              TimelineRange range, ShutterExposurePlan *plan,
+                              CameraSequenceSample *camera, char *diag, size_t size) {
+    SequenceStatus status = ShutterExposure_Resolve(&q->settings, rate, range, plan);
+    if (status != SEQUENCE_OK) {
+        snprintf(diag, size, "shutter interval or time address is unsupported: %s", SequenceStatusLabel(status));
+        return false;
+    }
+    json_object *rig = field(authoring(q->scene), "camera_rig");
+    json_object *cameras = field(rig, "cameras");
+    bool continuous = false;
+    for (size_t i = 0; i < json_object_array_length(cameras); ++i) {
+        json_object *entry = json_object_array_get_idx(cameras, i);
+        if (!strcmp(word(entry, "id"), q->camera_id)) {
+            continuous = !strcmp(word(field(entry, "clock"), "mode"), "continuous");
+        }
+    }
+    CameraSequenceSample open, close;
+    if (!continuous ||
+        !RuntimeCameraRigDeclaredClock(q->scene, q->camera_id, plan->open_sample, &open) ||
+        !RuntimeCameraRigDeclaredClock(q->scene, q->camera_id, plan->close_sample, &close) ||
+        !open.selected || open.held_at_end || close.held_at_end) {
+        return refuse(diag, size, "shutter needs a selected continuous camera with full authored clock coverage");
+    }
+    json_object *shots = field(rig, "shots");
+    for (size_t i = 1; i < json_object_array_length(shots); ++i) {
+        json_object *shot = json_object_array_get_idx(shots, i);
+        int64_t frame = range.start_frame + json_object_get_int64(field(shot, "start_frame"));
+        if (compare_key(frame, plan->open_sample) > 0 && compare_key(frame, plan->close_sample) < 0) {
+            return refuse(diag, size, "shutter crosses a cut");
+        }
+    }
+    if (!tracks_cover(q, plan, open.motion_sample, close.motion_sample, diag, size)) return false;
+    for (unsigned i = 0; i < q->settings.strata; ++i) {
+        if (!RuntimeCameraRigDeclaredClock(q->scene, q->camera_id, plan->samples[i], &camera[i]) ||
+            !camera[i].selected || camera[i].held_at_end || camera[i].shot_index != open.shot_index) {
+            return refuse(diag, size, "shutter camera sample is outside the selected shot");
+        }
+    }
+    return true;
+}
