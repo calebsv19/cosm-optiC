@@ -179,7 +179,7 @@ static bool volume_config(json_object *obj, const char *dir, RuntimeSpectralVolu
         v->kind = SPECTRAL_VOLUME_BOX;
     } else {
         const char *source;
-        if (!ONLY(obj, "kind", "source_path", "frame_index", "sigma_a_per_m", "sigma_s_per_m", "g",
+        if (!ONLY(obj, "kind", "source_path", "frame_index", "sigma_a_per_m", "sigma_s_per_m", "g", "mie_phase_path",
                   "cell_m", "reconstruction", "phase_tolerance", "camera_spatial_cache", "reconstruction_cell_m", "higher_scatter_support_m", "local_refinement_v1") ||
             !RayTracingJsonGetString(obj, "source_path", &source) || !*source ||
             strlen(source) !=

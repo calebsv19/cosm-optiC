@@ -98,7 +98,7 @@ with only matte planes. At least the named receiver plane is required.
 | `kind` | `homogeneous`, `vf3d_density` or `water_heightfield` |
 | `sigma_a_per_m`, `sigma_s_per_m` | Separate nonnegative piecewise-linear absorption and scattering coefficients in m⁻¹ at unit density. Each table has 2–32 increasing `[vacuum_nm, value]` pairs spanning exactly 380–780 nm. |
 | `g` | Henyey–Greenstein mean cosine in [−0.99, 0.99]. Zero is isotropic, positive is forward scattering. |
-| `mie_phase_path` | Full-angle phase table for a homogeneous volume with box reconstruction. Supply this field in place of `g`. Paths resolve relative to the request. |
+| `mie_phase_path` | Full-angle phase table for a homogeneous volume or VF3D density field with box reconstruction. Supply this field in place of `g`. Paths resolve relative to the request. |
 | `cell_m` | Base photon bucket and averaging scale; also the evaluation spacing unless `reconstruction_cell_m` is set. Adaptive support may widen to twice this scale. Refine it together with the photon budget. |
 | `reconstruction_cell_m` | Optional experimental continuous/adaptive evaluation spacing, from `cell_m / 2` through `cell_m`. Photon buckets, averaging widths and adaptive count selection retain `cell_m`. Omission preserves legacy behavior. Finer independent spacing currently requires rectangular occupied components, refuses intersecting mesh obstacles, normalizes each photon kernel over its component, and retains the 256 MiB reconstruction budget. |
 | `bounds_min_m`, `bounds_max_m` | World-space XYZ corners, required only for the homogeneous box. Density inside is one. |
@@ -1959,3 +1959,18 @@ Ordinary V3 final jobs export unexposed float64 XYZ component films by default,
 with saved `surface_path_v1.linear_components: false` opt-out. The native editor
 and headless path share the export and scattering-order report. See
 [the format, exact recombination rule, storage cost, and qualification](spectral_linear_components.md).
+
+### Timestamped Particle Sim density replay
+
+The recorded-flow handoff renders one selected VF3D density frame per request.
+Each file carries its native completed-step index, physical time and step duration.
+The qualified 200 Hz particle clock uses two ticks per step. Exported samples
+occur every 0.1 seconds with native step indices 0, 10, 20, …, 300 over 0–3 s.
+The video uses 10 samples per second. Its ordinal frame 30 is native step 300.
+
+The current Mie density qualification uses `frame_count=1` and
+`temporal_frames=1`. The volume loader requires the requested exact frame index.
+The density grid is spatially reconstructed from accepted particle positions;
+this handoff supplies discrete time samples. Temporal exposure or interpolation
+requires its own explicit scene/camera/volume clock mapping and conservation
+checks.

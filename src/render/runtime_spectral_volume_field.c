@@ -99,7 +99,8 @@ RuntimeSpectralVolume *RuntimeSpectralVolume_Load(const RuntimeSpectralVolumeCon
     ray_tracing_sha256_update(&hash, cfg->profile_hash, 64);
     ray_tracing_sha256_update(&hash, cfg->path, strlen(cfg->path));
     if (cfg->mie_phase_path[0]) {
-        if (cfg->kind != SPECTRAL_VOLUME_BOX || cfg->reconstruction != SPECTRAL_RECONSTRUCTION_BOX ||
+        if ((cfg->kind != SPECTRAL_VOLUME_BOX && cfg->kind != SPECTRAL_VOLUME_VF3D) ||
+            cfg->reconstruction != SPECTRAL_RECONSTRUCTION_BOX ||
             !(v->mie_phase = spectral_phase_load(cfg->mie_phase_path, &hash))) {
             snprintf(diag, size, "invalid Mie phase table or unsupported volume mode");
             goto fail;

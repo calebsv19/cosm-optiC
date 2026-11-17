@@ -1,3 +1,12 @@
+## 2026-11-17 — Mie phase tables with VF3D density
+
+The local spectral calibration renderer admits a shared Mie phase table with
+a metric VF3D density field in box reconstruction mode. Uniform-density native
+renders match the corresponding homogeneous Mie volume pixel for pixel.
+Particle Sim's recorded-water-spray qualification adds varying local density,
+grid refinement, time-bound frame identities and exact restart frames.
+See [the density and phase contract](spectral_volume_reconstruction.md#mie-phase-tables-with-metric-density-fields).
+
 ## November 14 — current HDR retained; lower-budget workflow qualified
 
 The user selected current signed HDR OIDN over guided restoration. A retrospective

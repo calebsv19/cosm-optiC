@@ -293,3 +293,20 @@ changed and shortened query sequences, bounded overflow, map lifetimes and
 optional-budget fallback. Headless parity also covers a volume overlapping the
 convex prism. This optimization does not alter support size, normalization,
 visibility, sampling thresholds or convergence decisions.
+
+## Mie phase tables with metric density fields
+
+The spectral calibration request accepts `mie_phase_path` with
+`kind: vf3d_density` in the existing box reconstruction mode. The same
+full-angle, wavelength-dependent phase table applies throughout the field.
+The VF3D scalar density multiplies the declared spectral absorption and
+scattering coefficients per metre. The metric field's frame index, time
+and file digest are returned in the headless summary.
+
+Supply one phase representation per volume. Continuous/adaptive/kernel
+reconstruction modes retain their existing admission rules. The water
+heightfield path does not admit a Mie phase table. A constant unit-density
+VF3D field reproduces the matching homogeneous Mie volume through the
+native headless transport. The Particle Sim recorded-water-spray
+qualification additionally exercises spatially varying number density,
+grid refinement and exact checkpoint replay.
