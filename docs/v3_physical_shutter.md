@@ -324,7 +324,10 @@ or unqualified optics receives a native diagnostic in `renderer.log`.
 
 ## Portable worker delivery
 
-Use Python 3.11 or newer and FFmpeg with `libx264` and `ffprobe`. Seal the
+Use Python 3.11 or newer, FFmpeg, and `ffprobe`. Delivery defaults to
+`libx264`. On a host with the native MPEG-4 encoder, select
+`--encoder mpeg4` for an even-sized film. Both profiles verify the
+same presentation timestamps and record the selected encoder. Seal the
 schedule with the current `shutter_sequence.py`, then use this foreground
 worker path. Each exported plan binds the scene, configuration, optical
 and recorded assets, frame indexes, rational sample clocks, weights and

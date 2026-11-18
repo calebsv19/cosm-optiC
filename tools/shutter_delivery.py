@@ -14,7 +14,7 @@ import tarfile
 import tempfile
 
 from scene_workflow_bundle import contained
-from sequence_encoder import encoding_args, preflight_encoder
+from sequence_encoder import PROFILES, encoding_args, preflight_encoder
 from sequence_temporal_review import verify_video
 from shutter_sequence import (
     FILES, check_inputs, check_planned, copy_input, file_digest, frame_name,
@@ -119,14 +119,16 @@ def adopt_inputs(source, root, cli, source_digest, renderer_digest, timeout):
                 "renderer_sha256": renderer_digest, "planned": len(adopted["frames"])}
 
 
-def assemble_video(root, seal, destination, ffmpeg, ffprobe):
+def assemble_video(root, seal, destination, ffmpeg, ffprobe, encoder):
     rate = ratio(seal["rate"])
     count = seal["frame_count"]
     require(max(rate.numerator, rate.denominator) <= 2147483647, "sequence rate exceeds MP4 timescale range")
     film = seal["still_template"]["render"]
     width, height = film["width"], film["height"]
-    pixel_format = "yuv444p" if width % 2 or height % 2 else "yuv420p"
-    preflight_encoder(ffmpeg, ffprobe, "libx264")
+    odd_dimensions = width % 2 or height % 2
+    require(encoder != "mpeg4" or not odd_dimensions, "the mpeg4 profile requires even film dimensions")
+    pixel_format = "yuv444p" if odd_dimensions else "yuv420p"
+    preflight_encoder(ffmpeg, ffprobe, encoder)
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix="video-index-") as run:
         staging = Path(run)
         for ordinal, entry in enumerate(seal["frames"]):
@@ -134,7 +136,7 @@ def assemble_video(root, seal, destination, ffmpeg, ffprobe):
             os.symlink(image, staging / f"frame-{ordinal:04d}.bmp")
         subprocess.run([
             ffmpeg, "-v", "error", "-n", "-framerate", str(rate), "-start_number", "0",
-            "-i", str(staging / "frame-%04d.bmp"), "-frames:v", str(count), *encoding_args("libx264"),
+            "-i", str(staging / "frame-%04d.bmp"), "-frames:v", str(count), *encoding_args(encoder),
             "-pix_fmt", pixel_format, "-movflags", "+faststart", "-video_track_timescale", str(rate.numerator),
             "-movie_timescale", str(rate.numerator), str(destination)], check=True)
     stream = verify_video(destination, rate, count, ffmpeg, ffprobe)
@@ -153,7 +155,7 @@ def delivery_files(root, seal):
     return files
 
 
-def build_delivery(root, destination, ffmpeg, ffprobe):
+def build_delivery(root, destination, ffmpeg, ffprobe, *, encoder="libx264"):
     with locked(root):
         seal = load_seal(root)
         require(verify_completed(root, seal) == {entry["frame"] for entry in seal["frames"]},
@@ -162,14 +164,15 @@ def build_delivery(root, destination, ffmpeg, ffprobe):
         with tempfile.TemporaryDirectory(dir=destination.parent, prefix="shutter-delivery-") as run:
             staging = Path(run)
             movie = staging / "sequence.mp4"
-            stream = assemble_video(root, seal, movie, ffmpeg, ffprobe)
+            stream = assemble_video(root, seal, movie, ffmpeg, ffprobe, encoder)
             files = {**delivery_files(root, seal), "sequence.mp4": movie}
             record = {
                 "schema": DELIVERY, "seal_sha256": seal["seal_sha256"],
                 "source_seal_sha256": seal.get("source_seal_sha256", seal["seal_sha256"]),
                 "renderer_sha256": seal["renderer_sha256"], "rate": seal["rate"],
                 "indices": [entry["frame"] for entry in seal["frames"]],
-                "video_duration_ts": int(stream["duration_ts"]), "video_time_base": stream["time_base"],
+                "video_encoder": encoder, "video_duration_ts": int(stream["duration_ts"]),
+                "video_time_base": stream["time_base"],
                 "files": {name: {"sha256": file_digest(path), "size_bytes": path.stat().st_size}
                           for name, path in files.items()},
             }
@@ -190,7 +193,7 @@ def build_delivery(root, destination, ffmpeg, ffprobe):
             sync_dir(destination.parent)
             return {"archive_sha256": digest, "archive_bytes": destination.stat().st_size,
                     "seal_sha256": seal["seal_sha256"], "file_count": len(files),
-                    "indices": record["indices"], "video_pts_verified": True}
+                    "indices": record["indices"], "video_encoder": encoder, "video_pts_verified": True}
 
 
 def verify_delivery(archive, expected_sha):
@@ -238,6 +241,8 @@ def main():
     deliver.add_argument("--archive", type=Path, required=True)
     deliver.add_argument("--ffmpeg", default="ffmpeg")
     deliver.add_argument("--ffprobe", default="ffprobe")
+    deliver.add_argument("--encoder", choices=PROFILES, default="libx264",
+                         help="explicit MP4 encoder profile (default: libx264)")
     readback = actions.add_parser("verify-delivery")
     readback.add_argument("--archive", type=Path, required=True)
     readback.add_argument("--sha256", required=True)
@@ -250,7 +255,8 @@ def main():
             answer = adopt_inputs(args.export.resolve(), args.root.absolute(), args.cli.resolve(),
                                   args.source_sha256, args.renderer_sha256, args.timeout)
         elif args.command == "deliver":
-            answer = build_delivery(args.root.resolve(), args.archive.absolute(), args.ffmpeg, args.ffprobe)
+            answer = build_delivery(args.root.resolve(), args.archive.absolute(), args.ffmpeg, args.ffprobe,
+                                    encoder=args.encoder)
         else:
             answer = verify_delivery(args.archive, args.sha256)
         print(json.dumps(answer, sort_keys=True))
