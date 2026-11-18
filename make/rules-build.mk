@@ -124,7 +124,7 @@ worker-version-contract: $(WORKER_VERSION_HEADER)
 	@echo "RayTracing worker version: $(WORKER_VERSION)"
 	@echo "RayTracing desktop/source version: $(RELEASE_VERSION)"
 
-all: $(WORKER_VERSION_HEADER) $(APP_TARGET)
+all: $(WORKER_VERSION_HEADER) $(APP_TARGET) $(RAY_TRACING_RENDER_HEADLESS_BIN)
 
 $(APP_TARGET): $(OBJ)
 	@mkdir -p $(dir $@)

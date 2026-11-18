@@ -395,6 +395,11 @@ bool document_finish_command(char* diagnostics, size_t diagnostics_size) {
     return true;
 }
 
+bool SceneEditorDocumentSavedSHA256(char out[65]) {
+    return s_document.root && !s_document.dirty && s_document.baseline_bytes &&
+        ray_tracing_sha256_bytes(s_document.baseline_bytes, s_document.baseline_size, out);
+}
+
 bool SceneEditorDocumentOpen(const char* path, char* diagnostics, size_t diagnostics_size) {
     char* bytes = NULL;
     size_t size = 0u;

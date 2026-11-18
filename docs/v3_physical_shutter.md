@@ -285,3 +285,80 @@ frames, changed inputs, duplicate selections and unplanned indices.
 Use `make test-headless-shutter-sequence` to run the native proof of shuffled
 completion, matching ordered output, interrupted attempt isolation and held
 camera/world separation.
+
+## Render panel and MCP
+
+Open **Render frame** in the Render workspace. **Shutter Off** is the default.
+Cycle the control to **Shutter Physical** for a moving world or **Shutter Held
+World** for a camera-only exposure against a fixed simulation time. Either
+shutter mode selects Disney V3 Spectral. Set the absolute authored frame,
+alignment, duration and sampling budget. Enter durations as rational seconds
+such as `1/48`. In Held World, enter the held simulation time in the same form.
+The active shot selects the camera. Physical mode also offers exact recorded
+poses or the qualified contact-free subtick reconstruction.
+
+**Apply shutter defaults** records the settings in the scene's undo history.
+Use the ordinary scene Save to retain them across reopen. Adjusting the panel
+and pressing **Start** uses those settings for the job. Shutter exposures
+require a saved scene. The desktop checks the on-disk bytes against the open
+revision before starting, and the headless helper checks the same hash at
+admission. An external scene edit requires reopening before another capture.
+
+Use MCP `render_shutter_read` to read the preset, `render_shutter_set` to
+change it and `scene_save` to persist it. `render_shutter_start` uses the
+saved settings for a specified frame and dimensions.
+`render_shutter_start_override` takes the same arguments plus a complete
+`shutter` object in the shape returned by `render_shutter_read`. The override
+is local to the job. An override of `off` starts an ordinary still.
+Use `render_status`, `render_cancel`, and `render_results` with that job ID.
+
+The desktop shutter job keeps its exact `request.json`, renderer log and
+`job.json` under `.optic-renders/<job-id>/`. Its verified photograph and raw
+film are in `capture/` with the native exposure receipt. Results check the
+receipt, request, image and linear-film checksums. An incomplete job ID is
+available for inspection. A new attempt uses a new ID.
+
+Shutter stills keep the bounded headless admission rules described above.
+A scene with unsupported legacy camera or light paths, material overrides
+or unqualified optics receives a native diagnostic in `renderer.log`.
+
+## Portable worker delivery
+
+Use Python 3.11 or newer and FFmpeg with `libx264` and `ffprobe`. Seal the
+schedule with the current `shutter_sequence.py`, then use this foreground
+worker path. Each exported plan binds the scene, configuration, optical
+and recorded assets, frame indexes, rational sample clocks, weights and
+random streams. Earlier local seals can still be filled locally. Reseal
+their original schedule into a new root before portable worker delivery.
+
+```sh
+python3 tools/shutter_delivery.py export \
+    --root <local-sequence> --destination <fresh-transfer>
+python3 tools/shutter_delivery.py adopt \
+    --export <transferred-inputs> --root <fresh-worker-sequence> \
+    --cli <worker-renderer> --source-sha256 <source-seal-sha256> \
+    --renderer-sha256 <selected-renderer-sha256>
+python3 tools/shutter_sequence.py render \
+    --root <worker-sequence> --cli <worker-renderer> --frames 31 24
+python3 tools/shutter_sequence.py render \
+    --root <worker-sequence> --cli <worker-renderer>
+python3 tools/shutter_delivery.py deliver \
+    --root <worker-sequence> --archive <new-delivery.tar.gz>
+python3 tools/shutter_delivery.py verify-delivery \
+    --archive <received-delivery.tar.gz> --sha256 <worker-archive-sha256>
+```
+
+The selected native binary must answer `--shutter-capabilities` with
+`optic_shutter_worker_v1` and its own digest. The worker preflights every
+capture before publishing its local seal. Each host binds its own render
+plan to its executable. Existing completed frames pass checksum readback
+before the scheduler reuses them. Interrupted private attempts stay
+inspectable and pending indexes can resume in any order.
+
+Delivery requires all indexed frames. The first selected index starts at
+PTS zero in the MP4. Each following frame advances by the reciprocal of
+the sealed delivery rate. The delivery step checks every PTS and the
+decoded duration, then emits the archive digest and file count. Readback
+checks the archive digest and every member's size and SHA-256. The archive
+contains the MP4, verified stills, raw films, requests and their receipts.
+Detached job-runner admission is outside this foreground workflow.

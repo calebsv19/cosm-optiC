@@ -2,14 +2,41 @@
 #include "editor/scene_editor_agent_render.h"
 #include "editor/scene_editor_render_control.h"
 #include "editor/scene_editor_document.h"
+#include "render/ray_tracing_integrator_catalog.h"
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
 static json_object* get(json_object* p,const char* key) {json_object* v=NULL;if(json_object_is_type(p,json_type_object)) json_object_object_get_ex(p,key,&v);return v;}
 static bool integer(json_object* p,const char* key,int* out) {json_object* v=get(p,key);if(!json_object_is_type(v,json_type_int) || json_object_get_int64(v)<0 || json_object_get_int64(v)>INT_MAX) return false;*out=json_object_get_int(v);return true;}
-bool SceneEditorAgentRenderReadOnly(const char* name) {return !strcmp(name,"render.profile_read") || !strcmp(name,"render.read") || !strcmp(name,"render.status") || !strcmp(name,"render.results");}
+bool SceneEditorAgentRenderReadOnly(const char* name) {return !strcmp(name,"render.shutter_read") || !strcmp(name,"render.profile_read") || !strcmp(name,"render.read") || !strcmp(name,"render.status") || !strcmp(name,"render.results");}
 bool SceneEditorAgentRenderDispatch(const char* name,json_object* p,json_object* response,char* message,size_t size) {
     if(!json_object_is_type(p,json_type_object)) goto invalid;
+    if (!strcmp(name,"render.shutter_read")) {
+        SceneEditorShutter settings;
+        if (json_object_object_length(p) || !SceneEditorShutterRead(&settings)) goto invalid;
+        json_object_object_add(response,"shutter",SceneEditorShutterJSON(&settings));
+        return true;
+    }
+    if (!strcmp(name,"render.shutter_set")) {
+        SceneEditorShutter settings;
+        if (json_object_object_length(p)!=2 || !SceneEditorShutterParse(get(p,"shutter"),&settings)) goto invalid;
+        return SceneEditorShutterSet(&settings,message,size);
+    }
+    if (!strcmp(name,"render.shutter_start") || !strcmp(name,"render.shutter_start_override")) {
+        bool override = !strcmp(name,"render.shutter_start_override");
+        json_object *id = get(p,"request_id");
+        SceneEditorRenderOptions o = {.temporal_frames=1,.integrator=RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL};
+        if (json_object_object_length(p)!=(override ? 6 : 5) ||
+            !json_object_is_type(id,json_type_string) ||
+            strlen(json_object_get_string(id))!=(size_t)json_object_get_string_len(id) ||
+            !integer(p,"width",&o.width) || !integer(p,"height",&o.height) ||
+            !integer(p,"frame",&o.frame) ||
+            !(override ? SceneEditorShutterParse(get(p,"shutter"),&o.shutter) : SceneEditorShutterRead(&o.shutter)))
+            goto invalid;
+        bool ok = SceneEditorRenderStart(json_object_get_string(id),&o,SceneEditorDocumentRevision(),message,size);
+        json_object_object_add(response,"render",SceneEditorRenderRead());
+        return ok;
+    }
     if(!strcmp(name,"render.profile_read")) {
         if(json_object_object_length(p))goto invalid;
         json_object *value=SceneEditorSpectralProfileRead();if(!value)goto invalid;

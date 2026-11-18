@@ -2,7 +2,7 @@
 
 package-desktop: $(SMOOTH_MESH_RUNTIME_COMPILE_TOOL_BIN)
 	@echo "Preparing desktop package..."
-	@$(MAKE) BUILD_TOOLCHAIN="$(PACKAGE_TOOLCHAIN)" "$(PACKAGE_SOURCE_BIN)"
+	@$(MAKE) BUILD_TOOLCHAIN="$(PACKAGE_TOOLCHAIN)" "$(PACKAGE_SOURCE_BIN)" "$(PACKAGE_SHUTTER_BIN)"
 	@if [ "$(BUILD_DIR_BASE)" = "build" ]; then rm -rf "$(PACKAGE_APP_DIR)"; \
 	else test ! -e "$(PACKAGE_APP_DIR)" && test ! -L "$(PACKAGE_APP_DIR)" || \
 		{ echo "Refusing occupied preparation package: $(PACKAGE_APP_DIR)"; exit 1; }; fi
@@ -18,8 +18,10 @@ package-desktop: $(SMOOTH_MESH_RUNTIME_COMPILE_TOOL_BIN)
 	@/usr/libexec/PlistBuddy -c 'Add :OpticLogNamespace string $(PACKAGE_LOG_NAMESPACE)' "$(PACKAGE_CONTENTS_DIR)/Info.plist"
 	@/usr/libexec/PlistBuddy -c 'Add :OpticBuildLabel string $(PACKAGE_BUILD_LABEL)' "$(PACKAGE_CONTENTS_DIR)/Info.plist"
 	@cp "$(PACKAGE_SOURCE_BIN)" "$(PACKAGE_MACOS_DIR)/raytracing-bin"
+	@cp "$(PACKAGE_SHUTTER_BIN)" "$(PACKAGE_MACOS_DIR)/ray_tracing_render_headless"
 	@cp "$(PACKAGE_LAUNCHER_SRC)" "$(PACKAGE_MACOS_DIR)/raytracing-launcher"
 	@PACKAGE_DEP_SEARCH_ROOTS="$(TARGET_DEP_SEARCH_ROOTS)" "$(PACKAGE_DYLIB_BUNDLER)" "$(PACKAGE_MACOS_DIR)/raytracing-bin" "$(PACKAGE_FRAMEWORKS_DIR)"
+	@PACKAGE_DEP_SEARCH_ROOTS="$(TARGET_DEP_SEARCH_ROOTS)" "$(PACKAGE_DYLIB_BUNDLER)" "$(PACKAGE_MACOS_DIR)/ray_tracing_render_headless" "$(PACKAGE_FRAMEWORKS_DIR)"
 	@chmod +x "$(PACKAGE_MACOS_DIR)/raytracing-bin" "$(PACKAGE_MACOS_DIR)/raytracing-launcher"
 	@if [ -f "$(PACKAGE_APP_ICON_SRC)" ]; then \
 		cp "$(PACKAGE_APP_ICON_SRC)" "$(PACKAGE_BUNDLED_ICON_PATH)"; \

@@ -1,3 +1,13 @@
+## 2026-11-18 — Native V3 shutter workflow and sealed delivery
+
+The Render panel and MCP can select Off, Physical or Held World and apply
+per-job settings. Scene defaults survive Save and reopen. The desktop uses
+the same native capture request as headless and verifies both display and
+linear results. Foreground worker admission pins the renderer and transfers
+index, time and sampling witnesses. Local delivery proves sparse restart,
+archive readback and exact MP4 presentation timestamps. Linux PC equivalence
+remains a qualification gate. [Desktop and worker usage](v3_physical_shutter.md#render-panel-and-mcp).
+
 ## 2026-11-18 — Recorded motion and participating media in the V3 shutter
 
 Local headless shutter consumes an authenticated rigid result at exact ticks,

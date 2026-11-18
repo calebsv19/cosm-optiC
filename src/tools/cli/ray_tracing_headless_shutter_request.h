@@ -20,7 +20,7 @@ typedef struct ShutterStillRequest {
     int width, height;
     char camera_id[TIMELINE_ID_CAPACITY];
     char scene_path[PATH_MAX], output_root[PATH_MAX];
-    char scene_sha256[65], request_sha256[65];
+    char scene_sha256[65], request_sha256[65], expected_scene_sha256[65];
     char glass_asset_path[PATH_MAX], glass_asset_sha256[65];
     bool rigid, rigid_subtick;
     char rigid_bundle[PATH_MAX], rigid_revision[65];

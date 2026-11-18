@@ -160,6 +160,28 @@ static bool admit_glass_asset(ShutterStillRequest *q, json_object *object) {
     return ShutterStillRequest_CheckGlassAsset(q);
 }
 
+/* Native Save includes ordinary 2D/legacy UI overlays. Empty paths and
+   material rows add no alternate motion or optics owner to the V3 shot. */
+static bool admitted_authoring(json_object *author) {
+    if (!json_object_is_type(author, json_type_object) ||
+        !field(author, "scene_timeline") || !field(author, "camera_rig")) return false;
+    json_object_object_foreach(author, key, value) {
+        if (!strcmp(key,"scene_timeline") || !strcmp(key,"camera_rig") || !strcmp(key,"shutter_volume"))
+            continue;
+        if (!strcmp(key,"environment") || !strcmp(key,"light_settings")) {
+            if (!json_object_is_type(value, json_type_object)) return false;
+            continue;
+        }
+        json_object *array = value;
+        if (!strcmp(key,"camera_path") || !strcmp(key,"camera_path_depth") ||
+            !strcmp(key,"light_path") || !strcmp(key,"light_path_depth")) {
+            array = field(value,"points");
+        } else if (strcmp(key,"object_materials")) return false;
+        if (!json_object_is_type(array, json_type_array) || json_object_array_length(array)) return false;
+    }
+    return true;
+}
+
 static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
     json_object *extensions = field(q->scene, "extensions");
     json_object *ray = field(extensions, "ray_tracing");
@@ -175,15 +197,17 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
             return refuse(diag, size, "shutter needs an authenticated scene-relative rigid recording");
         memcpy(q->rigid_revision, rev, sizeof(q->rigid_revision));
     }
+    int editor_metadata = (field(ray, "editor_shutter_v1") != NULL) +
+                          (field(ray, "editor_render_integrator_v1") != NULL);
+    bool has_overlay_metadata = json_object_is_type(field(extensions, "overlay_merge"), json_type_object);
     if (strcmp(word(q->scene, "schema_variant"), "scene_runtime_v1") ||
         strcmp(word(q->scene, "unit_system"), "meters") ||
         !json_object_is_type(objects, json_type_array) || !json_object_array_length(objects) ||
         json_object_array_length(objects) > 32 ||
-        !fields(extensions, q->rigid ? 2 : 1) || !fields(ray, q->rigid ? 3 : 2) ||
-        !fields(author, recorded_volume ? 3 : 2) ||
-        !field(author, "scene_timeline") || !field(author, "camera_rig") ||
+        !fields(extensions, (q->rigid ? 2 : 1) + has_overlay_metadata) || !fields(ray, (q->rigid ? 3 : 2) + editor_metadata) ||
+        !admitted_authoring(author) ||
         !field(ray, "spectral_transport_v1")) {
-        return refuse(diag, size, "shutter needs a meter-scale authored camera rig and timeline with a saved ordinary V3 profile; recorded and attached sources are outside this route");
+        return refuse(diag, size, "shutter needs a meter-scale authored camera rig and timeline, a saved explicit V3 profile, and no alternate legacy paths or material rows");
     }
     json_object_object_foreach(q->scene, key, value) {
         (void)value;
@@ -307,7 +331,12 @@ static bool parse_request(json_object *root, const char *dir, ShutterStillReques
     q->height = (int)height;
     const char *scene_path = word(scene, "runtime_scene_path");
     const char *output_root = word(output, "root");
-    if (!fields(scene, 1) || !scene_path[0] ||
+    const char *scene_sha = word(scene, "sha256");
+    bool pinned = json_object_object_get_ex(scene, "sha256", NULL);
+    if (pinned && !ray_tracing_sha256_is_valid_hex(scene_sha))
+        return refuse(diag, size, "shutter scene pin must be a SHA-256 digest");
+    if (pinned) memcpy(q->expected_scene_sha256, scene_sha, sizeof(q->expected_scene_sha256));
+    if (!fields(scene, pinned ? 2 : 1) || !scene_path[0] ||
         !RayTracingResolveRequestInputPath(dir, scene_path, q->scene_path, sizeof(q->scene_path)) ||
         !fields(output, 1) || !output_root[0] ||
         !RayTracingResolveRequestOutputPath(dir, output_root, q->output_root, sizeof(q->output_root))) {
@@ -326,6 +355,8 @@ bool ShutterStillRequest_Read(const char *path, ShutterStillRequest *out, char *
     if (!ok) return false;
     out->scene = read_document(out->scene_path, 4*1024*1024, out->scene_sha256);
     if (!out->scene) return refuse(diag, size, "could not read strict runtime scene JSON");
+    if (out->expected_scene_sha256[0] && strcmp(out->expected_scene_sha256, out->scene_sha256))
+        return refuse(diag, size, "saved shutter scene bytes changed; reopen the scene before rendering");
     return admitted_scene(out, diag, size);
 }
 

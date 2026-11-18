@@ -297,6 +297,20 @@ def mesh_path(root, asset):
     return path
 
 
+def temporal_identity(receipt):
+    fields = ("simulation_time_s", "timeline_address", "camera_time_s", "camera_address",
+              "presentation_time_s", "presentation_address", "temporal_weight",
+              "film_weight_per_sample", "camera_seeds")
+    samples = []
+    for sample in receipt["samples"]:
+        row = {name: sample[name] for name in fields if name in sample}
+        row["shot_id"] = sample["prepared"]["shot_id"]
+        if "photon_maps" in sample:
+            row["map_seeds"] = [plan["seed"] for plan in sample["photon_maps"]]
+        samples.append(row)
+    return value_digest(samples)
+
+
 def check_planned(receipt, seal, entry):
     require(receipt["renderer_sha256"] == seal["renderer_sha256"] and
             receipt["photograph"]["scene_sha256"] == seal["scene_sha256"] and
@@ -307,6 +321,9 @@ def check_planned(receipt, seal, entry):
     if asset:
         require(receipt["photograph"].get("glass_asset_sha256") == asset["sha256"],
                 "native exposure has a different smooth-glass asset")
+    if "temporal_sha256" in entry:
+        require(temporal_identity(receipt) == entry["temporal_sha256"],
+                "worker resolved different shutter clocks, weights or streams")
     if "render_plan_sha256" in entry:
         require(receipt["render_plan_sha256"] == entry["render_plan_sha256"] and
                 receipt["photograph_sha256"] == entry["photograph_sha256"],
@@ -375,6 +392,7 @@ def seal_sequence(root, specification, cli, config, timeout):
                 check_planned(plan, seal, entry)
                 entry.update(render_plan_sha256=plan["render_plan_sha256"],
                              photograph_sha256=plan["photograph_sha256"],
+                             temporal_sha256=temporal_identity(plan),
                              linear_payload_bytes=plan["linear_payload_bytes"])
                 seal["frames"].append(entry)
         check_inputs(root, seal, cli)

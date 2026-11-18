@@ -9,6 +9,7 @@ endif
 
 APP_TARGET := $(BUILD_DIR)/$(TARGET)
 PACKAGE_SOURCE_BIN := $(call program_bin_for,$(PACKAGE_TOOLCHAIN))
+PACKAGE_SHUTTER_BIN := $(dir $(PACKAGE_SOURCE_BIN))tools/cli/ray_tracing_render_headless
 RAY_TRACING_UNITS_SEMA_OUTPUT := $(call program_build_dir_for,fisics)/runtime_scene_bridge.sema.txt
 RAY_TRACING_AUTHORING_UNITS_SEMA_OUTPUT := $(call program_build_dir_for,fisics)/runtime_scene_bridge_authoring.sema.txt
 RAY_TRACING_FLUID_SCENE_UNITS_SEMA_OUTPUT := $(call program_build_dir_for,fisics)/animation_fluid_scene.sema.txt

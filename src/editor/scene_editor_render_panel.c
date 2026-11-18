@@ -10,6 +10,7 @@
 #include "render/text_draw.h"
 #include "render/ray_tracing_integrator_catalog.h"
 #include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,9 +19,9 @@
 static bool open,result_verified;
 static int field=-1;
 static SceneEditorRenderOptions draft_options={.width=320,.height=200,.temporal_frames=1};
-static SDL_Rect toggle,panel,fields[4],mode,deposition,photons,exposure,gather,sampling,start,cancel,results_button,close_button;
+static SDL_Rect toggle,panel,fields[7],shutter_mode,shutter_alignment,shutter_save,shutter_rigid,mode,deposition,photons,exposure,gather,sampling,start,cancel,results_button,close_button;
 static char panel_job_id[64];
-static char input[32],rows[4][96],status[512],feedback[256],result_summary[128];
+static char input[48],rows[7][96],status[512],feedback[256],result_summary[128];
 bool SceneEditorRenderPanelDraftActive(void) {return field>=0;}
 bool SceneEditorRenderPanelResultVerified(void) {return result_verified;}
 static bool hit(SDL_Rect r,int x,int y) {return r.w>0 && x>=r.x && y>=r.y && x<r.x+r.w && y<r.y+r.h;}
@@ -28,10 +29,38 @@ static void reset(void) {field=-1;do{scene_editor_shared_field_end(input);SDL_St
 void SceneEditorRenderPanelReset(void) {reset();open=false;feedback[0]=0;}
 bool SceneEditorRenderPanelControl(const char* name,SDL_Rect* out) {
     if(!name || !out) return false;
-    if(!strcmp(name,"toggle")) *out=toggle;else if(!strcmp(name,"start")) *out=start;else if(!strcmp(name,"cancel")) *out=cancel;else if(!strcmp(name,"results")) *out=results_button;else if(!strcmp(name,"mode")) *out=mode;else if(!strcmp(name,"photons")) *out=photons;else if(!strcmp(name,"exposure")) *out=exposure;else if(!strcmp(name,"sampling")) *out=sampling;else if(!strcmp(name,"gather")) *out=gather;else if(!strcmp(name,"deposition")) *out=deposition;else if(!strcmp(name,"close")) *out=close_button;else {
-        const char* names[]={"width","height","temporal_frames","frame"};for(int i=0;i<4;++i) if(!strcmp(name,names[i])) {*out=fields[i];return out->w>0;}return false;
+    if (!strcmp(name,"shutter_mode")) *out=shutter_mode;
+    else if (!strcmp(name,"shutter_alignment")) *out=shutter_alignment;
+    else if (!strcmp(name,"shutter_save")) *out=shutter_save;
+    else if (!strcmp(name,"shutter_rigid")) *out=shutter_rigid;
+    else if(!strcmp(name,"toggle")) *out=toggle;else if(!strcmp(name,"start")) *out=start;else if(!strcmp(name,"cancel")) *out=cancel;else if(!strcmp(name,"results")) *out=results_button;else if(!strcmp(name,"mode")) *out=mode;else if(!strcmp(name,"photons")) *out=photons;else if(!strcmp(name,"exposure")) *out=exposure;else if(!strcmp(name,"sampling")) *out=sampling;else if(!strcmp(name,"gather")) *out=gather;else if(!strcmp(name,"deposition")) *out=deposition;else if(!strcmp(name,"close")) *out=close_button;else {
+        const char* names[]={"width","height","temporal_frames","frame","shutter_duration","shutter_hold","shutter_strata"};for(int i=0;i<7;++i) if(!strcmp(name,names[i])) {*out=fields[i];return out->w>0;}return false;
     }return out->w>0;
 }
+static bool time_input(SequenceTime *result) {
+    if (input[strspn(input,"0123456789/")]) return false;
+    char *end, *tail;
+    errno=0;
+    uint64_t numerator=strtoull(input,&end,10);
+    if (end==input || *end!='/') return false;
+    uint64_t denominator=strtoull(end+1,&tail,10);
+    return tail!=end+1 && !*tail && !errno &&
+        SequenceTimeReduce((SequenceTime){numerator,denominator},result)==SEQUENCE_OK;
+}
+
+static void shutter_for_v3(void) {
+    draft_options.integrator=RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL;
+    draft_options.deposition=EDITOR_SPECTRAL_SCENE;
+    draft_options.gather=EDITOR_GATHER_SCENE;
+    draft_options.temporal_frames=1;
+    draft_options.sample_sequence=0;
+    draft_options.spectral_photons=0;
+    draft_options.spectral_exposure_stops=0;
+    draft_options.spectral_sampling=0;
+    draft_options.spectral_max_passes=0;
+    draft_options.spectral_camera_samples=0;
+}
+
 bool SceneEditorRenderPanelEvent(SDL_Event* e) {
     if(!e) return false;
     if((field>=0) && scene_editor_shared_field_event(input,sizeof(input),e))return true;
@@ -39,16 +68,37 @@ bool SceneEditorRenderPanelEvent(SDL_Event* e) {
     if(e->type==SDL_KEYDOWN && field>=0) {
         if(e->key.keysym.sym==SDLK_ESCAPE) {reset();return true;}
         if(e->key.keysym.sym==SDLK_BACKSPACE) {size_t n=strlen(input);if(n) input[n-1]=0;return true;}
-        if(e->key.keysym.sym==SDLK_RETURN) {char* end;errno=0;long value=strtol(input,&end,10);SceneEditorRenderOptions copy=draft_options;
-            int* values[]={&copy.width,&copy.height,copy.deposition?&copy.spectral_max_passes:copy.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL?&copy.spectral_camera_samples:&copy.temporal_frames,&copy.frame};
-            if(!errno && end!=input && !*end && value>=0 && value<=1000000000) {*values[field]=(int)value;if(SceneEditorRenderOptionsValid(&copy)) {draft_options=copy;reset();}}
-            if(field>=0) snprintf(feedback,sizeof(feedback),"Invalid render setting; Escape cancels.");return true;
+        if(e->key.keysym.sym==SDLK_RETURN) {
+            SceneEditorRenderOptions copy=draft_options;
+            bool valid=false;
+            if (field==4 || field==5) {
+                valid=time_input(field==4 ? &copy.shutter.duration : &copy.shutter.hold);
+            } else {
+                char *end;
+                errno=0;
+                long value=strtol(input,&end,10);
+                valid=!errno && end!=input && !*end && value>=0 && value<=1000000000;
+                if (valid) {
+                    int *values[]={&copy.width,&copy.height,copy.deposition ? &copy.spectral_max_passes :
+                        copy.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL ?
+                        &copy.spectral_camera_samples : &copy.temporal_frames,&copy.frame};
+                    if (field==6) copy.shutter.strata=(unsigned)value;
+                    else if (field==2 && copy.shutter.mode!=EDITOR_SHUTTER_OFF) copy.shutter.spp=(unsigned)value;
+                    else *values[field]=(int)value;
+                }
+            }
+            if (valid && SceneEditorRenderOptionsValid(&copy)) {
+                draft_options=copy;
+                feedback[0]=0;
+                reset();
+            } else snprintf(feedback,sizeof(feedback),"Invalid render setting. Enter seconds as N/D.");
+            return true;
         }return true;
     }
     if(e->type==SDL_KEYDOWN && e->key.keysym.sym==SDLK_ESCAPE && open) {if(SceneEditorRenderActive()) SceneEditorRenderCancel(SceneEditorRenderLatestId(),feedback,sizeof(feedback));else open=false;return true;}
     if(e->type!=SDL_MOUSEBUTTONDOWN || e->button.button!=SDL_BUTTON_LEFT) return false;
     int x=e->button.x,y=e->button.y;
-    if(hit(toggle,x,y)) {reset();open=!open;if(open) {draft_options=SceneEditorRenderOptionsGet();TimelineSample sample;if(SceneEditorTimelineCurrentSample(&sample)) draft_options.frame=(int)sample.absolute_frame;}return true;}
+    if(hit(toggle,x,y)) {reset();open=!open;if(open) {draft_options=SceneEditorRenderOptionsGet();if(draft_options.shutter.mode!=EDITOR_SHUTTER_OFF)shutter_for_v3();TimelineSample sample;if(SceneEditorTimelineCurrentSample(&sample)) draft_options.frame=(int)sample.absolute_frame;}return true;}
     if(!open) return false;
     if(hit(close_button,x,y)) {reset();open=false;return true;}
     if(hit(cancel,x,y)) {reset();SceneEditorRenderCancel(SceneEditorRenderLatestId(),feedback,sizeof(feedback));return true;}
@@ -57,8 +107,29 @@ bool SceneEditorRenderPanelEvent(SDL_Event* e) {
             json_object* job=SceneEditorRenderJobRead(SceneEditorRenderLatestId(),true,feedback,sizeof(feedback));result_verified=false;
             if(job) {json_object *verified=NULL,*settings=NULL,*width=NULL,*height=NULL,*hash=NULL;json_object_object_get_ex(job,"artifact_integrity",&verified);result_verified=json_object_get_boolean(verified);json_object_object_get_ex(job,"settings",&settings);json_object_object_get_ex(settings,"width",&width);json_object_object_get_ex(settings,"height",&height);json_object_object_get_ex(job,"image_sha256",&hash);snprintf(result_summary,sizeof(result_summary),result_verified?"Verified BMP %dx%d | SHA %.12s":"No verified final image (%dx%d).",json_object_get_int(width),json_object_get_int(height),json_object_get_string(hash));json_object_put(job);}return true;
         }
-        for(int i=0;i<4;++i) if(hit(fields[i],x,y)) {field=i;input[0]=0;do{scene_editor_shared_field_begin(input,sizeof(input),0);SDL_StartTextInput();}while(0);return true;}
-        if(hit(mode,x,y)) {reset();draft_options.integrator=draft_options.integrator==0?RAY_TRACING_3D_INTEGRATOR_DISNEY_V2:
+        for(int i=0;i<7;++i) if(hit(fields[i],x,y)) {field=i;input[0]=0;do{scene_editor_shared_field_begin(input,sizeof(input),0);SDL_StartTextInput();}while(0);return true;}
+        if (hit(shutter_mode,x,y)) {
+            reset();
+            draft_options.shutter.mode=(SceneEditorShutterMode)((draft_options.shutter.mode+1)%3);
+            if (draft_options.shutter.mode!=EDITOR_SHUTTER_PHYSICAL) draft_options.shutter.reconstruct=false;
+            if (draft_options.shutter.mode!=EDITOR_SHUTTER_OFF) shutter_for_v3();
+            return true;
+        }
+        if (hit(shutter_alignment,x,y)) {
+            draft_options.shutter.open_aligned=!draft_options.shutter.open_aligned;
+            return true;
+        }
+        if (hit(shutter_rigid,x,y)) {
+            draft_options.shutter.reconstruct=!draft_options.shutter.reconstruct;
+            return true;
+        }
+        if (hit(shutter_save,x,y)) {
+            reset();
+            if (SceneEditorShutterSet(&draft_options.shutter,feedback,sizeof(feedback)))
+                snprintf(feedback,sizeof(feedback),"Shutter defaults updated. Save scene to persist.");
+            return true;
+        }
+        if(hit(mode,x,y)) {reset();draft_options.shutter.mode=EDITOR_SHUTTER_OFF;draft_options.shutter.reconstruct=false;draft_options.integrator=draft_options.integrator==0?RAY_TRACING_3D_INTEGRATOR_DISNEY_V2:
             draft_options.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V2?RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL:0;
             draft_options.spectral_camera_samples=0;draft_options.spectral_photons=draft_options.spectral_exposure_stops=0;draft_options.spectral_sampling=draft_options.spectral_max_passes=0;draft_options.deposition=EDITOR_SPECTRAL_DIRECT;draft_options.gather=EDITOR_GATHER_SCENE;if(draft_options.integrator!=RAY_TRACING_3D_INTEGRATOR_DISNEY_V2) draft_options.temporal_frames=1;return true;}
         if(hit(deposition,x,y)) {reset();draft_options.deposition=(draft_options.deposition+1)%3;
@@ -79,23 +150,25 @@ bool SceneEditorRenderPanelEvent(SDL_Event* e) {
             draft_options.spectral_exposure_stops=draft_options.spectral_exposure_stops==2 ? -1 : draft_options.spectral_exposure_stops+1;
             return true;
         }
-        if(hit(start,x,y)) {reset();char id[64];struct timespec ts;clock_gettime(CLOCK_REALTIME,&ts);snprintf(id,sizeof(id),"ui-%d-%lld-%ld",getpid(),(long long)ts.tv_sec,ts.tv_nsec);SceneEditorRenderStart(id,&draft_options,SceneEditorDocumentRevision(),feedback,sizeof(feedback));return true;}
+        if(hit(start,x,y)) {reset();feedback[0]=0;char id[64];struct timespec ts;clock_gettime(CLOCK_REALTIME,&ts);snprintf(id,sizeof(id),"ui-%d-%lld-%ld",getpid(),(long long)ts.tv_sec,ts.tv_nsec);SceneEditorRenderStart(id,&draft_options,SceneEditorDocumentRevision(),feedback,sizeof(feedback));return true;}
     }
     if(hit(panel,x,y)) return true;return false;
 }
 static void label(SDL_Renderer* r,const char* text,int x,int y) {scene_editor_shared_label_at(r,text,x,y,(SDL_Color){225,230,240,255},12);}
 void SceneEditorRenderPanelDraw(SDL_Renderer* r) {
-    memset(fields,0,sizeof(fields));sampling=gather=exposure=photons=deposition=mode=start=cancel=results_button=close_button=toggle=(SDL_Rect){0};SceneEditorPaneLayout layout;
+    memset(fields,0,sizeof(fields));shutter_mode=shutter_alignment=shutter_save=shutter_rigid=sampling=gather=exposure=photons=deposition=mode=start=cancel=results_button=close_button=toggle=(SDL_Rect){0};SceneEditorPaneLayout layout;
     if(!r || !SceneEditorGetPaneLayout(&layout) || (SceneEditorWorkspaceProfileGet()!=SCENE_WORKSPACE_RENDER && !SceneEditorRenderActive())) return;
     const char* current=SceneEditorRenderLatestId();
-    if(strcmp(current,panel_job_id)) {snprintf(panel_job_id,sizeof(panel_job_id),"%s",current);draft_options=SceneEditorRenderOptionsGet();result_summary[0]=0;result_verified=false;if(SceneEditorRenderActive()) open=true;}
+    if(strcmp(current,panel_job_id)) {snprintf(panel_job_id,sizeof(panel_job_id),"%s",current);draft_options=SceneEditorRenderOptionsGet();if(draft_options.shutter.mode!=EDITOR_SHUTTER_OFF)shutter_for_v3();result_summary[0]=0;result_verified=false;if(SceneEditorRenderActive()) open=true;}
     toggle=(SDL_Rect){layout.viewport_rect.x+8,layout.viewport_rect.y+8,132,28};SceneEditorSharedUiPanelButton(r,6,128,toggle,"Render frame",open,true);if(!open) return;
-    int extra=draft_options.deposition ? 64 : 0;
+    bool shutter=draft_options.shutter.mode!=EDITOR_SHUTTER_OFF;
+    bool held=draft_options.shutter.mode==EDITOR_SHUTTER_HELD_WORLD;
+    int extra=shutter || draft_options.deposition ? 64 : 0;
     panel=(SDL_Rect){toggle.x,toggle.y+34,360,350+extra};SDL_SetRenderDrawColor(r,30,34,43,255);SDL_RenderFillRect(r,&panel);
-    int values[]={draft_options.width,draft_options.height,draft_options.deposition?draft_options.spectral_max_passes:draft_options.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL?draft_options.spectral_camera_samples:draft_options.temporal_frames,draft_options.frame};const char* names[]={"Width","Height",draft_options.deposition?"Max passes (0=auto)":draft_options.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL?"Samples (0=scene)":"Passes","Frame"};
+    int values[]={draft_options.width,draft_options.height,shutter?(int)draft_options.shutter.spp:draft_options.deposition?draft_options.spectral_max_passes:draft_options.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL?draft_options.spectral_camera_samples:draft_options.temporal_frames,draft_options.frame};const char* names[]={"Width","Height",shutter?"SPP per stratum":draft_options.deposition?"Max passes (0=auto)":draft_options.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL?"Samples (0=scene)":"Passes","Frame"};
     for(int i=0;i<4;++i) {fields[i]=(SDL_Rect){panel.x+8,panel.y+8+i*32,170,28};if(field==i) snprintf(rows[i],sizeof(rows[i]),"%s: %s_",names[i],input);else snprintf(rows[i],sizeof(rows[i]),"%s: %d",names[i],values[i]);SceneEditorSharedUiPanelButton(r,6,256+(i),fields[i],rows[i],field==i,!SceneEditorRenderActive());}
     mode=(SDL_Rect){panel.x+184,panel.y+8,166,28};SceneEditorSharedUiPanelButton(r,6,384,mode,draft_options.integrator==0?"Direct Light":draft_options.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V2?"Disney V2":"Disney V3 Spectral",false,!SceneEditorRenderActive());
-    if (draft_options.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL) {
+    if (!shutter && draft_options.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL) {
         deposition=(SDL_Rect){panel.x+184,panel.y+40,166,28};
         const char *modes[]={"Scene transport","Surface photons","Surface + volume"};
         SceneEditorSharedUiPanelButton(r,6,385,deposition,modes[draft_options.deposition],false,!SceneEditorRenderActive());
@@ -115,11 +188,55 @@ void SceneEditorRenderPanelDraw(SDL_Renderer* r) {
         SceneEditorSharedUiPanelButton(r,6,386,photons,count,false,!SceneEditorRenderActive());
         SceneEditorSharedUiPanelButton(r,6,387,exposure,ev,false,!SceneEditorRenderActive());
     }
+    bool editable=!SceneEditorRenderActive();
+    shutter_mode=(SDL_Rect){panel.x+184,panel.y+(shutter ? 40 : 72),166,28};
+    if (!shutter && draft_options.deposition) shutter_mode=(SDL_Rect){panel.x+8,panel.y+136,170,28};
+    const char *shutter_modes[]={"Shutter Off","Shutter Physical","Shutter Held World"};
+    SceneEditorSharedUiPanelButton(r,6,400,shutter_mode,shutter_modes[draft_options.shutter.mode],false,editable);
+    shutter_save=(SDL_Rect){panel.x+184,panel.y+104,166,28};
+    if (!shutter && draft_options.deposition) shutter_save=(SDL_Rect){panel.x+8,panel.y+168,170,28};
+    SceneEditorSharedUiPanelButton(r,6,401,shutter_save,"Apply shutter defaults",false,editable);
+    if (shutter) {
+        shutter_alignment=(SDL_Rect){panel.x+184,panel.y+72,166,28};
+        SceneEditorSharedUiPanelButton(r,6,402,shutter_alignment,
+            draft_options.shutter.open_aligned?"Align Open":"Align Center",false,editable);
+        fields[4]=(SDL_Rect){panel.x+8,panel.y+136,170,28};
+        fields[6]=(SDL_Rect){panel.x+8,panel.y+168,170,28};
+        if (held) fields[5]=(SDL_Rect){panel.x+184,panel.y+136,166,28};
+        else {
+            shutter_rigid=(SDL_Rect){panel.x+184,panel.y+136,166,28};
+            SceneEditorSharedUiPanelButton(r,6,403,shutter_rigid,
+                draft_options.shutter.reconstruct?"Rigid Subtick":"Rigid Exact",false,editable);
+        }
+        if(field==4) snprintf(rows[4],sizeof(rows[4]),"Duration %s_",input);
+        else snprintf(rows[4],sizeof(rows[4]),"Duration %" PRIu64 "/%" PRIu64 " s",
+                      draft_options.shutter.duration.numerator,draft_options.shutter.duration.denominator);
+        if(field==5) snprintf(rows[5],sizeof(rows[5]),"Hold %s_",input);
+        else snprintf(rows[5],sizeof(rows[5]),"Hold %" PRIu64 "/%" PRIu64 " s",
+                      draft_options.shutter.hold.numerator,draft_options.shutter.hold.denominator);
+        if(field==6) snprintf(rows[6],sizeof(rows[6]),"Strata %s_",input);
+        else snprintf(rows[6],sizeof(rows[6]),"Strata %u",draft_options.shutter.strata);
+        for(int j=4;j<7;++j) if(fields[j].w)
+            SceneEditorSharedUiPanelButton(r,6,404+j,fields[j],rows[j],field==j,editable);
+    }
     start=(SDL_Rect){panel.x+8,panel.y+144+extra,80,28};cancel=(SDL_Rect){panel.x+96,panel.y+144+extra,80,28};results_button=(SDL_Rect){panel.x+184,panel.y+144+extra,80,28};close_button=(SDL_Rect){panel.x+272,panel.y+144+extra,78,28};SceneEditorSharedUiPanelButton(r,6,512,start,"Start",false,!SceneEditorRenderActive());SceneEditorSharedUiPanelButton(r,6,640,cancel,"Cancel",false,SceneEditorRenderActive());SceneEditorSharedUiPanelButton(r,6,768,results_button,"Results",false,!SceneEditorRenderActive() && *SceneEditorRenderLatestId());SceneEditorSharedUiPanelButton(r,6,896,close_button,"Close",false,true);
     const char* id=SceneEditorRenderLatestId();json_object* job=NULL;char message[256];if(*id) job=SceneEditorRenderJobRead(id,false,message,sizeof(message));
-    if(job) {json_object *state=NULL,*passes=NULL;json_object_object_get_ex(job,"state",&state);json_object_object_get_ex(job,"completed_subpasses",&passes);json_object *sampling_state=NULL,*sampling_status=NULL;
-        json_object_object_get_ex(job,"spectral_sampling",&sampling_state);
-        if(sampling_state) json_object_object_get_ex(sampling_state,"status",&sampling_status);
-        snprintf(status,sizeof(status),"%s | %s | passes: %d",json_object_get_string(state),sampling_status?json_object_get_string(sampling_status):"render",json_object_get_int(passes));json_object_put(job);}else snprintf(status,sizeof(status),"No render job.");
-    label(r,status,panel.x+8,panel.y+184+extra);label(r,id,panel.x+8,panel.y+208+extra);label(r,"Output: .optic-renders/<job ID>/frame.bmp",panel.x+8,panel.y+232+extra);label(r,"Scene stays unsaved; edits pause during render.",panel.x+8,panel.y+256+extra);label(r,result_summary,panel.x+8,panel.y+286+extra);label(r,feedback,panel.x+8,panel.y+310+extra);
+    if(job) {
+        json_object *state=json_object_object_get(job,"state");
+        json_object *settings=json_object_object_get(job,"settings");
+        json_object *job_shutter=json_object_object_get(settings,"shutter");
+        if (job_shutter) {
+            snprintf(status,sizeof(status),"%s | %d time strata",
+                     json_object_get_string(state),
+                     json_object_get_int(json_object_object_get(job_shutter,"time_strata")));
+        } else {
+            json_object *passes=json_object_object_get(job,"completed_subpasses");
+            json_object *sampling_state=json_object_object_get(job,"spectral_sampling");
+            json_object *sampling_status=json_object_object_get(sampling_state,"status");
+            snprintf(status,sizeof(status),"%s | %s | passes: %d",json_object_get_string(state),
+                     sampling_status?json_object_get_string(sampling_status):"render",json_object_get_int(passes));
+        }
+        json_object_put(job);
+    } else snprintf(status,sizeof(status),"No render job.");
+    label(r,status,panel.x+8,panel.y+184+extra);label(r,id,panel.x+8,panel.y+208+extra);label(r,shutter ? "Output under job ID / capture" : "Output under job ID / frame.bmp",panel.x+8,panel.y+232+extra);label(r,shutter ? "Save scene before shutter capture." : "Edits pause during render.",panel.x+8,panel.y+256+extra);label(r,result_summary,panel.x+8,panel.y+286+extra);label(r,feedback,panel.x+8,panel.y+310+extra);
 }

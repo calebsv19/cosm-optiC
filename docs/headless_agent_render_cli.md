@@ -5,7 +5,7 @@
 
 For opt-in, single-image physical exposure using an authored continuous timeline, see
 [local V3 physical shutter stills](v3_physical_shutter.md). This route has its own
-versioned request and exposure receipt.
+versioned request and exposure receipt. The [desktop and sealed worker workflow](v3_physical_shutter.md#render-panel-and-mcp) uses that same native capture planner.
 
 For ordinary opaque spectral indirect lighting, see the [V3 surface path workflow](spectral_surface_path.md) and [backend contract](spectral_transport_backend.md). Native rendering, editor jobs and local headless v2 requests share the versioned quality default, scene policy and diagnostics. Explicit per-object spectra, native RGB adapters, mesh geometry and a homogeneous scattering medium are supported within the documented limits. The prism calibration and glass photon-map estimator remain separate routes.
 

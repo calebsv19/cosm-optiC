@@ -1142,6 +1142,15 @@ static int run_render(const RayTracingAgentRenderRequest *request,
 #include "render/runtime_caustic_photon_receiver_accounting_3d.h"
 
 int main(int argc, char **argv) {
+    if (argc==2 && !strcmp(argv[1],"--shutter-capabilities")) {
+        char digest[65];
+        if (!ray_tracing_sha256_file(argv[0],digest)) return 2;
+        printf("{\"schema\":\"optic_shutter_worker_v1\","
+               "\"capture\":\"optic_v3_shutter_capture_v1\","
+               "\"receipt\":\"optic_v3_shutter_exposure_v1\","
+               "\"renderer_sha256\":\"%s\"}\n",digest);
+        return 0;
+    }
     if(argc==2 && !strcmp(argv[1],"--surface-capabilities")) {puts(RuntimeSurfaceGraphCapabilities());return 0;}
     if(argc==3 && !strcmp(argv[1],"--validate-surface-graph")) {
         FILE *file=fopen(argv[2],"rb");if(!file)return 2;
