@@ -88,7 +88,8 @@ static bool spectral_film_region(const RuntimeSpectralPencil *p, const RuntimeSp
                                 const RuntimeNative3DPreparedFrame *frame, int x0, int y0, int x1, int y1,
                                 uint8_t *pixels, float *radiance, int stride, RuntimeSpectralReadout *out,
                                 char *diag, size_t size, double dx, double dy, const uint8_t *mask, bool signed_rgb,
-                                const RuntimeNative3DSamplingContext *camera_sampling) {
+                                const RuntimeNative3DSamplingContext *camera_sampling,
+                                RuntimeSpectralMapPixelConsumer consumer, void *user) {
     const RuntimeScene3D *scene = frame->traceScene ? frame->traceScene : &frame->scene;
     RuntimeSpectralMapStats *st = &out->map;
     RuntimeSpectralSkyLighting *sky = p->diffuse.enabled
@@ -119,6 +120,7 @@ static bool spectral_film_region(const RuntimeSpectralPencil *p, const RuntimeSp
         for (int x = x0; x < x1; ++x) {
             if (mask && !mask[(size_t)y * frame->width + x]) continue;
             Vec3 xyz = vec3(0, 0, 0);
+            RuntimeSpectralPathProbe components = {0};
             double px = x + dx, py = y + dy;
             if (camera_sampling)
                 RuntimeNative3DSampling_PixelPosition(camera_sampling, x, y, &px, &py);
@@ -178,7 +180,7 @@ static bool spectral_film_region(const RuntimeSpectralPencil *p, const RuntimeSp
                         double radiance =
                             hit.receiver
                                 ? RuntimeSpectralSurfaceMap_Gather(cached, p, scene, &hit, b, &st->candidates,
-                                    probe ? &direct : NULL, probe ? &deposit : NULL, exact ? &color : NULL)
+                                    probe || consumer ? &direct : NULL, probe ? &deposit : NULL, exact ? &color : NULL)
                                 : 0;
                         if (hit.receiver && (p->reflectance.count || p->use_scene_texture) &&
                             !strcmp(scene->primitives[hit.primitive].source.objectId, p->receiver_id)) {
@@ -230,6 +232,16 @@ static bool spectral_film_region(const RuntimeSpectralPencil *p, const RuntimeSp
                             band_xyz = vec3_add(band_xyz, vec3_scale(delta, hit.weight * reflectance / normalizer));
                         }
                         xyz = vec3_add(xyz, band_xyz);
+                        if (consumer) {
+                            double direct_response=hit.weight*direct*reflectance/normalizer;
+                            double volume_response=hit.inscattered/normalizer;
+                            components.direct=vec3_add(components.direct,vec3_scale(observer[b],direct_response));
+                            components.volume=vec3_add(components.volume,vec3_scale(observer[b],volume_response));
+                            components.indirect=vec3_add(components.indirect,vec3_sub(band_xyz,
+                                vec3_scale(observer[b],direct_response+volume_response)));
+                            components.volume_order[0]=vec3_add(components.volume_order[0],
+                                vec3_scale(observer[b],hit.single_scatter/normalizer));
+                        }
                     }
                 }
             }
@@ -240,6 +252,16 @@ static bool spectral_film_region(const RuntimeSpectralPencil *p, const RuntimeSp
             if (y == p->strip_y && x >= p->strip_x && x - p->strip_x < p->strip_count)
                 out->strip_xyz[x - p->strip_x] = xyz;
             if (probe) { probe->xyz = xyz; probe->signed_rgb = RuntimeSpectral_LinearRGB(xyz); }
+            if (consumer) {
+                components.total=xyz;
+                if (!consumer(&components,user)) {
+                    RuntimeSpectralCameraCache_Free(camera_cache,NULL);
+                    RuntimeSpectralSkyLighting_Free(sky);
+                    snprintf(diag,size,"recorded volume linear film refused");
+                    return false;
+                }
+                continue;
+            }
             if (p->display_sensor >= 0)
                 xyz = vec3_scale(vec3(.95047, 1, 1.08883), signals[p->display_sensor]);
             Vec3 rgb = RuntimeSpectral_LinearRGB(vec3_scale(xyz, p->exposure));
@@ -263,12 +285,21 @@ bool RuntimeSpectralFilm_Region(const RuntimeSpectralPencil *p, const RuntimeSpe
     const RuntimeNative3DPreparedFrame *frame, int x0, int y0, int x1, int y1,
     uint8_t *pixels, float *radiance, int stride, RuntimeSpectralReadout *out, char *diag, size_t size) {
     return spectral_film_region(p, map, frame, x0, y0, x1, y1, pixels, radiance, stride,
-                                out, diag, size, 0, 0, NULL, false, NULL);
+                                out, diag, size, 0, 0, NULL, false, NULL, NULL, NULL);
+}
+bool RuntimeSpectralFilm_ConsumeVolume(const RuntimeSpectralPencil *p,
+    const RuntimeSpectralSurfaceMap *map, const RuntimeNative3DPreparedFrame *frame,
+    RuntimeSpectralReadout *out, RuntimeSpectralMapPixelConsumer consumer, void *user,
+    char *diag, size_t size) {
+    if (!p || !p->active_volume || p->glass_id[0] || p->diffuse.enabled ||
+        p->display_sensor >= 0 || !consumer) return false;
+    return spectral_film_region(p,map,frame,0,0,frame->width,frame->height,
+        NULL,NULL,0,out,diag,size,0,0,NULL,false,NULL,consumer,user);
 }
 bool RuntimeSpectralFilm_Sample(const RuntimeSpectralPencil *p, const RuntimeSpectralSurfaceMap *map,
     const RuntimeNative3DPreparedFrame *frame, int y0, int y1, double dx, double dy,
     const RuntimeNative3DSamplingContext *camera_sampling, const uint8_t *mask, float *radiance, RuntimeSpectralReadout *out, char *diag, size_t size) {
     return spectral_film_region(p, map, frame, 0, y0, frame->width, y1, NULL,
         radiance + (size_t)y0 * frame->width * RUNTIME_NATIVE_3D_RADIANCE_CHANNELS,
-        frame->width, out, diag, size, dx, dy, mask, true, camera_sampling);
+        frame->width, out, diag, size, dx, dy, mask, true, camera_sampling, NULL, NULL);
 }

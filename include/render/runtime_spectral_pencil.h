@@ -69,6 +69,7 @@ typedef enum {
 } RuntimeSpectralReconstructionMode;
 typedef struct {
     RuntimeSpectralVolumeKind kind;
+    bool content_identity; /* Explicit authenticated shutter pins provide path-independent identity. */
     RuntimeSpectralReconstructionMode reconstruction;
     bool disable_camera_cache; /* Reference camera traversal/source switch; false preserves exact reuse. */
     double phase_tolerance; /* Relative HG bound; zero requests exact per-ray evaluation. */

@@ -67,8 +67,9 @@ vertical field-of-view tracks. Each moving track must cover the aperture on
 its clock. Preflight refuses intervals outside the last authored frame,
 camera end holds, internal cuts, and internal stepped keys. This profile
 qualifies diffuse surfaces, plane mirrors and the single smooth-glass
-configuration below. Recorded sources, generic attachments, rough
-transmission and participating media require other adapters.
+configuration below. Recorded rigid results and participating media use the
+specific source adapters below. Generic attachments and rough transmission
+have separate qualification boundaries.
 See [camera clocks](camera_sequence.md) and [V3 profiles](spectral_surface_path.md).
 
 The sampler supports 1–128 midpoint strata, 1–4 exposure replicates and
@@ -133,6 +134,85 @@ are qualified in separate scene configurations. See
 [the ordinary V3 material and caustic contract](spectral_surface_path.md).
 Run `make test-headless-shutter-optics` for the analytic reflection check,
 independent native still comparisons, and sparse glass-sequence readback.
+
+## Recorded rigid motion
+
+Use a saved scene with an authenticated `ray_rigid_result_binding_v1`, its
+`rigid_scene` contract, and a zero-origin unretimed authored timeline and
+camera rig. The scene pins each runtime mesh with
+`extensions.line_drawing.runtime_mesh_path` and `runtime_mesh_sha256`.
+The native reader authenticates the original result, body bindings, visual
+meshes and source pose table. The sparse coordinator seals the supported
+`ball_rigid_result_bundle_v1` dependencies and the visible mesh bytes along
+with the scene. Physical uses the recording's 240 Hz tick clock. Held World
+pins one exact recorded tick while the camera advances.
+
+The default reads exact ticks. An aperture can contain exact samples on either
+side of an impact, with the recorded solver states used at each selected time.
+To reconstruct between adjacent ticks in free flight, set
+`capture.rigid_reconstruction` to `"linear_slerp"` on a Physical capture.
+This interpolates center-of-mass translation and takes the shortest quaternion
+arc. It checks the entire aperture and its bounding ticks against the
+authenticated contact table. Any recorded contact there refuses reconstruction.
+It never advances the solver. Use exact samples near contacts or supply a
+producer recording with the needed temporal resolution. The receipt records
+the source revision, native body IDs, source tick and optional fractional
+offset, COM and quaternion alongside prepared mesh transforms. An edited
+Play/Hold/Resume sequence clock belongs to the separate sequence playback
+workflow.
+
+## Participating media
+
+An ordinary V3 `surface_path_v1.medium` supplies a homogeneous box. The moved
+glass element or receiver is sampled alongside the camera. The ordinary V3
+surface and volume map is built independently for every shutter sample and
+replicate, with same-time surface deposition and volume scattering ledgers.
+The volume-caustic layer is included in total volume, and the surface gather
+and its bounce retain their own XYZ layers.
+
+For recorded fields, save the existing spectral volume calibration profile
+with `participating_volume_v1` and its surface map. Set
+`sampling.camera_spp_per_stratum` to 1 for this estimator's native
+pixel-center evaluation. Add a typed pin table under
+`extensions.ray_tracing.authoring.shutter_volume`.
+
+```json
+{
+  "rate": {"numerator": 100, "denominator": 1},
+  "frames": [
+    {"tick": 0, "path": "media/00.vf3d", "sha256": "<sha256>"},
+    {"tick": 10, "path": "media/10.vf3d", "sha256": "<sha256>"}
+  ]
+}
+```
+
+The positive rational rate maps world seconds to producer ticks. Each pin has
+a strictly increasing tick and the digest of a scene-relative file. The
+saved profile's initial source path and frame index must match one pin.
+For a water-heightfield source, each pin's `path` names a single-frame
+manifest, and `frame_path` and `frame_sha256` also pin its neighboring data
+file. For a particle Mie field, supply the profile's scene-relative
+`mie_phase_path` and add `mie_phase_sha256` alongside `rate` and `frames`.
+The file header's native index and physical time must agree with the pin.
+The exact aperture must fit the pinned interval. Every requested midpoint
+must have a pinned state. Held World selects the same pinned field at every
+camera time. This route supports up to 128 pins and 512 MiB of declared
+inputs and uses the same 8,388,608-launch exposure cap.
+
+This recorded-field route uses the no-glass, box-reconstructed spectral
+calibration estimator. It reports direct receiver light, mapped
+surface-indirect light and volume in the raw film. Of the volume subset layers,
+it supplies single scatter only. Every sample has its own field and map
+identity, and the receipt includes the per-band energy ledger. Sparse
+schedules preserve the exact inputs, including water manifests and Mie tables.
+Between-field interpolation and combined recorded rigid-body/volume transport
+require additional source contracts.
+
+Run `make test-headless-shutter-homogeneous test-headless-shutter-volume`
+for maintained local fixtures. The integration script
+`tests/integration/test_headless_shutter_rigid.py` takes an authenticated
+portable rigid fixture supplied with `--fixture`, a candidate renderer
+supplied with `--cli` and a fresh directory supplied with `--out`.
 
 ## Held world
 

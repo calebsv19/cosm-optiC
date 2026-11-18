@@ -425,7 +425,8 @@ void RuntimeNative3DPreparedSceneCacheResetForTests(void) {
 
 bool runtime_native_3d_prepared_scene_build_or_copy_for_frame(
     RuntimeScene3D* scene,
-    double normalized_t) {
+    double normalized_t, const struct RayEvaluatedSceneSnapshot *rigid_shutter) {
+    if (rigid_shutter) return RuntimeScene3DBuilder_BuildForRigidShutter(scene, normalized_t, rigid_shutter);
     const bool dataflow_enabled = RuntimeFrameDataflowLedger3D_IsEnabled();
 
     if (!scene) return false;

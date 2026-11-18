@@ -22,6 +22,12 @@ bool RuntimeSpectralFilm_Region(const RuntimeSpectralPencil *p, const RuntimeSpe
                                 const RuntimeNative3DPreparedFrame *frame, int x0, int y0, int x1, int y1,
                                 uint8_t *pixels, float *radiance, int stride, RuntimeSpectralReadout *out,
                                 char *diag, size_t size);
+/* Linear sensor-independent light accounting for the qualified no-glass
+ * recorded-volume estimator. The mapped surface is its indirect term. */
+typedef bool (*RuntimeSpectralMapPixelConsumer)(const RuntimeSpectralPathProbe *,void *);
+bool RuntimeSpectralFilm_ConsumeVolume(const RuntimeSpectralPencil *,
+    const RuntimeSpectralSurfaceMap *, const RuntimeNative3DPreparedFrame *,
+    RuntimeSpectralReadout *, RuntimeSpectralMapPixelConsumer, void *,char *,size_t);
 /* Sparse camera masks are native samples; linear values retain signed RGB. */
 bool RuntimeSpectralFilm_Sample(const RuntimeSpectralPencil *p, const RuntimeSpectralSurfaceMap *map,
     const RuntimeNative3DPreparedFrame *frame, int y0, int y1, double dx, double dy,

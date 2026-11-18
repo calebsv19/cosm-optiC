@@ -53,6 +53,9 @@ bool RuntimeScene3DBuilder_BuildFromPrimitiveSeedStateAtT(
     const RuntimeSceneBridge3DPrimitiveSeedState* seed_state,
     double normalized_t);
 bool RuntimeScene3DBuilder_BuildFromBridgeSeeds(RuntimeScene3D* scene);
+struct RayEvaluatedSceneSnapshot;
+bool RuntimeScene3DBuilder_BuildForRigidShutter(RuntimeScene3D *, double,
+    const struct RayEvaluatedSceneSnapshot *);
 bool RuntimeScene3DBuilder_BuildFromBridgeSeedsAtT(RuntimeScene3D* scene, double normalized_t);
 bool RuntimeScene3DBuilder_BuildRouteProbeFromBridgeSeedsAtT(RuntimeScene3D* scene,
                                                              double normalized_t);

@@ -407,6 +407,7 @@ RAY_TRACING_RENDER_HEADLESS_DEPS = \
 	$(BUILD_DIR)/tools/cli/ray_tracing_headless_spectral_native.o \
 	$(BUILD_DIR)/tools/cli/ray_tracing_headless_shutter.o \
 	$(BUILD_DIR)/tools/cli/ray_tracing_headless_shutter_request.o \
+	$(BUILD_DIR)/tools/cli/ray_tracing_headless_shutter_volume.o \
 	$(BUILD_DIR)/animation/shutter_exposure.o \
 	$(BUILD_DIR)/render/runtime_spectral_shutter_film.o \
 	$(BUILD_DIR)/app/agent_render_request_helpers.o \

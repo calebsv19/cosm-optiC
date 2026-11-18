@@ -1,8 +1,10 @@
 #include "ray_tracing_headless_shutter_request.h"
+#include "ray_tracing_headless_shutter_volume.h"
 
 #include "app/ray_tracing_request_utils.h"
 #include "app/ray_tracing_sha256.h"
 #include "import/runtime_camera_rig.h"
+#include "import/runtime_rigid_result.h"
 #include "import/runtime_scene_object_timeline.h"
 #include "import/runtime_scene_timeline.h"
 #include "render/runtime_spectral_scene_profile.h"
@@ -81,14 +83,58 @@ static json_object *authoring(json_object *scene) {
     return field(field(field(scene, "extensions"), "ray_tracing"), "authoring");
 }
 
-bool ShutterStillRequest_CheckGlassAsset(const ShutterStillRequest *q) {
-    if (!q->glass_asset_path[0]) return true;
+bool ShutterStillRequest_CheckAsset(const char *path, const char *sha, size_t limit) {
     char resolved[PATH_MAX], digest[65];
     struct stat st;
-    return realpath(q->glass_asset_path, resolved) && !strcmp(resolved, q->glass_asset_path) &&
+    return realpath(path, resolved) && !strcmp(resolved, path) &&
            lstat(resolved, &st) == 0 && S_ISREG(st.st_mode) &&
-           st.st_size > 0 && st.st_size <= 4*1024*1024 &&
-           ray_tracing_sha256_file(resolved, digest) && !strcmp(digest, q->glass_asset_sha256);
+           st.st_size > 0 && (uint64_t)st.st_size <= limit &&
+           ray_tracing_sha256_file(resolved, digest) && !strcmp(digest, sha);
+}
+
+bool ShutterStillRequest_CheckGlassAsset(const ShutterStillRequest *q) {
+    return !q->glass_asset_path[0] || ShutterStillRequest_CheckAsset(q->glass_asset_path, q->glass_asset_sha256, 4*1024*1024);
+}
+
+bool ShutterStillRequest_LocalPath(const ShutterStillRequest *q, const char *relative, char path[PATH_MAX]) {
+    const char letters[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-/.";
+    if (!relative[0] || relative[0]=='/' || relative[strspn(relative, letters)] ||
+        strstr(relative, "..")) return false;
+    char dir[PATH_MAX], base[PATH_MAX], resolved[PATH_MAX];
+    RayTracingDirnameOf(q->scene_path, dir, sizeof(dir));
+    return realpath(dir, base) &&
+           snprintf(path, PATH_MAX, "%s/%s", base, relative) < PATH_MAX &&
+           realpath(path, resolved) && !strcmp(path, resolved);
+}
+
+bool ShutterStillRequest_CheckRigidInputs(const ShutterStillRequest *q, bool authenticate) {
+    if (!q->rigid) return true;
+    char resolved[PATH_MAX];
+    if (!realpath(q->rigid_bundle, resolved) || strcmp(resolved, q->rigid_bundle)) return false;
+    for (size_t i=0; i<q->rigid_mesh_count; ++i) {
+        const ShutterAsset *mesh=&q->rigid_meshes[i];
+        if (!ShutterStillRequest_CheckAsset(mesh->path, mesh->sha256, 64*1024*1024)) return false;
+    }
+    if (!authenticate) return true;
+    RuntimeRigidResult *candidate = NULL;
+    bool valid = RuntimeRigidResultPrepare(q->scene, q->scene_path, &candidate, NULL, 0) &&
+        candidate && RuntimeRigidResultMeshesMatch(candidate, ray_tracing_runtime_mesh_assets_last(), NULL, 0);
+    RuntimeRigidResultFree(candidate);
+    return valid;
+}
+
+static bool admit_rigid_mesh(ShutterStillRequest *q, json_object *obj) {
+    json_object *ext = field(obj, "extensions");
+    json_object *mesh = field(ext, "line_drawing");
+    const char *path = word(mesh, "runtime_mesh_path");
+    const char *sha = word(mesh, "runtime_mesh_sha256");
+    ShutterAsset *asset = &q->rigid_meshes[q->rigid_mesh_count];
+    if (!fields(ext, 1) || !fields(mesh, 2) || !field(obj, "geometry_ref") ||
+        strlen(sha)!=64 || sha[strspn(sha,"0123456789abcdef")] ||
+        !ShutterStillRequest_LocalPath(q, path, asset->path)) return false;
+    memcpy(asset->sha256, sha, sizeof(asset->sha256));
+    ++q->rigid_mesh_count;
+    return true;
 }
 
 static bool admit_glass_asset(ShutterStillRequest *q, json_object *object) {
@@ -119,17 +165,30 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
     json_object *ray = field(extensions, "ray_tracing");
     json_object *author = authoring(q->scene);
     json_object *objects = field(q->scene, "objects");
+    json_object *result = field(ray, "rigid_result");
+    json_object *recorded_volume = field(author, "shutter_volume");
+    q->rigid = result != NULL;
+    if (q->rigid) {
+        const char *rev = word(result, "result_revision");
+        if (!field(extensions, "rigid_scene") || !RuntimeRigidResultValidateReference(q->scene, diag, size) ||
+            !ShutterStillRequest_LocalPath(q, word(result, "bundle_path"), q->rigid_bundle) || strlen(rev)!=64)
+            return refuse(diag, size, "shutter needs an authenticated scene-relative rigid recording");
+        memcpy(q->rigid_revision, rev, sizeof(q->rigid_revision));
+    }
     if (strcmp(word(q->scene, "schema_variant"), "scene_runtime_v1") ||
         strcmp(word(q->scene, "unit_system"), "meters") ||
         !json_object_is_type(objects, json_type_array) || !json_object_array_length(objects) ||
         json_object_array_length(objects) > 32 ||
-        !fields(extensions, 1) || !fields(ray, 2) || !fields(author, 2) ||
+        !fields(extensions, q->rigid ? 2 : 1) || !fields(ray, q->rigid ? 3 : 2) ||
+        !fields(author, recorded_volume ? 3 : 2) ||
         !field(author, "scene_timeline") || !field(author, "camera_rig") ||
         !field(ray, "spectral_transport_v1")) {
         return refuse(diag, size, "shutter needs a meter-scale authored camera rig and timeline with a saved ordinary V3 profile; recorded and attached sources are outside this route");
     }
     json_object_object_foreach(q->scene, key, value) {
         (void)value;
+        if (q->rigid && (!strcmp(key,"constraints") || !strcmp(key,"hierarchy") ||
+            !strcmp(key,"materials") || !strcmp(key,"space_mode_intent"))) continue;
         if (strcmp(key, "schema_family") && strcmp(key, "schema_variant") &&
             strcmp(key, "schema_version") && strcmp(key, "scene_id") &&
             strcmp(key, "space_mode_default") && strcmp(key, "unit_system") &&
@@ -144,6 +203,11 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
     for (size_t i = 0; i < json_object_array_length(objects); ++i) {
         json_object *object = json_object_array_get_idx(objects, i);
         const char *kind = word(object, "object_type");
+        if (q->rigid && !strcmp(kind, "mesh_asset_instance")) {
+            if (!admit_rigid_mesh(q, object))
+                return refuse(diag, size, "shutter needs digest-matched scene-relative rigid meshes");
+            continue;
+        }
         if (q->profile.glass_id[0] && !strcmp(word(object, "object_id"), q->profile.glass_id)) {
             if (strcmp(kind, "mesh_asset_instance") || !admit_glass_asset(q, object))
                 return refuse(diag, size, "smooth glass needs one digest-matched scene-relative runtime mesh");
@@ -155,16 +219,27 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
             return refuse(diag, size, "shutter supports inline planes and boxes plus one pinned smooth-glass mesh");
         }
     }
+    if (recorded_volume) {
+        if (q->rigid || q->rigid_subtick)
+            return refuse(diag,size,"recorded volume requires its own shutter scene");
+        return ShutterRecordedVolume_Read(q,recorded_volume,diag,size);
+    }
     RuntimeSpectralSurfacePathConfig *p = &q->profile.surface_path;
     if (!p->enabled || p->native_materials || p->native_sources || !p->material_count ||
-        p->medium || q->profile.map.enabled || (q->profile.glass_id[0] && !q->glass_asset_path[0]) ||
+        q->profile.map.enabled ||
+        (q->rigid && (p->medium || q->profile.glass_id[0] || !q->rigid_mesh_count)) ||
+        (q->profile.glass_id[0] && !q->glass_asset_path[0]) ||
         q->profile.volume.kind || !p->linear_components || p->output_component ||
         p->probe_count || p->trace_enabled || p->sample_audit_enabled) {
-        return refuse(diag, size, "shutter needs explicit V3 surfaces and a full linear beauty film without media or diagnostic probes");
+        return refuse(diag, size, "shutter needs explicit V3 surfaces and a full linear beauty film without attached media or diagnostic probes");
     }
     for (int i = 0; i < p->material_count; ++i) {
         if (p->materials[i].ggx) return refuse(diag, size, "shutter admits diffuse and ideal mirror surfaces with separately qualified smooth glass");
     }
+    if (q->rigid_subtick && !q->rigid)
+        return refuse(diag, size, "rigid_reconstruction requires an authenticated rigid result");
+    if (!ShutterStillRequest_CheckRigidInputs(q, false))
+        return refuse(diag, size, "shutter rigid inputs changed or unavailable");
     uint64_t launches = (uint64_t)p->caustic_passes*p->caustic_photons_per_pass*
                         q->settings.strata*q->settings.replicates;
     if (launches > UINT64_C(8388608))
@@ -191,7 +266,11 @@ static bool parse_request(json_object *root, const char *dir, ShutterStillReques
     const char *camera = word(capture, "camera_id");
     const char *mode = word(shutter, "mode");
     q->settings.held_world = !strcmp(mode, "held_world");
-    if (!fields(capture, q->settings.held_world ? 4 : 3) ||
+    bool reconstruction = json_object_object_get_ex(capture, "rigid_reconstruction", NULL);
+    q->rigid_subtick = reconstruction && !strcmp(word(capture, "rigid_reconstruction"), "linear_slerp");
+    if (reconstruction && (!q->rigid_subtick || q->settings.held_world))
+        return refuse(diag, size, "rigid_reconstruction requires linear_slerp on a Physical capture");
+    if (!fields(capture, (q->settings.held_world ? 4 : 3)+reconstruction) ||
         strcmp(word(capture, "domain"), q->settings.held_world ? "presentation" : "simulation") ||
         (q->settings.held_world &&
          !ratio(capture, "held_simulation_time_s", &q->settings.held_simulation_time))) {
@@ -291,13 +370,23 @@ static bool tracks_cover(const ShutterStillRequest *q, const ShutterExposurePlan
     return true;
 }
 
-bool ShutterStillRequest_Plan(const ShutterStillRequest *q, TimelineRate rate,
+bool ShutterStillRequest_Plan(ShutterStillRequest *q, TimelineRate rate,
                               TimelineRange range, ShutterExposurePlan *plan,
                               CameraSequenceSample *camera, char *diag, size_t size) {
+    if (q->rigid && range.start_frame != 0)
+        return refuse(diag, size, "recorded shutter requires a zero-origin unretimed source timeline");
     SequenceStatus status = ShutterExposure_Resolve(&q->settings, rate, range, plan);
     if (status != SEQUENCE_OK) {
         snprintf(diag, size, "shutter interval or time address is unsupported: %s", SequenceStatusLabel(status));
         return false;
+    }
+    if (!ShutterRecordedVolume_Plan(q,plan,diag,size)) return false;
+    if (q->rigid_subtick) {
+        TimelineEvaluationContext open, close;
+        if (TimelineEvaluationContextBuild(rate,range,plan->open_sample,&open)!=TIMELINE_STATUS_OK ||
+            TimelineEvaluationContextBuild(rate,range,plan->close_sample,&close)!=TIMELINE_STATUS_OK ||
+            !RuntimeRigidResultContactFreeInterval(&open,&close))
+            return refuse(diag,size,"rigid shutter reconstruction needs a covered contact-free aperture");
     }
     json_object *rig = field(authoring(q->scene), "camera_rig");
     json_object *cameras = field(rig, "cameras");

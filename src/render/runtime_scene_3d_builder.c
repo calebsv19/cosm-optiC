@@ -258,6 +258,11 @@ bool RuntimeScene3DBuilder_BuildFromBridgeSeeds(RuntimeScene3D* scene) {
 }
 
 bool RuntimeScene3DBuilder_BuildFromBridgeSeedsAtT(RuntimeScene3D* scene, double normalized_t) {
+    return RuntimeScene3DBuilder_BuildForRigidShutter(scene, normalized_t, NULL);
+}
+
+bool RuntimeScene3DBuilder_BuildForRigidShutter(RuntimeScene3D* scene, double normalized_t,
+                                                const struct RayEvaluatedSceneSnapshot *rigid_shutter) {
     RuntimeSceneBridge3DPrimitiveSeedState seed_state = {0};
     const RayTracingRuntimeMeshAssetSet* mesh_assets = NULL;
     const RayTracingRuntimeCurveAssetSet* curve_assets = NULL;
@@ -288,10 +293,10 @@ bool RuntimeScene3DBuilder_BuildFromBridgeSeedsAtT(RuntimeScene3D* scene, double
     mesh_assets = ray_tracing_runtime_mesh_assets_last();
     mesh_instance_count = mesh_assets ? mesh_assets->instance_count : -1;
     mesh_asset_count = mesh_assets ? mesh_assets->asset_count : -1;
-    if (!runtime_scene_3d_builder_append_mesh_asset_set_at_t(scene,
+    if (!runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(scene,
                                                              mesh_assets,
                                                              false,
-                                                             normalized_t)) {
+                                                             normalized_t, rigid_shutter)) {
         char diag[2048];
         const char* lower_diag = RuntimeScene3DBuilder_LastDiagnostics();
         snprintf(diag,

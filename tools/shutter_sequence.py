@@ -15,6 +15,9 @@ import stat
 import subprocess
 import tempfile
 
+from scene_workflow_bundle import contained
+from scene_workflow_rigid_assets import rigid_dependencies
+
 SCHEMA = "optic_v3_shutter_sequence_v1"
 SEALED = "optic_v3_shutter_sequence_seal_v1"
 FRAME = "optic_v3_shutter_sequence_frame_v1"
@@ -209,8 +212,60 @@ def native(cli, root, request, render, timeout):
     return receipt
 
 
-def glass_asset(scene):
-    document = read_json(scene)
+def rigid_inputs(document, root):
+    inputs = rigid_dependencies(document, root, contained, read_json, file_digest)
+    if not inputs:
+        return {}
+    for obj in document.get("objects", []):
+        if obj.get("object_type") != "mesh_asset_instance":
+            continue
+        mesh = obj["extensions"]["line_drawing"]
+        path = mesh["runtime_mesh_path"]
+        dep = contained(root, path)
+        require(file_digest(dep) == mesh["runtime_mesh_sha256"], "rigid mesh digest mismatch")
+        inputs[path] = dep
+    require(sum(path.stat().st_size for path in inputs.values()) <= 256 * 1024 * 1024,
+            "rigid shutter inputs exceed 256 MiB")
+    return {key: file_digest(path) for key, path in inputs.items()}
+
+
+def recorded_volume_inputs(document, root):
+    ray = document.get("extensions", {}).get("ray_tracing", {})
+    volume = ray.get("authoring", {}).get("shutter_volume")
+    if volume is None:
+        return {}
+    require(type(volume) is dict and type(volume.get("frames")) is list and
+            1 <= len(volume["frames"]) <= 128, "invalid recorded volume inventory")
+    files = {}
+    for row in volume["frames"]:
+        require(type(row) is dict, "invalid recorded volume row")
+        files[row["path"]] = row["sha256"]
+        if "frame_path" in row:
+            files[row["frame_path"]] = row["frame_sha256"]
+    if "mie_phase_sha256" in volume:
+        profile = ray["spectral_transport_v1"]["participating_volume_v1"]
+        files[profile["mie_phase_path"]] = volume["mie_phase_sha256"]
+    total = 0
+    for path, digest in files.items():
+        bound = contained(root, path)
+        require(file_digest(bound) == digest, "sealed recorded volume input changed")
+        total += bound.stat().st_size
+    require(total <= 512 * 1024 * 1024, "recorded volume inputs exceed 512 MiB")
+    return files
+
+
+def copy_input(source, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with source.open("rb") as original, target.open("xb") as frozen:
+        shutil.copyfileobj(original, frozen)
+        frozen.flush()
+        os.fsync(frozen.fileno())
+    sync_dir(target.parent)
+
+
+def glass_asset(document):
+    if document.get("extensions", {}).get("ray_tracing", {}).get("rigid_result"):
+        return None
     objects = document.get("objects")
     if type(objects) is not list:
         return None
@@ -278,7 +333,25 @@ def seal_sequence(root, specification, cli, config, timeout):
                 "config_files": inventory, "rate": rational(rate), "first_frame": indices.start,
                 "frame_count": len(indices), "still_template": template, "frames": []}
         require(file_digest(root / "scene.json") == scene_hash, "source scene changed while sealing")
-        asset = glass_asset(root / "scene.json")
+        document = read_json(root / "scene.json")
+        recorded = rigid_inputs(document, scene.parent)
+        if recorded:
+            require(shutil.disk_usage(root).free > sum((scene.parent / key).stat().st_size for key in recorded),
+                    "insufficient space for recorded shutter inputs")
+            for key in recorded:
+                copy_input(scene.parent / key, root / key)
+            require(rigid_inputs(document, root) == recorded, "recorded inputs changed while sealing")
+            seal["rigid_inputs"] = recorded
+        volume = recorded_volume_inputs(document, scene.parent)
+        if volume:
+            require(shutil.disk_usage(root).free > sum((scene.parent / key).stat().st_size for key in volume),
+                    "insufficient space for recorded volume inputs")
+            for key in volume:
+                copy_input(scene.parent / key, root / key)
+            require(recorded_volume_inputs(document, root) == volume,
+                    "recorded volume inputs changed while sealing")
+            seal["recorded_volume_inputs"] = volume
+        asset = glass_asset(document)
         if asset:
             source = mesh_path(scene.parent, asset)
             target = root / asset["path"]
@@ -316,7 +389,11 @@ def check_inputs(root, seal, cli=None):
     validate_roots(root)
     require(file_digest(root / "scene.json") == seal["scene_sha256"], "sealed scene bytes changed")
     require(config_inventory(root) == seal["config_files"], "sealed renderer config changed")
-    expected_asset = glass_asset(root / "scene.json")
+    document = read_json(root / "scene.json")
+    expected_asset = glass_asset(document)
+    require(recorded_volume_inputs(document, root) == seal.get("recorded_volume_inputs", {}),
+            "sealed recorded volume inputs changed")
+    require(rigid_inputs(document, root) == seal.get("rigid_inputs", {}), "sealed rigid inputs changed")
     require(expected_asset == seal.get("glass_asset"), "invalid sealed smooth-glass asset")
     if expected_asset:
         mesh_path(root, expected_asset)
@@ -341,7 +418,7 @@ def verify_frame(directory, seal, entry, *, published):
     request_sha = file_digest(directory / "request.json")
     require(request_sha == entry["request_sha256"], f"frame {index} request changed")
     receipt_path = output / "exposure.json"
-    receipt = read_json(receipt_path, limit=64 * 1024 * 1024 if seal.get("glass_asset") else 4 * 1024 * 1024)
+    receipt = read_json(receipt_path, limit=64 * 1024 * 1024 if seal.get("glass_asset") or seal.get("recorded_volume_inputs") else 4 * 1024 * 1024)
     require(receipt["schema"] == "optic_v3_shutter_exposure_v1" and receipt["complete"] is True,
             f"frame {index} is missing a completed exposure")
     check_planned(receipt, seal, entry)

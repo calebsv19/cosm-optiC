@@ -1,3 +1,13 @@
+## 2026-11-18 — Recorded motion and participating media in the V3 shutter
+
+Local headless shutter consumes an authenticated rigid result at exact ticks,
+including a fixed recorded pose with a moving camera. Opt-in between-tick
+reconstruction qualifies a covered contact-free aperture. Ordinary V3
+integrates same-time surface and homogeneous volume caustics. The separate
+recorded-field estimator consumes pinned VF3D and water heightfields, with
+phase-table pins for Particle Sim Mie fields. Native plans and sparse seals
+bind the source bytes and clock. See [local shutter usage](v3_physical_shutter.md).
+
 ## 2026-11-18 — V3 shutter mirror, glass and surface caustics
 
 Local headless shutter admits translating plane mirrors and the ordinary V3

@@ -152,7 +152,7 @@ def ordinary(root, cli, name, scene, spp, camera_seed, map_seed=None):
     return read(Path(str(image)+".components.npy"))[2], report, image
 
 
-def verify_film(directory, receipt, expected):
+def verify_film(directory, receipt, expected, *, volume=False):
     image = directory / "output/still.bmp"
     w, h, actual = read(Path(str(image)+".components.npy"))
     assert (w, h) == (W, H)
@@ -162,7 +162,11 @@ def verify_film(directory, receipt, expected):
         for c in range(3):
             a = k+c
             expected[a] = ((expected[a+3]+expected[a+6])+expected[a+9])+(expected[a+12]+expected[a+15])
-            assert not any(actual[a+j] for j in (9, 18, 21, 24, 27, 30))
+            if volume:
+                assert math.isclose(actual[a+9],sum(actual[a+j] for j in (18,21,24,27,30)),
+                                    rel_tol=2e-12,abs_tol=1e-12)
+            else:
+                assert not any(actual[a+j] for j in (9, 18, 21, 24, 27, 30))
         assert rgba[i*4:i*4+4] == display(actual[k:k+3], receipt["display_exposure"], receipt["soft_display"])
     assert all(math.isfinite(x) for x in actual)
     assert actual.tobytes() == expected.tobytes(), max(abs(a-b) for a,b in zip(actual, expected))
@@ -185,6 +189,7 @@ def exact_reference(root, cli, name, scene, motions, request, *, glass=False):
     directory, receipt = still.invocation(root, cli, name, scene, request,
                                          setup=copy_mesh if glass else None)
     count = receipt["time_strata"] * receipt["replicates"]
+    volume = "medium" in profile(scene)
     expected = array("d", [0.] * (W*H*33))
     slices = []
     for b in range(receipt["replicates"]):
@@ -207,13 +212,15 @@ def exact_reference(root, cli, name, scene, motions, request, *, glass=False):
                     assert optical["seed"] == map_plan["seed"]
                     assert optical["deposits"] > 0
                     for band in optical["bands"]:
-                        assert math.isclose(band["launched_w"], sum(band[key] for key in (
-                            "all_receiver_w", "escaped_w", "glass_absorbed_w", "depth_limited_w", "optical_loss_w")),
-                            rel_tol=1e-9, abs_tol=1e-11)
+                        terms = ("all_receiver_w", "escaped_w", "glass_absorbed_w", "depth_limited_w", "optical_loss_w")
+                        if volume:
+                            terms += ("medium_absorbed_w","medium_scattered_w")
+                        assert math.isclose(band["launched_w"], sum(band[key] for key in terms),
+                                            rel_tol=1e-9, abs_tol=1e-11)
                 else:
                     assert optical["launched"] == 0
             slices.append((t, data, report, image))
-    actual = verify_film(directory, receipt, expected)
+    actual = verify_film(directory, receipt, expected, volume=volume)
     if count == 1:
         assert (directory / "output/still.bmp").read_bytes() == slices[0][3].read_bytes()
     return directory, receipt, actual, slices

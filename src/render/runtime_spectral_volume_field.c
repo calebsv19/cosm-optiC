@@ -97,7 +97,8 @@ RuntimeSpectralVolume *RuntimeSpectralVolume_Load(const RuntimeSpectralVolumeCon
     RayTracingSha256Context hash;
     ray_tracing_sha256_init(&hash);
     ray_tracing_sha256_update(&hash, cfg->profile_hash, 64);
-    ray_tracing_sha256_update(&hash, cfg->path, strlen(cfg->path));
+    if (!cfg->content_identity)
+        ray_tracing_sha256_update(&hash, cfg->path, strlen(cfg->path));
     if (cfg->mie_phase_path[0]) {
         if ((cfg->kind != SPECTRAL_VOLUME_BOX && cfg->kind != SPECTRAL_VOLUME_VF3D) ||
             cfg->reconstruction != SPECTRAL_RECONSTRUCTION_BOX ||

@@ -479,6 +479,17 @@ bool RuntimeRigidBundleRead(const char *path, const char *revision,
       !cJSON_IsNumber(get(m, "endpoint_tick")) ||
       r->result.endpoint_tick != get(m, "endpoint_tick")->valuedouble)
     goto done;
+  /* The core reader validates contacts and ticks before this compact
+     index is extracted from the same authenticated payload. */
+  stage = "contact index";
+  cJSON *history = cJSON_Parse(poses);
+  const cJSON *frames = get(history, "frames");
+  const cJSON *frame = frames ? frames->child : NULL;
+  for (uint32_t tick=0; frame && tick<=r->result.endpoint_tick; ++tick, frame=frame->next)
+    r->contact_tick[tick] = cJSON_GetArraySize(get(frame,"contacts")) != 0;
+  bool complete_contacts = cJSON_GetArraySize(frames) == (int)r->result.endpoint_tick+1;
+  cJSON_Delete(history);
+  if (!complete_contacts) goto done;
   stage = "physical compatibility";
   original = parse(scene->bytes, scene->size);
   cat = original ? (v2 ? RuntimeRigidBundleV2Catalog(b.files, b.count, str(m, "engine_sha256"), r) : catalog(&b, r, original)) : NULL;

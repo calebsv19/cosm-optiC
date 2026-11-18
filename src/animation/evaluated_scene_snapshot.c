@@ -240,6 +240,10 @@ TimelineStatus RayEvaluatedSceneSnapshotValidate(
              (!transform->has_position || !transform->has_orientation_quaternion ||
               !transform->rigid_body_id || !ray_evaluated_digest_valid(transform->rigid_result_revision) ||
               !ray_evaluated_digest_valid(transform->rigid_physical_input_sha256))) ||
+            (transform->source_tick_fraction.numerator &&
+             (!snapshot->rigid_subtick ||
+              transform->source != RAY_EVALUATED_OBJECT_TRANSFORM_RIGID_RESULT ||
+              transform->source_tick_fraction.numerator >= transform->source_tick_fraction.denominator)) ||
             (snapshot->has_sequence && transform->source==RAY_EVALUATED_OBJECT_TRANSFORM_RIGID_RESULT &&
              (transform->source_tick!=snapshot->sequence.source_tick ||
               strcmp(transform->rigid_result_revision,snapshot->sequence.source.revision))) ||
@@ -319,6 +323,7 @@ TimelineStatus RayEvaluatedSceneSnapshotBuild(
                  "light/intensity");
     }
     snapshot.camera = inputs->camera;
+    snapshot.rigid_subtick = inputs->rigid_subtick;
     if (inputs->object_transform_count >
             RAY_EVALUATED_OBJECT_TRANSFORM_CAPACITY ||
         (inputs->object_transform_count > 0u && !inputs->object_transforms)) {

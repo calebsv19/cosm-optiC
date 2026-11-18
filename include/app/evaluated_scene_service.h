@@ -43,6 +43,8 @@ bool RayEvaluatedSceneBindViewport(const RayEvaluatedSceneSnapshot*,int,int,RayE
 bool RayEvaluatedSceneCaptureViewSample(TimelineSample sample,const char *camera_id,RayEvaluatedSceneServiceResult *out_result);
 /* Headless authored held-world capture. Both samples use the same declared
  * timeline, but only presentation drives the selected continuous camera. */
+bool RayEvaluatedSceneCaptureRigidSubtickView(TimelineSample, const char *,
+    RayEvaluatedSceneServiceResult *);
 bool RayEvaluatedSceneCaptureHeldViewSample(TimelineSample world, TimelineSample presentation,
     const char *camera_id, RayEvaluatedSceneServiceResult *out);
 

@@ -1,3 +1,4 @@
+#include "animation/sequence_time.h"
 #include "import/runtime_event_camera.h"
 #include "import/runtime_sequence_source.h"
 #define _DARWIN_C_SOURCE
@@ -186,18 +187,71 @@ json_object *RuntimeRigidResultInspection(void) {
   }
   json_object_object_add(o,"bodies",bodies);return o;
 }
-TimelineStatus RuntimeRigidResultCapture(const TimelineEvaluationContext *c,
+static bool rigid_tick_address(const TimelineEvaluationContext *ctx, SequenceTime *tick) {
+  SequenceTime frame;
+  if (!current || current->has_sequence || !ctx || !tick ||
+      SequenceTimeAdd((SequenceTime){ctx->local_frame,1},
+        (SequenceTime){ctx->sample.subframe_numerator,ctx->sample.subframe_denominator}, &frame)!=SEQUENCE_OK ||
+      SequenceTimeMultiply(frame,(SequenceTime){UINT64_C(240)*ctx->rate.frames_per_second_denominator,
+                            ctx->rate.frames_per_second_numerator}, tick)!=SEQUENCE_OK)
+    return false;
+  return SequenceTimeCompare(*tick,(SequenceTime){current->result.endpoint_tick,1})<=0;
+}
+
+bool RuntimeRigidResultContactFreeInterval(const TimelineEvaluationContext *open,
+                                          const TimelineEvaluationContext *close) {
+  SequenceTime a, b;
+  if (!rigid_tick_address(open,&a) || !rigid_tick_address(close,&b) ||
+      SequenceTimeCompare(a,b)>0) return false;
+  uint64_t last=b.numerator/b.denominator+(b.numerator%b.denominator!=0);
+  for (uint64_t tick=a.numerator/a.denominator; tick<=last; ++tick)
+    if (current->contact_tick[tick]) return false;
+  return true;
+}
+
+static void rigid_pose_between(const CoreSceneRigidPose *a, const CoreSceneRigidPose *b,
+                               double u, CoreSceneRigidPose *out) {
+  for (int k=0; k<3; ++k) out->position_m[k]=a->position_m[k]+u*(b->position_m[k]-a->position_m[k]);
+  double dot=0;
+  for (int k=0; k<4; ++k) dot+=a->orientation_wxyz[k]*b->orientation_wxyz[k];
+  double sign=dot<0 ? -1 : 1;
+  dot=fmin(1,fabs(dot));
+  double left=1-u, right=u;
+  if (dot<0.9995) {
+    double theta=acos(dot);
+    left=sin((1-u)*theta)/sin(theta);
+    right=sin(u*theta)/sin(theta);
+  }
+  double norm=0;
+  for (int k=0; k<4; ++k) {
+    double value=left*a->orientation_wxyz[k]+right*sign*b->orientation_wxyz[k];
+    out->orientation_wxyz[k]=value;
+    norm+=value*value;
+  }
+  for (int k=0; k<4; ++k) out->orientation_wxyz[k]/=sqrt(norm);
+}
+
+static TimelineStatus rigid_capture(const TimelineEvaluationContext *c,
                                          RayEvaluatedObjectTransform *ts,
-                                         size_t capacity, size_t *count) {
+                                         size_t capacity, size_t *count, bool interpolate) {
   if (!current)
     return TIMELINE_STATUS_OK;
   uint32_t tick;
+  SequenceTime fraction={0,1};
   SequenceEvaluation sequence;bool has_sequence=false;
   if(RuntimeRigidResultSequence(c,&sequence,&has_sequence)!=TIMELINE_STATUS_OK)
     return TIMELINE_STATUS_INVALID_SNAPSHOT;
-  if(has_sequence) tick=(uint32_t)sequence.source_tick;
+  if (interpolate) {
+    SequenceTime address;
+    if (!rigid_tick_address(c,&address)) return TIMELINE_STATUS_INVALID_SNAPSHOT;
+    tick=(uint32_t)(address.numerator/address.denominator);
+    fraction=(SequenceTime){address.numerator%address.denominator,address.denominator};
+    if (fraction.numerator && (tick==current->result.endpoint_tick ||
+        current->contact_tick[tick] || current->contact_tick[tick+1]))
+      return TIMELINE_STATUS_INVALID_SNAPSHOT;
+  } else if(has_sequence) tick=(uint32_t)sequence.source_tick;
   if (!c || !count || c->local_frame > INT64_MAX ||
-      (!has_sequence && core_scene_rigid_result_tick(&current->result, (int64_t)c->local_frame,
+      (!interpolate && !has_sequence && core_scene_rigid_result_tick(&current->result, (int64_t)c->local_frame,
                                    c->sample.subframe_numerator,
                                    c->sample.subframe_denominator,
                                    c->rate.frames_per_second_numerator,
@@ -214,12 +268,19 @@ TimelineStatus RuntimeRigidResultCapture(const TimelineEvaluationContext *c,
   for (size_t b = 0; b < current->result.body_count; b++) {
     const CoreSceneRigidPose *p =
         &current->result.poses[tick * current->result.body_count + b];
+    CoreSceneRigidPose reconstructed;
+    if (fraction.numerator) {
+      rigid_pose_between(p,p+current->result.body_count,
+                         (double)fraction.numerator/fraction.denominator,&reconstructed);
+      p=&reconstructed;
+    }
     RayEvaluatedObjectTransform t = {
         .valid = true,
         .source = RAY_EVALUATED_OBJECT_TRANSFORM_RIGID_RESULT,
         .has_position = true,
         .has_orientation_quaternion = true,
         .source_tick = tick,
+        .source_tick_fraction = fraction,
         .frame = *c};
     snprintf(t.target_id, sizeof(t.target_id), "%s",
              current->result.bindings[b].physical.object_id);
@@ -236,6 +297,16 @@ TimelineStatus RuntimeRigidResultCapture(const TimelineEvaluationContext *c,
   }
   return TIMELINE_STATUS_OK;
 }
+TimelineStatus RuntimeRigidResultCapture(const TimelineEvaluationContext *c,
+                                         RayEvaluatedObjectTransform *t, size_t n, size_t *count) {
+  return rigid_capture(c,t,n,count,false);
+}
+
+TimelineStatus RuntimeRigidResultCaptureSubtick(const TimelineEvaluationContext *c,
+                                                RayEvaluatedObjectTransform *t, size_t n, size_t *count) {
+  return rigid_capture(c,t,n,count,true);
+}
+
 static bool tick_at_t(double t, uint32_t *tick) {
   TimelineRate rate;
   TimelineRange range;
@@ -264,6 +335,46 @@ static bool tick_at_t(double t, uint32_t *tick) {
   *tick = (uint32_t)nearest;
   return true;
 }
+static bool instance_from_tick(RayTracingRuntimeMeshAssetInstance *instance,
+                               size_t b, uint32_t tick);
+static bool instance_from_affine(RayTracingRuntimeMeshAssetInstance *, const double origin[3],
+                                 double basis[3][3]);
+
+static bool instance_from_reconstruction(RayTracingRuntimeMeshAssetInstance *instance,
+                                          size_t body, const RayEvaluatedObjectTransform *t) {
+  CoreSceneRigidPose pose = {
+    .position_m={t->position.x,t->position.y,t->position.z},
+    .orientation_wxyz={t->orientation_quaternion.w,t->orientation_quaternion.x,
+                       t->orientation_quaternion.y,t->orientation_quaternion.z}
+  };
+  CoreSceneRigidResult sample={.body_count=1,.poses=&pose};
+  sample.bindings[0]=current->result.bindings[body];
+  double origin[3], basis[3][3];
+  return core_scene_rigid_result_affine(&sample,0,0,&basis[0][0],origin).code==CORE_OK &&
+         instance_from_affine(instance,origin,basis);
+}
+
+bool RuntimeRigidResultInstanceForShutter(RayTracingRuntimeMeshAssetInstance *instance,
+                                          const RayEvaluatedSceneSnapshot *snapshot) {
+  if (!current || !instance || !snapshot || !snapshot->rigid_shutter) return false;
+  for (size_t b = 0; b < current->result.body_count; ++b) {
+    const CoreSceneRigidBinding *binding = &current->result.bindings[b].physical;
+    if (strcmp(instance->object_id, binding->object_id)) continue;
+    for (size_t i = 0; i < snapshot->object_transform_count; ++i) {
+      const RayEvaluatedObjectTransform *t = &snapshot->object_transforms[i];
+      if (t->source == RAY_EVALUATED_OBJECT_TRANSFORM_RIGID_RESULT &&
+          t->rigid_body_id == binding->body_id && !strcmp(t->target_id, instance->object_id) &&
+          !strcmp(t->rigid_result_revision, current->revision) &&
+          t->source_tick <= current->result.endpoint_tick)
+        return t->source_tick_fraction.numerator
+            ? instance_from_reconstruction(instance,b,t)
+            : instance_from_tick(instance,b,(uint32_t)t->source_tick);
+    }
+    return false;
+  }
+  return true;
+}
+
 bool RuntimeRigidResultInstanceAtT(RayTracingRuntimeMeshAssetInstance *instance,
                                    double t) {
   if (!current || !instance)
@@ -278,6 +389,11 @@ bool RuntimeRigidResultInstanceAtT(RayTracingRuntimeMeshAssetInstance *instance,
   uint32_t tick;
   if (!tick_at_t(t, &tick))
     return false;
+  return instance_from_tick(instance, b, tick);
+}
+
+static bool instance_from_tick(RayTracingRuntimeMeshAssetInstance *instance,
+                               size_t b, uint32_t tick) {
   /* Build the pure source->world rigid affine map. Existing BLAS/TLAS and
      normal/tangent code share this instance map, with zero rotation pivot. */
   double origin[3], basis[3][3];
@@ -285,6 +401,11 @@ bool RuntimeRigidResultInstanceAtT(RayTracingRuntimeMeshAssetInstance *instance,
                                      origin)
           .code != CORE_OK)
     return false;
+  return instance_from_affine(instance,origin,basis);
+}
+
+static bool instance_from_affine(RayTracingRuntimeMeshAssetInstance *instance,
+                                 const double origin[3], double basis[3][3]) {
   instance->position_x = origin[0];
   instance->position_y = origin[1];
   instance->position_z = origin[2];
@@ -426,7 +547,7 @@ bool RuntimeRigidResultSnapshotMatches(const RayEvaluatedSceneSnapshot *s) {
      s->has_sequence!=present || (present && !SequenceClockEvaluationsEqual(&sequence,&s->sequence)))return false;
   RayEvaluatedObjectTransform expected[RAY_RIGID_RESULT_MAX_BODIES] = {0};
   size_t count = 0;
-  if (RuntimeRigidResultCapture(&s->frame, expected, RAY_RIGID_RESULT_MAX_BODIES, &count) !=
+  if (rigid_capture(&s->frame, expected, RAY_RIGID_RESULT_MAX_BODIES, &count, s->rigid_subtick) !=
       TIMELINE_STATUS_OK)
     return false;
   size_t matched = 0;
@@ -444,7 +565,11 @@ bool RuntimeRigidResultSnapshotMatches(const RayEvaluatedSceneSnapshot *s) {
           !strcmp(a->rigid_physical_input_sha256,
                   b->rigid_physical_input_sha256) &&
           a->rigid_body_id == b->rigid_body_id &&
-          a->source_tick == b->source_tick && a->position.x == b->position.x &&
+          a->source_tick == b->source_tick &&
+          a->source_tick_fraction.numerator == b->source_tick_fraction.numerator &&
+          (!a->source_tick_fraction.numerator ||
+           a->source_tick_fraction.denominator == b->source_tick_fraction.denominator) &&
+          a->position.x == b->position.x &&
           a->position.y == b->position.y && a->position.z == b->position.z &&
           a->orientation_quaternion.w == b->orientation_quaternion.w &&
           a->orientation_quaternion.x == b->orientation_quaternion.x &&
@@ -540,6 +665,22 @@ TimelineStatus RuntimeRigidResultCapture(const TimelineEvaluationContext *c,
   (void)n;
   (void)k;
   return TIMELINE_STATUS_OK;
+}
+TimelineStatus RuntimeRigidResultCaptureSubtick(const TimelineEvaluationContext *c,
+    RayEvaluatedObjectTransform *t, size_t n, size_t *count) {
+  (void)c; (void)t; (void)n; (void)count;
+  return TIMELINE_STATUS_INVALID_SNAPSHOT;
+}
+bool RuntimeRigidResultContactFreeInterval(const TimelineEvaluationContext *a,
+                                          const TimelineEvaluationContext *b) {
+  (void)a; (void)b;
+  return false;
+}
+bool RuntimeRigidResultInstanceForShutter(RayTracingRuntimeMeshAssetInstance *i,
+                                          const RayEvaluatedSceneSnapshot *s) {
+  (void)i;
+  (void)s;
+  return false;
 }
 bool RuntimeRigidResultInstanceAtT(RayTracingRuntimeMeshAssetInstance *i,
                                    double t) {

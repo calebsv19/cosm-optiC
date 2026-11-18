@@ -452,11 +452,13 @@ static bool runtime_native_3d_render_build_live_scene(RuntimeScene3D* scene,
                                                       double normalized_t,
                                                       int frame_index,
                                                       double live_light_x,
-                                                      double live_light_y) {
+                                                      double live_light_y,
+                                                      const RayEvaluatedSceneSnapshot *snapshot) {
     RuntimeNative3DPreparedSceneCacheStats* stats =
         runtime_native_3d_prepared_scene_dataflow_stats();
     if (!scene) return false;
-    if (!runtime_native_3d_prepared_scene_build_or_copy_for_frame(scene, normalized_t)) {
+    const RayEvaluatedSceneSnapshot *rigid_shutter = snapshot && snapshot->rigid_shutter ? snapshot : NULL;
+    if (!runtime_native_3d_prepared_scene_build_or_copy_for_frame(scene, normalized_t, rigid_shutter)) {
         return false;
     }
 
@@ -1211,7 +1213,7 @@ static bool runtime_native_3d_prepare_frame_internal(
                                                    normalized_t,
                                                    frame_index,
                                                    live_light_x,
-                                                   live_light_y)) {
+                                                   live_light_y, evaluated_scene)) {
         runtime_native_3d_prepare_frame_set_diagf(
             "build_live_scene failed: primitive_count=%d triangle_count=%d has_light=%s has_camera=%s builder=%s",
             frame.scene.primitiveCount,

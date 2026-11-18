@@ -3641,6 +3641,13 @@ test-headless-shutter-sequence: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 test-headless-shutter-optics: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_shutter_optics.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))
 
+.PHONY: test-headless-shutter-homogeneous test-headless-shutter-volume
+test-headless-shutter-homogeneous: $(RAY_TRACING_RENDER_HEADLESS_BIN)
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_shutter_homogeneous.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))
+
+test-headless-shutter-volume: $(RAY_TRACING_RENDER_HEADLESS_BIN)
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_shutter_volume.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))
+
 .PHONY: test-headless-spectral-shutter
 test-headless-spectral-shutter: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_spectral_shutter.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))

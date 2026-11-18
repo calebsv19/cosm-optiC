@@ -138,21 +138,9 @@ static bool nonzero_curve(const RuntimeSpectralCurve *curve) {
     return false;
 }
 
-bool RuntimeSpectralSurfacePath_SurfaceMapKey(const RuntimeSpectralSurfacePath *state,
-                                             unsigned seed,char key[65]) {
-    if (!state->photon_profile || state->profile->surface_path.medium) return false;
-    RuntimeSpectralPencil map=*state->photon_profile;
-    map.map.seed=seed;
-    RuntimeSpectralSurfaceMap_Key(&map,state->scene,key);
-    return true;
-}
-
-static bool prepare_caustic_medium(RuntimeSpectralSurfacePath *state,char *diag,size_t size) {
-    RuntimeSpectralPencil *map=state->photon_profile;
+static bool prepare_caustic_medium(RuntimeSpectralPencil *map,char *diag,size_t size) {
     const RuntimeSpectralSurfacePathConfig *p=&map->surface_path;
-    if (!p->medium) return true;
-    state->volume_caustics=nonzero_curve(&p->sigma_s);
-    if (!state->volume_caustics && !nonzero_curve(&p->sigma_a)) return true;
+    if (!p->medium || (!nonzero_curve(&p->sigma_s) && !nonzero_curve(&p->sigma_a))) return true;
     RuntimeSpectralVolumeConfig cfg={.kind=SPECTRAL_VOLUME_BOX,.lo=p->medium_lo,.hi=p->medium_hi,
         .absorption=p->sigma_a,.scattering=p->sigma_s,.g=p->g,.cell_m=p->caustic_cell_m};
     RayTracingSha256Context hash;
@@ -170,10 +158,25 @@ static bool prepare_caustic_medium(RuntimeSpectralSurfacePath *state,char *diag,
     return map->active_volume!=NULL;
 }
 
+bool RuntimeSpectralSurfacePath_SurfaceMapKey(const RuntimeSpectralSurfacePath *state,
+                                             unsigned seed,char key[65]) {
+    if (!state->photon_profile) return false;
+    RuntimeSpectralPencil map=*state->photon_profile;
+    map.active_volume=NULL;
+    char diag[256];
+    if (!prepare_caustic_medium(&map,diag,sizeof(diag))) return false;
+    map.map.seed=seed;
+    RuntimeSpectralSurfaceMap_Key(&map,state->scene,key);
+    RuntimeSpectralVolume_Free(map.active_volume);
+    return true;
+}
+
 static bool build_caustics(RuntimeSpectralSurfacePath *state,RuntimeSpectralReadout *out,char *diag,size_t size) {
     if (state->photon_profile && !state->caustic_map) {
         memset(&state->caustic_stats,0,sizeof(state->caustic_stats));
-        if (!prepare_caustic_medium(state,diag,size)) return false;
+        state->volume_caustics=state->profile->surface_path.medium &&
+            nonzero_curve(&state->profile->surface_path.sigma_s);
+        if (!prepare_caustic_medium(state->photon_profile,diag,size)) return false;
         bool old=RuntimeRay3D_SetInclusiveTriangleEdges(true);
         state->caustic_map=RuntimeSpectralSurfaceMap_Build(state->photon_profile,state->scene,&state->caustic_stats);
         RuntimeRay3D_SetInclusiveTriangleEdges(old);

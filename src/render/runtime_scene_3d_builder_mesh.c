@@ -220,11 +220,11 @@ static void runtime_scene_3d_builder_apply_motion_to_mesh_instance(
     }
 }
 
-bool runtime_scene_3d_builder_append_mesh_asset_set_at_t(
+bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
     RuntimeScene3D* scene,
     const RayTracingRuntimeMeshAssetSet* mesh_assets,
     bool require_ready_bvh,
-    double normalized_t) {
+    double normalized_t, const RayEvaluatedSceneSnapshot *rigid_shutter) {
     int extra_primitives = 0;
     int extra_triangles = 0;
     struct timespec total_start = {0};
@@ -294,7 +294,10 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_at_t(
 
         runtime_scene_3d_builder_apply_motion_to_mesh_instance(&sampled_instance,
                                                                normalized_t);
-        if (!RuntimeRigidResultInstanceAtT(&sampled_instance,normalized_t)) {
+        bool rigid_ok = rigid_shutter
+            ? RuntimeRigidResultInstanceForShutter(&sampled_instance, rigid_shutter)
+            : RuntimeRigidResultInstanceAtT(&sampled_instance, normalized_t);
+        if (!rigid_ok) {
             runtime_scene_3d_builder_set_diag("rigid result requires an exact covered tick");
             return false;
         }
@@ -468,6 +471,13 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_at_t(
     runtime_scene_3d_builder_timing_mutable()->mesh_append_total_ms +=
         runtime_scene_3d_builder_elapsed_ms_since(&total_start);
     return true;
+}
+
+bool runtime_scene_3d_builder_append_mesh_asset_set_at_t(
+    RuntimeScene3D *scene, const RayTracingRuntimeMeshAssetSet *assets,
+    bool require_ready_bvh, double normalized_t) {
+    return runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
+        scene, assets, require_ready_bvh, normalized_t, NULL);
 }
 
 bool runtime_scene_3d_builder_append_mesh_asset_set(
