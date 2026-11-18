@@ -3637,6 +3637,10 @@ test-headless-spectral-native: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 test-headless-shutter-sequence: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_shutter_sequence.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))
 
+.PHONY: test-headless-shutter-optics
+test-headless-shutter-optics: $(RAY_TRACING_RENDER_HEADLESS_BIN)
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_shutter_optics.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))
+
 .PHONY: test-headless-spectral-shutter
 test-headless-spectral-shutter: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_spectral_shutter.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))

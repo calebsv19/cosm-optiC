@@ -365,6 +365,25 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             }
             hit.normal=hit.geometricNormal=hit.shadingNormal=normal;hit.hasReflectionNormalField=false;
             ++stats->surface_events;
+            if (material.mirror) {
+                if (depth+1>=p->max_depth) {
+                    ++stats->limited;++stats->depth_limited;
+                    spectral_path_event(trace,"terminated",id,"surface_depth_limit",hit.position,
+                                        ray.direction,nm,beta,0,depth,volume_events);
+                    return signal;
+                }
+                Vec3 next=vec3_add(ray.direction,vec3_scale(normal,2*vec3_dot(normal,view)));
+                double before=beta;
+                beta*=material.rho;
+                RuntimeSpectralPathEvent *e=spectral_path_event(trace,"surface",id,"mirror_reflection",
+                    hit.position,next,nm,before,beta,depth,volume_events);
+                if (e) {e->normal=normal;e->reflectance=material.rho;e->continuation_weight=material.rho;}
+                previous_depth=depth++;
+                delta_tail=true;
+                ray=RuntimeRay3D_Make(hit.position,next);
+                if (!(beta>0)) {++stats->absorbed;++stats->surface_absorbed;return signal;}
+                continue;
+            }
             if (context->caustic_map && material.rho>0) {
                 RuntimeSpectralPathReadout query = {.position=hit.position,.primitive=hit.primitiveIndex,
                                                     .receiver_front=front};

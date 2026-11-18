@@ -56,8 +56,11 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
         int j=0;
         while(j<p->material_count && strcmp(prim->source.objectId,p->materials[j].object_id))++j;
         if(j==p->material_count) {snprintf(diag,size,"surface_path_v1: missing spectral material for %s",prim->source.objectId);return false;}
-        if (hybrid && p->materials[j].ggx) {
+        if (hybrid && (p->materials[j].ggx || p->materials[j].mirror)) {
             snprintf(diag,size,"surface_path_v1: hybrid photon receivers must be diffuse");return false;
+        }
+        if (p->materials[j].mirror && (p->medium || prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_PLANE)) {
+            snprintf(diag,size,"surface_path_v1: mirrors require planes in vacuum");return false;
         }
         used[j]=true;mapping[i]=j;
     }
@@ -133,6 +136,15 @@ static bool setup_caustics(RuntimeSpectralSurfacePath *state,char *diag,size_t s
 static bool nonzero_curve(const RuntimeSpectralCurve *curve) {
     for (int i=0;i<curve->count;++i) if (curve->points[i][1]>0) return true;
     return false;
+}
+
+bool RuntimeSpectralSurfacePath_SurfaceMapKey(const RuntimeSpectralSurfacePath *state,
+                                             unsigned seed,char key[65]) {
+    if (!state->photon_profile || state->profile->surface_path.medium) return false;
+    RuntimeSpectralPencil map=*state->photon_profile;
+    map.map.seed=seed;
+    RuntimeSpectralSurfaceMap_Key(&map,state->scene,key);
+    return true;
 }
 
 static bool prepare_caustic_medium(RuntimeSpectralSurfacePath *state,char *diag,size_t size) {

@@ -78,3 +78,10 @@ unsigned ShutterExposure_CameraSeed(const ShutterExposureSettings *settings,
     uint32_t stream = replicate * SHUTTER_MAX_STRATA + stratum;
     return (settings->seed + UINT32_C(0x1e3779b9) * stream) & UINT32_C(0x7fffffff);
 }
+
+unsigned ShutterExposure_MapSeed(const ShutterExposureSettings *settings, unsigned base,
+                                unsigned replicate, unsigned stratum) {
+    uint32_t stream = replicate * SHUTTER_MAX_STRATA + stratum;
+    return ((settings->seed ^ base ^ UINT32_C(0x47f4ab1d)) +
+            UINT32_C(0x3b4c91a7) * stream) & UINT32_C(0x7fffffff);
+}

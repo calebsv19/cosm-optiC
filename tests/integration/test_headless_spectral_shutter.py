@@ -112,10 +112,12 @@ def request(strata=16, spp=SPP, replicates=1):
 
 
 def invocation(root, cli, name, sc, q, *, preflight=False, error=None, legacy=False,
-               via_path=False):
+               via_path=False, setup=None):
     directory = root / name
     directory.mkdir()
     (directory / "config").symlink_to(REPO / "config", target_is_directory=True)
+    if setup:
+        setup(directory)
     (directory / "scene.json").write_text(json.dumps(sc) + "\n")
     (directory / "request.json").write_text(json.dumps(q) + "\n")
     flag = "--request" if legacy else "--shutter-request"

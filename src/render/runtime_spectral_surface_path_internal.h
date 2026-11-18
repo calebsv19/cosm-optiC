@@ -29,7 +29,7 @@ typedef struct {
 typedef struct {
     double rho, diffuse, specular, probability;
     RuntimePrincipledBSDF3D ggx;
-    bool two_sided;
+    bool two_sided, mirror;
 } PathMaterial;
 typedef struct SpectralComponentWriter SpectralComponentWriter;
 SpectralComponentWriter *spectral_components_begin(const char *, int, int);

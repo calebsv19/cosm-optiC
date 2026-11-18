@@ -8,6 +8,7 @@
 #include "render/runtime_spectral_scene_profile.h"
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static bool refuse(char *diag, size_t size, const char *message) {
     snprintf(diag, size, "%s", message);
@@ -80,6 +81,39 @@ static json_object *authoring(json_object *scene) {
     return field(field(field(scene, "extensions"), "ray_tracing"), "authoring");
 }
 
+bool ShutterStillRequest_CheckGlassAsset(const ShutterStillRequest *q) {
+    if (!q->glass_asset_path[0]) return true;
+    char resolved[PATH_MAX], digest[65];
+    struct stat st;
+    return realpath(q->glass_asset_path, resolved) && !strcmp(resolved, q->glass_asset_path) &&
+           lstat(resolved, &st) == 0 && S_ISREG(st.st_mode) &&
+           st.st_size > 0 && st.st_size <= 4*1024*1024 &&
+           ray_tracing_sha256_file(resolved, digest) && !strcmp(digest, q->glass_asset_sha256);
+}
+
+static bool admit_glass_asset(ShutterStillRequest *q, json_object *object) {
+    json_object *extensions = field(object, "extensions");
+    json_object *mesh = field(extensions, "line_drawing");
+    json_object *geometry = field(object, "geometry_ref");
+    const char *id = word(geometry, "id");
+    const char *sha = word(mesh, "runtime_mesh_sha256");
+    const char *path = word(mesh, "runtime_mesh_path");
+    const char letters[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    char relative[110], dir[PATH_MAX], resolved_dir[PATH_MAX];
+    if (q->glass_asset_path[0] || !fields(extensions, 1) || !fields(mesh, 2) ||
+        !fields(geometry, 3) || strcmp(word(geometry, "kind"), "mesh_asset") ||
+        strcmp(word(geometry, "variant"), "runtime_default") ||
+        !id[0] || strlen(id) > 63 || id[strspn(id, letters)] ||
+        strlen(sha) != 64 || sha[strspn(sha, "0123456789abcdef")]) return false;
+    snprintf(relative, sizeof(relative), "assets/mesh_assets/%s.runtime.json", id);
+    RayTracingDirnameOf(q->scene_path, dir, sizeof(dir));
+    if (strcmp(relative, path) || !realpath(dir, resolved_dir) ||
+        snprintf(q->glass_asset_path, sizeof(q->glass_asset_path), "%s/%s",
+                 resolved_dir, relative) >= (int)sizeof(q->glass_asset_path)) return false;
+    memcpy(q->glass_asset_sha256, sha, sizeof(q->glass_asset_sha256));
+    return ShutterStillRequest_CheckGlassAsset(q);
+}
+
 static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
     json_object *extensions = field(q->scene, "extensions");
     json_object *ray = field(extensions, "ray_tracing");
@@ -92,7 +126,7 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
         !fields(extensions, 1) || !fields(ray, 2) || !fields(author, 2) ||
         !field(author, "scene_timeline") || !field(author, "camera_rig") ||
         !field(ray, "spectral_transport_v1")) {
-        return refuse(diag, size, "shutter needs a meter-scale authored camera rig and timeline with a saved diffuse V3 profile; recorded and attached sources are outside this route");
+        return refuse(diag, size, "shutter needs a meter-scale authored camera rig and timeline with a saved ordinary V3 profile; recorded and attached sources are outside this route");
     }
     json_object_object_foreach(q->scene, key, value) {
         (void)value;
@@ -101,31 +135,40 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
             strcmp(key, "space_mode_default") && strcmp(key, "unit_system") &&
             strcmp(key, "world_scale") && strcmp(key, "objects") &&
             strcmp(key, "lights") && strcmp(key, "cameras") && strcmp(key, "extensions")) {
-            return refuse(diag, size, "shutter stage 1 requires a self-contained runtime scene");
-        }
-    }
-    for (size_t i = 0; i < json_object_array_length(objects); ++i) {
-        json_object *object = json_object_array_get_idx(objects, i);
-        const char *kind = word(object, "object_type");
-        if ((strcmp(kind, "plane_primitive") && strcmp(kind, "rect_prism_primitive")) ||
-            json_object_object_get_ex(object, "extensions", NULL) ||
-            json_object_object_get_ex(object, "geometry_ref", NULL)) {
-            return refuse(diag, size, "shutter stage 1 supports inline planes and boxes");
+            return refuse(diag, size, "shutter requires a bounded authored runtime scene");
         }
     }
     if (!RuntimeSpectralProfile_FromScene(q->scene, q->scene_path, false, &q->profile)) {
         return refuse(diag, size, "invalid saved V3 profile");
     }
+    for (size_t i = 0; i < json_object_array_length(objects); ++i) {
+        json_object *object = json_object_array_get_idx(objects, i);
+        const char *kind = word(object, "object_type");
+        if (q->profile.glass_id[0] && !strcmp(word(object, "object_id"), q->profile.glass_id)) {
+            if (strcmp(kind, "mesh_asset_instance") || !admit_glass_asset(q, object))
+                return refuse(diag, size, "smooth glass needs one digest-matched scene-relative runtime mesh");
+            continue;
+        }
+        if ((strcmp(kind, "plane_primitive") && strcmp(kind, "rect_prism_primitive")) ||
+            json_object_object_get_ex(object, "extensions", NULL) ||
+            json_object_object_get_ex(object, "geometry_ref", NULL)) {
+            return refuse(diag, size, "shutter supports inline planes and boxes plus one pinned smooth-glass mesh");
+        }
+    }
     RuntimeSpectralSurfacePathConfig *p = &q->profile.surface_path;
     if (!p->enabled || p->native_materials || p->native_sources || !p->material_count ||
-        p->medium || q->profile.glass_id[0] || q->profile.map.enabled ||
+        p->medium || q->profile.map.enabled || (q->profile.glass_id[0] && !q->glass_asset_path[0]) ||
         q->profile.volume.kind || !p->linear_components || p->output_component ||
         p->probe_count || p->trace_enabled || p->sample_audit_enabled) {
-        return refuse(diag, size, "shutter needs explicit opaque diffuse materials and a full linear beauty film without media, glass or diagnostic probes");
+        return refuse(diag, size, "shutter needs explicit V3 surfaces and a full linear beauty film without media or diagnostic probes");
     }
     for (int i = 0; i < p->material_count; ++i) {
-        if (p->materials[i].ggx) return refuse(diag, size, "only diffuse materials are qualified for shutter stage 1");
+        if (p->materials[i].ggx) return refuse(diag, size, "shutter admits diffuse and ideal mirror surfaces with separately qualified smooth glass");
     }
+    uint64_t launches = (uint64_t)p->caustic_passes*p->caustic_photons_per_pass*
+                        q->settings.strata*q->settings.replicates;
+    if (launches > UINT64_C(8388608))
+        return refuse(diag, size, "aggregate shutter photon budget exceeds 8388608 launches");
     uint64_t work = (uint64_t)q->width * q->height * q->settings.strata *
                     q->settings.replicates * q->settings.spp * (uint64_t)p->max_depth;
     if (work > UINT64_C(300000000)) {

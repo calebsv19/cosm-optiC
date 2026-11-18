@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -208,12 +209,49 @@ def native(cli, root, request, render, timeout):
     return receipt
 
 
+def glass_asset(scene):
+    document = read_json(scene)
+    objects = document.get("objects")
+    if type(objects) is not list:
+        return None
+    meshes = [obj for obj in objects if type(obj) is dict and obj.get("object_type") == "mesh_asset_instance"]
+    if not meshes:
+        return None
+    require(len(meshes) == 1, "a shutter sequence can seal one smooth-glass mesh")
+    mesh = meshes[0]
+    geometry = mesh.get("geometry_ref")
+    extensions = mesh.get("extensions")
+    require(type(geometry) is dict and type(extensions) is dict, "invalid smooth-glass mesh binding")
+    asset_id = geometry.get("id", "")
+    require(isinstance(asset_id, str) and re.fullmatch("[A-Za-z0-9_-]{1,63}", asset_id),
+            "invalid smooth-glass asset id")
+    expected = f"assets/mesh_assets/{asset_id}.runtime.json"
+    contract = extensions.get("line_drawing")
+    require(type(contract) is dict, "smooth-glass mesh requires a scene-relative path and digest")
+    digest = contract.get("runtime_mesh_sha256", "")
+    require(contract.get("runtime_mesh_path") == expected and isinstance(digest, str) and
+            re.fullmatch("[0-9a-f]{64}", digest), "smooth-glass mesh requires a scene-relative path and digest")
+    return {"path": expected, "sha256": digest}
+
+
+def mesh_path(root, asset):
+    path = root / asset["path"]
+    require(all(stat.S_ISDIR(directory.lstat().st_mode) for directory in (path.parent.parent, path.parent))
+            and path.lstat().st_size <= 4 * 1024 * 1024 and
+            file_digest(path) == asset["sha256"], "sealed smooth-glass asset changed")
+    return path
+
+
 def check_planned(receipt, seal, entry):
     require(receipt["renderer_sha256"] == seal["renderer_sha256"] and
             receipt["photograph"]["scene_sha256"] == seal["scene_sha256"] and
             receipt["photograph"]["timestamp_s"] == entry["timestamp_s"] and
             receipt["request_sha256"] == entry["request_sha256"],
             "native exposure identity differs from the sealed inputs")
+    asset = seal.get("glass_asset")
+    if asset:
+        require(receipt["photograph"].get("glass_asset_sha256") == asset["sha256"],
+                "native exposure has a different smooth-glass asset")
     if "render_plan_sha256" in entry:
         require(receipt["render_plan_sha256"] == entry["render_plan_sha256"] and
                 receipt["photograph_sha256"] == entry["photograph_sha256"],
@@ -240,6 +278,19 @@ def seal_sequence(root, specification, cli, config, timeout):
                 "config_files": inventory, "rate": rational(rate), "first_frame": indices.start,
                 "frame_count": len(indices), "still_template": template, "frames": []}
         require(file_digest(root / "scene.json") == scene_hash, "source scene changed while sealing")
+        asset = glass_asset(root / "scene.json")
+        if asset:
+            source = mesh_path(scene.parent, asset)
+            target = root / asset["path"]
+            target.parent.mkdir(parents=True)
+            with source.open("rb") as original, target.open("xb") as frozen:
+                shutil.copyfileobj(original, frozen)
+                frozen.flush()
+                os.fsync(frozen.fileno())
+            mesh_path(root, asset)
+            sync_dir(target.parent)
+            sync_dir(target.parent.parent)
+            seal["glass_asset"] = asset
         with tempfile.TemporaryDirectory(dir=root / "attempts", prefix="planning-") as temporary:
             path = Path(temporary) / "request.json"
             for index in indices:
@@ -265,6 +316,10 @@ def check_inputs(root, seal, cli=None):
     validate_roots(root)
     require(file_digest(root / "scene.json") == seal["scene_sha256"], "sealed scene bytes changed")
     require(config_inventory(root) == seal["config_files"], "sealed renderer config changed")
+    expected_asset = glass_asset(root / "scene.json")
+    require(expected_asset == seal.get("glass_asset"), "invalid sealed smooth-glass asset")
+    if expected_asset:
+        mesh_path(root, expected_asset)
     if cli is not None:
         require(file_digest(cli) == seal["renderer_sha256"], "renderer differs from the sequence seal")
 
@@ -286,7 +341,7 @@ def verify_frame(directory, seal, entry, *, published):
     request_sha = file_digest(directory / "request.json")
     require(request_sha == entry["request_sha256"], f"frame {index} request changed")
     receipt_path = output / "exposure.json"
-    receipt = read_json(receipt_path)
+    receipt = read_json(receipt_path, limit=64 * 1024 * 1024 if seal.get("glass_asset") else 4 * 1024 * 1024)
     require(receipt["schema"] == "optic_v3_shutter_exposure_v1" and receipt["complete"] is True,
             f"frame {index} is missing a completed exposure")
     check_planned(receipt, seal, entry)

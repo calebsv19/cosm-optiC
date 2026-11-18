@@ -215,7 +215,8 @@ static json_object *trace_json(const RuntimeSpectralPencil *p,const RuntimeSpect
     return o;
 fail:if(events)json_object_put(events);json_object_put(o);return NULL;
 }
-static json_object *caustics_json(const RuntimeSpectralPencil *p,const RuntimeSpectralReadout *r) {
+json_object *RuntimeSpectralSurfacePath_GlassReadoutJSON(const RuntimeSpectralPencil *p,
+                                                         const RuntimeSpectralReadout *r) {
     json_object *o=json_object_new_object();if(!o)return NULL;
     const RuntimeSpectralSurfacePathConfig *c=&p->surface_path;
     S(o,"glass_id",p->glass_id);S(o,"glass_model",p->use_n_bk7?"schott_n_bk7":"constant");
@@ -281,7 +282,7 @@ json_object *RuntimeSpectralSurfacePath_JSON(const RuntimeSpectralPencil *p,cons
       "camera_path_MIS_and_disjoint_surface_caustics"):
       c->native_sources?"native_incident_NEE_and_camera_continuation":"camera_path_light_BSDF_MIS");
     B(o,"ordinary_indirect",c->max_depth>1);B(o,"elastic_wavelengths",true);B(o,"photon_maps_used",mapped);
-    if (glass) ADD(o,"smooth_glass",caustics_json(p,readout));
+    if (glass) ADD(o,"smooth_glass",RuntimeSpectralSurfacePath_GlassReadoutJSON(p,readout));
     S(o,"material_representation",c->native_materials?"native_rgb_basis_approximation":"explicit_spectral_reflectance");
     S(o,"environment_policy",c->sky?"explicit_spectral_sky_cap":"no_implicit_environment_illumination");
     S(o,"medium",c->medium?"homogeneous_HG_box":"vacuum");

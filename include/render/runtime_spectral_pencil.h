@@ -124,7 +124,7 @@ typedef struct {
     char object_id[64];
     RuntimeSpectralCurve reflectance;
     double roughness;
-    bool ggx, two_sided;
+    bool ggx, mirror, two_sided;
 } RuntimeSpectralPathMaterial;
 typedef struct {
     char name[32];

@@ -59,14 +59,16 @@ the same timestamp exposes 1.000–1.020 s. The duration is independent of the
 display or delivery frame rate. Use Open at the first authored timestamp when
 the centered interval would extend before it.
 
-The bounded profile admits self-contained meter-scale runtime scenes (world
-scale 1), inline planes and boxes, a saved ordinary V3 profile with explicit
-diffuse materials and illumination, a saved scene timeline, and a selected
+The bounded profile admits meter-scale runtime scenes, inline planes and
+boxes, a saved ordinary V3 profile with explicit materials and illumination,
+a saved scene timeline, and a selected
 continuous camera in a saved rig. Use authored object XYZ and camera pose or
 vertical field-of-view tracks. Each moving track must cover the aperture on
 its clock. Preflight refuses intervals outside the last authored frame,
-camera end holds, internal cuts, and internal stepped keys. Attachments,
-recorded sources, glass, media and external geometry are future adapters.
+camera end holds, internal cuts, and internal stepped keys. This profile
+qualifies diffuse surfaces, plane mirrors and the single smooth-glass
+configuration below. Recorded sources, generic attachments, rough
+transmission and participating media require other adapters.
 See [camera clocks](camera_sequence.md) and [V3 profiles](spectral_surface_path.md).
 
 The sampler supports 1–128 midpoint strata, 1–4 exposure replicates and
@@ -89,6 +91,49 @@ For a retained copy of the fixture, pass `--output-root <fresh-root>` to
 `tests/integration/test_headless_spectral_shutter.py` with `--cli` pointing to
 the built executable.
 
+## Mirrors, smooth glass and surface caustics
+
+An ordinary V3 plane with explicit `"model":"mirror"` and a spectral
+`reflectance` curve uses ideal delta reflection. Its continuation traces the
+already evaluated world for that shutter sample. Authored translation can
+move the mirror, the subject it reflects, or an occluder. The mirror can
+use a static authored plane orientation. The shutter adapter currently
+admits object position tracks.
+
+Smooth glass uses one closed `mesh_asset_instance` with the saved
+`"model":"smooth_glass"` material, matte plane receivers and one explicit
+rectangular area source. Use the qualified ordinary V3 glass material
+parameters for SCHOTT N-BK7, a constant index or bulk absorption. For shutter,
+the mesh dependency must be a regular file of at most 4 MiB in
+`assets/mesh_assets/<asset_id>.runtime.json` next to the scene. Add the exact
+lowercase SHA-256 to the instance's existing asset path declaration.
+
+```json
+{
+  "line_drawing": {
+    "runtime_mesh_path": "assets/mesh_assets/lens.runtime.json",
+    "runtime_mesh_sha256": "<64 lowercase hexadecimal characters>"
+  }
+}
+```
+
+The native camera traces Fresnel reflection, transmission and absorption
+against each prepared mesh. Set `caustics.passes` to zero for camera-only
+glass. A positive value builds a separate ordinary V3 surface photon map
+for every stratum and replicate from the saved area source and the prepared
+geometry. The shutter adds a map seed stream and limits the full exposure
+to 8,388,608 photon launches. Preflight records the seed and key of each
+planned map without launching photons. The completed receipt records each
+actual key, Fresnel branch counts, launched and deposited power, and
+deposition centroid per spectral band.
+
+The film integrates the native camera-side `caustic` and `caustic_bounce`
+layers with the same weights as direct and indirect XYZ. Glass and mirrors
+are qualified in separate scene configurations. See
+[the ordinary V3 material and caustic contract](spectral_surface_path.md).
+Run `make test-headless-shutter-optics` for the analytic reflection check,
+independent native still comparisons, and sparse glass-sequence readback.
+
 ## Held world
 
 Set `capture.domain` to `"presentation"`, add the exact rational
@@ -110,8 +155,7 @@ The exposure bounds run on the presentation clock. Each sample carries
 presentation, camera-motion and fixed simulation times. Geometry remains at
 the held time even when its authored tracks would otherwise move. The held
 world must exist at that time. Camera coverage, cuts and stepped camera keys
-are evaluated over the exposure interval. The supported world scope remains
-the authored matte profile described above.
+are evaluated over the exposure interval.
 
 ## Sparse shutter sequences
 
@@ -143,7 +187,8 @@ python3 tools/shutter_sequence.py render --root capture-set --cli /path/to/ray_t
 
 Sealing preflights every planned index and writes `sequence.json` only after
 all succeed. The seal binds the scene, renderer, copied local defaults,
-frame requests and native plans. Use a fresh directory to change a seal.
+frame requests and native plans. For smooth glass it also copies and verifies
+the declared asset alongside the sealed scene. Use a fresh directory to change a seal.
 Use the same binary to render later. During rendering the coordinator
 verifies existing output hashes and respects the requested order for
 missing frames. A verified frame stays in its original directory.

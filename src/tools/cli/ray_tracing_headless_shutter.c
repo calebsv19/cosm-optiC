@@ -6,6 +6,7 @@
 #include "app/ray_tracing_request_utils.h"
 #include "app/ray_tracing_sha256.h"
 #include "config/config_manager.h"
+#include "import/runtime_mesh_asset_loader.h"
 #include "import/runtime_scene_timeline.h"
 #include "ray_tracing_headless_shutter_request.h"
 #include "render/runtime_native_3d_prepare_cache.h"
@@ -66,7 +67,9 @@ static bool digest_json(json_object *o, char digest[65]) {
 }
 
 static Vec3 primitive_origin(const RuntimePrimitive3D *p) {
-    return p->kind == RUNTIME_PRIMITIVE_3D_KIND_PLANE ? p->shape.plane.origin : p->shape.rectPrism.origin;
+    if (p->kind == RUNTIME_PRIMITIVE_3D_KIND_PLANE) return p->shape.plane.origin;
+    if (p->kind == RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH) return p->shape.meshTransform.position;
+    return p->shape.rectPrism.origin;
 }
 
 static bool same_coordinate(double actual, double expected) {
@@ -94,8 +97,18 @@ static bool prepared_positions_match(const RuntimeNative3DPreparedFrame *frame,
     return true;
 }
 
+static bool prepared_glass_asset_matches(const ShutterStillRequest *q) {
+    if (!q->glass_asset_path[0]) return true;
+    const RayTracingRuntimeMeshAssetSet *set = ray_tracing_runtime_mesh_assets_last();
+    char resolved[PATH_MAX];
+    return set && set->asset_count == 1 && set->instance_count == 1 &&
+           !strcmp(set->instances[0].object_id, q->profile.glass_id) &&
+           set->assets[0].document.contract.topology_closed_volume &&
+           realpath(set->assets[0].path, resolved) && !strcmp(resolved, q->glass_asset_path);
+}
+
 static bool prepare(const ShutterStillRequest *q, const ShutterExposurePlan *plan,
-                    unsigned stratum, const CameraSequenceSample *mapped, unsigned seed,
+                    unsigned stratum, const CameraSequenceSample *mapped, unsigned seed, unsigned map_seed,
                     RuntimeNative3DPreparedFrame *frame, char *diag, size_t size) {
     RayEvaluatedSceneServiceResult evaluated;
     TimelineSample presentation = plan->samples[stratum];
@@ -115,17 +128,18 @@ static bool prepare(const ShutterStillRequest *q, const ShutterExposurePlan *pla
     RuntimeSpectralPencil profile = q->profile;
     profile.surface_path.samples = (int)q->settings.spp;
     profile.surface_path.seed = (int)seed;
-    /* The static native cache is shared by the process. Qualify the first
-       shutter implementation with independent actual geometry preparation. */
+    profile.surface_path.caustic_seed = (int)map_seed;
+    /* Keep geometry and transport preparation independent at each sample. */
     RuntimeNative3DPreparedSceneMarkDirty("shutter sample");
     if (!RuntimeNative3DPrepareEvaluatedFrameWithProfile(frame, q->width, q->height,
              &evaluated.snapshot, NULL, NULL, NULL, &profile)) {
         snprintf(diag, size, "%s", RuntimeNative3DPrepareFrameLastDiagnostics());
         return false;
     }
-    if (!RuntimeSpectralTransport_IsSurfacePath(frame) || frame->physicalAtmosphere) {
+    if (!RuntimeSpectralTransport_IsSurfacePath(frame) || frame->physicalAtmosphere ||
+        !prepared_glass_asset_matches(q)) {
         RuntimeNative3DPreparedFrame_Free(frame);
-        snprintf(diag, size, "shutter sample did not prepare ordinary matte V3");
+        snprintf(diag, size, "shutter sample did not prepare ordinary V3 with the admitted geometry");
         return false;
     }
     if (!prepared_positions_match(frame, &evaluated.snapshot)) {
@@ -154,6 +168,10 @@ static json_object *sample_state(const RuntimeNative3DPreparedFrame *frame) {
         json_object *object = json_object_new_object();
         json_object_object_add(object, "object_id", json_object_new_string(primitive->source.objectId));
         json_object_object_add(object, "origin_m", vec_json(primitive_origin(primitive)));
+        if (primitive->kind == RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH) {
+            json_object_object_add(object, "rotation_radians", vec_json(primitive->shape.meshTransform.rotation));
+            json_object_object_add(object, "scale", vec_json(primitive->shape.meshTransform.scale));
+        }
         json_object_array_add(objects, object);
     }
     return o;
@@ -167,6 +185,8 @@ static json_object *resolve_receipt(const ShutterStillRequest *q, const ShutterE
     json_object *photograph = json_object_new_object();
     json_object_object_add(receipt, "photograph", photograph);
     json_object_object_add(photograph, "scene_sha256", json_object_new_string(q->scene_sha256));
+    if (q->glass_asset_path[0])
+        json_object_object_add(photograph, "glass_asset_sha256", json_object_new_string(q->glass_asset_sha256));
     json_object_object_add(photograph, "camera_id", json_object_new_string(q->camera_id));
     json_object_object_add(photograph, "mode",
         json_object_new_string(q->settings.held_world ? "held_world" : "physical"));
@@ -202,14 +222,22 @@ static json_object *resolve_receipt(const ShutterStillRequest *q, const ShutterE
     json_object_object_add(receipt, "time_strata", json_object_new_int(q->settings.strata));
     unsigned count = q->settings.replicates * q->settings.strata;
     json_object_object_add(receipt, "total_spp", json_object_new_int(count * q->settings.spp));
-    json_object_object_add(receipt, "photon_map_builds", json_object_new_int(0));
+    unsigned maps = q->profile.surface_path.caustic_passes ? count : 0;
+    json_object_object_add(receipt, "photon_map_builds", json_object_new_int(maps));
+    if (maps) {
+        json_object_object_add(receipt, "photon_map_policy", json_object_new_string("independent_per_sample_seed_stride_v1"));
+        json_object_object_add(receipt, "photon_launches",
+            json_object_new_int(maps*q->profile.surface_path.caustic_passes*q->profile.surface_path.caustic_photons_per_pass));
+    }
     json_object_object_add(receipt, "linear_payload_bytes", json_object_new_uint64((uint64_t)q->width*q->height*11*3*8));
     json_object *samples = json_object_new_array();
     json_object_object_add(receipt, "samples", samples);
     for (unsigned i = 0; i < q->settings.strata; ++i) {
         RuntimeNative3DPreparedFrame frame = {0};
         if (!prepare(q, plan, i, &camera[i],
-                     ShutterExposure_CameraSeed(&streams, 0, i), &frame, diag, size)) goto fail;
+                     ShutterExposure_CameraSeed(&streams, 0, i),
+                     ShutterExposure_MapSeed(&streams, q->profile.surface_path.caustic_seed, 0, i),
+                     &frame, diag, size)) goto fail;
         json_object *sample = json_object_new_object();
         json_object_array_add(samples, sample);
         json_object_object_add(sample, "simulation_time_s",
@@ -225,12 +253,27 @@ static json_object *resolve_receipt(const ShutterStillRequest *q, const ShutterE
         json_object_object_add(sample, "temporal_weight", time_json((SequenceTime){1, q->settings.strata}));
         json_object_object_add(sample, "film_weight_per_sample", time_json((SequenceTime){1, count}));
         json_object_object_add(sample, "prepared", sample_state(&frame));
-        RuntimeNative3DPreparedFrame_Free(&frame);
         json_object *seeds = json_object_new_array();
         json_object_object_add(sample, "camera_seeds", seeds);
+        json_object *map_plans = maps ? json_object_new_array() : NULL;
+        if (maps) json_object_object_add(sample, "photon_maps", map_plans);
         for (unsigned b = 0; b < q->settings.replicates; ++b) {
             json_object_array_add(seeds, json_object_new_int(ShutterExposure_CameraSeed(&streams, b, i)));
+            if (maps) {
+                unsigned seed = ShutterExposure_MapSeed(&streams, q->profile.surface_path.caustic_seed, b, i);
+                char key[65];
+                if (!RuntimeSpectralSurfacePath_SurfaceMapKey(frame.spectralFrame->surface_path, seed, key)) {
+                    RuntimeNative3DPreparedFrame_Free(&frame);
+                    snprintf(diag, size, "could not resolve shutter surface map plan");
+                    goto fail;
+                }
+                json_object *map = json_object_new_object();
+                json_object_object_add(map, "seed", json_object_new_int(seed));
+                json_object_object_add(map, "map_key", json_object_new_string(key));
+                json_object_array_add(map_plans, map);
+            }
         }
+        RuntimeNative3DPreparedFrame_Free(&frame);
     }
     if (!digest_json(receipt, sha)) goto fail;
     json_object_object_add(receipt, "render_plan_sha256", json_object_new_string(sha));
@@ -246,13 +289,20 @@ static bool integrate(const ShutterStillRequest *q, const ShutterExposurePlan *p
                       RuntimeSpectralShutterFilm *film, char *diag, size_t size) {
     double weight = 1.0 / (q->settings.replicates * q->settings.strata);
     json_object *samples = json_object_object_get(receipt, "samples");
+    json_object *optical = q->glass_asset_path[0] ? json_object_new_array() : NULL;
+    if (q->glass_asset_path[0] && !optical) return false;
+    if (optical) json_object_object_add(receipt, "smooth_glass_readouts", optical);
     for (unsigned b = 0; b < q->settings.replicates; ++b) {
         for (unsigned i = 0; i < q->settings.strata; ++i) {
             json_object *sample = json_object_array_get_idx(samples, i);
             json_object *seeds = json_object_object_get(sample, "camera_seeds");
             unsigned seed = (unsigned)json_object_get_int(json_object_array_get_idx(seeds, b));
+            json_object *maps = json_object_object_get(sample, "photon_maps");
+            json_object *map = maps ? json_object_array_get_idx(maps, b) : NULL;
+            unsigned map_seed = map ? (unsigned)json_object_get_int(json_object_object_get(map, "seed"))
+                                    : (unsigned)q->profile.surface_path.caustic_seed;
             RuntimeNative3DPreparedFrame frame = {0};
-            if (!prepare(q, plan, i, &camera[i], seed, &frame, diag, size)) return false;
+            if (!prepare(q, plan, i, &camera[i], seed, map_seed, &frame, diag, size)) return false;
             json_object *expected = json_object_object_get(sample, "prepared");
             json_object *actual = sample_state(&frame);
             bool identical = json_object_equal(expected, actual);
@@ -267,6 +317,24 @@ static bool integrate(const ShutterStillRequest *q, const ShutterExposurePlan *p
                                                        RuntimeSpectralShutterFilm_Accumulate, film);
             bool ok = RuntimeSpectralTransport_Render(&frame, NULL, NULL, NULL, NULL, NULL);
             if (!ok) snprintf(diag, size, "%s", frame.spectralFrame->diagnostic);
+            if (ok && optical) {
+                const RuntimeSpectralReadout *readout = &frame.spectralFrame->readout;
+                if (map && (readout->map.reused || strcmp(readout->map.key,
+                             json_object_get_string(json_object_object_get(map, "map_key"))))) {
+                    snprintf(diag, size, "actual surface map differs from preflight at stratum %u", i);
+                    ok = false;
+                } else {
+                    json_object *row = RuntimeSpectralSurfacePath_GlassReadoutJSON(&frame.spectralFrame->profile, readout);
+                    if (row) {
+                        json_object_object_add(row, "stratum", json_object_new_int(i));
+                        json_object_object_add(row, "replicate", json_object_new_int(b));
+                        json_object_array_add(optical, row);
+                    } else {
+                        snprintf(diag, size, "could not record shutter smooth glass readout");
+                        ok = false;
+                    }
+                }
+            }
             RuntimeNative3DPreparedFrame_Free(&frame);
             if (!ok) return false;
             if (!RuntimeSpectralShutterFilm_SampleComplete(film)) {
@@ -336,7 +404,7 @@ int RayTracingHeadlessShutter_Run(const char *path, const char *executable, bool
     animSettings.useTiledRenderer = false;
     sceneSettings.windowWidth = q->width;
     sceneSettings.windowHeight = q->height;
-    if (!digest_matches(q->scene_path, q->scene_sha256) ||
+    if (!digest_matches(q->scene_path, q->scene_sha256) || !ShutterStillRequest_CheckGlassAsset(q) ||
         !AnimationSelectSceneSource(SCENE_SOURCE_RUNTIME_SCENE, q->scene_path, true) ||
         !digest_matches(q->scene_path, q->scene_sha256)) {
         snprintf(diag, sizeof(diag), "could not apply the exact admitted shutter scene");
@@ -356,7 +424,7 @@ int RayTracingHeadlessShutter_Run(const char *path, const char *executable, bool
         film = RuntimeSpectralShutterFilm_Create(q->width, q->height);
         if (!film || !integrate(q, &plan, camera, receipt, film, diag, sizeof(diag))) goto done;
     }
-    if (!digest_matches(q->scene_path, q->scene_sha256) ||
+    if (!digest_matches(q->scene_path, q->scene_sha256) || !ShutterStillRequest_CheckGlassAsset(q) ||
         !digest_matches(path, q->request_sha256) || !digest_matches(renderer_path, renderer)) {
         snprintf(diag, sizeof(diag), "shutter inputs changed during the attempt");
         goto done;

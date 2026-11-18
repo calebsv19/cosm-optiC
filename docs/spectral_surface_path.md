@@ -99,6 +99,12 @@ curve supplies spectral Schlick F0. This is a single specular microfacet lobe,
 not a complete coated dielectric, measured conductor or full Disney material.
 The scene testbench includes a matte sphere and a neutral GGX reflector.
 
+`model:"mirror"` supplies an ideal delta reflector for planes in vacuum.
+The same spectral reflectance curve multiplies the reflected continuation
+once. The plane contributes through the reflected ray and supports the
+optional `two_sided` setting. To integrate authored mirror or subject
+translation, see [V3 physical shutter](v3_physical_shutter.md).
+
 ## Smooth glass and surface caustics
 
 Add one smooth glass material to the saved `surface_path_v1.materials` list.

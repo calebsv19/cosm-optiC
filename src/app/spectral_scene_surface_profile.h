@@ -209,8 +209,10 @@ static bool surface_path_parse(json_object *s, int width, int height,
         if (!strcmp(model, "ggx")) {
             mat->ggx = true;
             if (!number(json_object_object_get(m, "roughness"), .03, 1, &mat->roughness)) return false;
-        } else if (strcmp(model, "diffuse") || json_object_object_get_ex(m, "roughness", NULL)) {
-            return false;
+        } else {
+            mat->mirror = !strcmp(model, "mirror");
+            if ((!mat->mirror && strcmp(model, "diffuse")) ||
+                json_object_object_get_ex(m, "roughness", NULL)) return false;
         }
         if (json_object_object_get_ex(m, "two_sided", &two)) {
             if (!json_object_is_type(two, json_type_boolean)) return false;

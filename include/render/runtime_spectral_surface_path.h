@@ -15,6 +15,9 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
     const RuntimeScene3D *, int, int, char *, size_t);
 void RuntimeSpectralSurfacePath_Free(RuntimeSpectralSurfacePath *);
 void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *,RuntimeSpectralReadout *);
+bool RuntimeSpectralSurfacePath_SurfaceMapKey(const RuntimeSpectralSurfacePath *, unsigned seed, char key[65]);
+struct json_object *RuntimeSpectralSurfacePath_GlassReadoutJSON(const RuntimeSpectralPencil *,
+    const RuntimeSpectralReadout *);
 bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *,
     const RuntimeNative3DPreparedFrame *, int, int, int, int, uint8_t *, float *, int,
     RuntimeSpectralReadout *, const RuntimeNative3DTileSchedulerCancelToken *, char *, size_t);

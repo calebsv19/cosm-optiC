@@ -1,3 +1,12 @@
+## 2026-11-18 — V3 shutter mirror, glass and surface caustics
+
+Local headless shutter admits translating plane mirrors and the ordinary V3
+closed-mesh smooth-glass profile. A fresh surface photon map per exposure
+sample covers evaluated glass and matte receivers. Linear XYZ is integrated
+after camera-side gathering, and completed captures include native map and
+power readback. Sparse sequences pin the glass mesh with the scene.
+See [the authored optics workflow](v3_physical_shutter.md#mirrors-smooth-glass-and-surface-caustics).
+
 ## 2026-11-17 — Sparse V3 shutter sequences and Held world
 
 Main Edit seals indexed captures and fills missing frames in any selected

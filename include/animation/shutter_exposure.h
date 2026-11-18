@@ -25,5 +25,7 @@ SequenceStatus ShutterExposure_Resolve(const ShutterExposureSettings *settings,
                                        ShutterExposurePlan *plan);
 unsigned ShutterExposure_CameraSeed(const ShutterExposureSettings *settings,
                                    unsigned replicate, unsigned stratum);
+unsigned ShutterExposure_MapSeed(const ShutterExposureSettings *settings, unsigned base,
+                                unsigned replicate, unsigned stratum);
 
 #endif

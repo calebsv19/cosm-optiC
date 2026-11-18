@@ -21,6 +21,7 @@ bool spectral_path_material(const RuntimeSpectralSurfacePath *context,
     } else {
         const RuntimeSpectralPathMaterial *material=&p->materials[context->mapping[hit->primitiveIndex]];
         m.rho=RuntimeSpectralCurve_Value(&material->reflectance,nm);
+        m.mirror=material->mirror;
         m.diffuse=material->ggx ? 0 : 1; m.specular=material->ggx ? 1 : 0;
         m.ggx.roughness=material->roughness;
         m.ggx.specularF0R=m.ggx.specularF0G=m.ggx.specularF0B=m.rho;
