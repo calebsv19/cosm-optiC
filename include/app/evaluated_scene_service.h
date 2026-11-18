@@ -41,4 +41,9 @@ bool RayEvaluatedSceneCaptureSampleWithPlayback(
 /* Derive an independent viewport-bound event view; no shared settings mutation. */
 bool RayEvaluatedSceneBindViewport(const RayEvaluatedSceneSnapshot*,int,int,RayEvaluatedSceneSnapshot*);
 bool RayEvaluatedSceneCaptureViewSample(TimelineSample sample,const char *camera_id,RayEvaluatedSceneServiceResult *out_result);
+/* Headless authored held-world capture. Both samples use the same declared
+ * timeline, but only presentation drives the selected continuous camera. */
+bool RayEvaluatedSceneCaptureHeldViewSample(TimelineSample world, TimelineSample presentation,
+    const char *camera_id, RayEvaluatedSceneServiceResult *out);
+
 #endif

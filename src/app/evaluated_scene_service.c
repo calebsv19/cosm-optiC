@@ -871,3 +871,24 @@ bool RayEvaluatedSceneCaptureViewSample(TimelineSample sample,const char *camera
     if(RayEvaluatedSceneSnapshotValidate(&candidate.snapshot)!=TIMELINE_STATUS_OK)return false;
     *out=candidate;return true;
 }
+
+
+bool RayEvaluatedSceneCaptureHeldViewSample(TimelineSample world, TimelineSample presentation,
+    const char *camera_id, RayEvaluatedSceneServiceResult *out) {
+    RayEvaluatedSceneServiceResult candidate;
+    if (!out || !camera_id || !RayEvaluatedSceneCaptureSample(world, &candidate)) return false;
+    TimelineEvaluationContext context;
+    const TimelineEvaluationContext *frozen = &candidate.snapshot.frame;
+    if (TimelineEvaluationContextBuild(frozen->rate, frozen->range, presentation, &context)
+        != TIMELINE_STATUS_OK) return false;
+    bool handled;
+    RayEvaluatedCamera camera;
+    if (!RuntimeCameraRigEvaluate(&context, camera_id, &camera, &handled) || !handled) return false;
+    camera.has_separate_presentation_sample = true;
+    camera.presentation_sample = presentation;
+    candidate.snapshot.camera = camera;
+    if (RayEvaluatedSceneSnapshotValidate(&candidate.snapshot) != TIMELINE_STATUS_OK ||
+        !RuntimeCameraRigSnapshotMatches(&candidate.snapshot)) return false;
+    *out = candidate;
+    return true;
+}

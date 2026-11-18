@@ -88,3 +88,75 @@ parity with matched samples, and checks temporal refinement and refusal cases.
 For a retained copy of the fixture, pass `--output-root <fresh-root>` to
 `tests/integration/test_headless_spectral_shutter.py` with `--cli` pointing to
 the built executable.
+
+## Held world
+
+Set `capture.domain` to `"presentation"`, add the exact rational
+`capture.held_simulation_time_s`, and set `shutter.mode` to `"held_world"`.
+For example, this capture keeps the world at 3/4 s while the selected
+continuous camera advances across a centered exposure at presentation time
+1 s.
+
+```json
+{
+  "domain": "presentation",
+  "timestamp_s": {"numerator": 1, "denominator": 1},
+  "held_simulation_time_s": {"numerator": 3, "denominator": 4},
+  "camera_id": "camera/main"
+}
+```
+
+The exposure bounds run on the presentation clock. Each sample carries
+presentation, camera-motion and fixed simulation times. Geometry remains at
+the held time even when its authored tracks would otherwise move. The held
+world must exist at that time. Camera coverage, cuts and stepped camera keys
+are evaluated over the exposure interval. The supported world scope remains
+the authored matte profile described above.
+
+## Sparse shutter sequences
+
+Use the local `tools/shutter_sequence.py` coordinator with Python 3.11 or
+newer on a POSIX host. It calls the same native shutter renderer for each
+photograph. Create a JSON schedule with these fields.
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | `optic_v3_shutter_sequence_v1` |
+| `first_frame` | First nonnegative absolute output index |
+| `frame_count` | Number of consecutive eligible output indices, from 1 to 256 |
+| `rate` | Positive rational delivery frames per second |
+| `still_template` | A physical or held-world still request as above, with `capture.timestamp_s` and `output` omitted. Scene paths are relative to the schedule file. |
+
+Each capture time is its absolute index divided by the delivery rate. For a
+physical template that is the simulation time. For a held-world template it
+is the presentation time and the separate held simulation time stays fixed.
+The shutter duration remains the explicit value in the template at any
+requested subset size. Every aperture and its selected camera interval must
+fit the authored source even if a frame will be rendered later.
+
+```sh
+python3 tools/shutter_sequence.py seal --schedule schedule.json --root capture-set --cli /path/to/ray_tracing_render_headless
+python3 tools/shutter_sequence.py render --root capture-set --cli /path/to/ray_tracing_render_headless --frames 18 24 21
+python3 tools/shutter_sequence.py verify --root capture-set
+python3 tools/shutter_sequence.py render --root capture-set --cli /path/to/ray_tracing_render_headless --frames 23 18 20 24 22 19 21
+```
+
+Sealing preflights every planned index and writes `sequence.json` only after
+all succeed. The seal binds the scene, renderer, copied local defaults,
+frame requests and native plans. Use a fresh directory to change a seal.
+Use the same binary to render later. During rendering the coordinator
+verifies existing output hashes and respects the requested order for
+missing frames. A verified frame stays in its original directory.
+Omitting `--frames` fills any gaps in ascending order.
+
+Each complete `frames/frame_XXXXXXXXXX/` directory includes the per-frame
+request, its native `output/` directory and a frame receipt binding the
+exposure receipt to the sequence seal. The coordinator has one writer per
+root and publishes whole verified frame directories atomically. Interrupted
+attempts remain under `attempts/`. A later run can render the missing frame
+in a fresh attempt. The coordinator refuses changed or incomplete published
+frames, changed inputs, duplicate selections and unplanned indices.
+
+Use `make test-headless-shutter-sequence` to run the native proof of shuffled
+completion, matching ordered output, interrupted attempt isolation and held
+camera/world separation.

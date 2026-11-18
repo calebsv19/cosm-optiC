@@ -146,18 +146,25 @@ static bool parse_request(json_object *root, const char *dir, ShutterStillReques
     json_object *scene = field(root, "scene");
     json_object *output = field(root, "output");
     const char *camera = word(capture, "camera_id");
-    if (!fields(capture, 3) || strcmp(word(capture, "domain"), "simulation") ||
-        !camera[0] || !RayTracingCopyString(q->camera_id, sizeof(q->camera_id), camera) ||
+    const char *mode = word(shutter, "mode");
+    q->settings.held_world = !strcmp(mode, "held_world");
+    if (!fields(capture, q->settings.held_world ? 4 : 3) ||
+        strcmp(word(capture, "domain"), q->settings.held_world ? "presentation" : "simulation") ||
+        (q->settings.held_world &&
+         !ratio(capture, "held_simulation_time_s", &q->settings.held_simulation_time))) {
+        return refuse(diag, size, "physical mode takes a simulation timestamp; held_world takes presentation and held simulation timestamps");
+    }
+    if (!camera[0] || !RayTracingCopyString(q->camera_id, sizeof(q->camera_id), camera) ||
         !ratio(capture, "timestamp_s", &q->settings.timestamp)) {
-        return refuse(diag, size, "capture needs an exact simulation timestamp and camera_id");
+        return refuse(diag, size, "capture needs an exact simulation timestamp or presentation timestamp and camera_id");
     }
     const char *alignment = word(shutter, "alignment");
     q->settings.centered = !strcmp(alignment, "center");
-    if (!fields(shutter, 4) || strcmp(word(shutter, "mode"), "physical") ||
+    if (!fields(shutter, 4) || (!q->settings.held_world && strcmp(mode, "physical")) ||
         strcmp(word(shutter, "response"), "normalized") ||
         (!q->settings.centered && strcmp(alignment, "open")) ||
         !ratio(shutter, "duration_s", &q->settings.duration) || !q->settings.duration.numerator) {
-        return refuse(diag, size, "shutter needs physical mode, positive rational duration, center/open alignment and normalized response");
+        return refuse(diag, size, "shutter needs physical mode or held_world, positive rational duration, center/open alignment and normalized response");
     }
     uint64_t strata, spp, replicates, seed, width, height;
     if (!fields(sampling, 4) || !natural(sampling, "time_strata", SHUTTER_MAX_STRATA, &strata) ||
@@ -223,8 +230,10 @@ static bool tracks_cover(const ShutterStillRequest *q, const ShutterExposurePlan
              strcmp(t->property_id, "camera/fov_y"))) {
             return refuse(diag, size, "shutter stage 1 admits authored object position and camera pose/lens tracks");
         }
-        TimelineSample open = camera ? camera_open : plan->open_sample;
-        TimelineSample close = camera ? camera_close : plan->close_sample;
+        TimelineSample open = camera ? camera_open
+            : q->settings.held_world ? plan->held_sample : plan->open_sample;
+        TimelineSample close = camera ? camera_close
+            : q->settings.held_world ? plan->held_sample : plan->close_sample;
         if (t->key_count > 1 && (compare_key(t->keys[0].frame, open) > 0 ||
             compare_key(t->keys[t->key_count-1].frame, close) < 0)) {
             return refuse(diag, size, "shutter extends beyond an animated track's key coverage");

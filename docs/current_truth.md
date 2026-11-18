@@ -1,3 +1,11 @@
+## 2026-11-17 — Sparse V3 shutter sequences and Held world
+
+Main Edit seals indexed captures and fills missing frames in any selected
+order while verifying and reusing completed frames. Held world pins one
+authored simulation time and evaluates the continuous camera across the
+presentation aperture. This local route covers the authored matte profile.
+See [the shutter sequence and Held world workflow](v3_physical_shutter.md).
+
 ## 2026-11-17 — Local V3 physical shutter stills
 
 Main Edit adds opt-in physical shutter stills for self-contained authored matte

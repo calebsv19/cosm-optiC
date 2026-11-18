@@ -94,11 +94,15 @@ static bool prepared_positions_match(const RuntimeNative3DPreparedFrame *frame,
     return true;
 }
 
-static bool prepare(const ShutterStillRequest *q, TimelineSample time,
-                    const CameraSequenceSample *mapped, unsigned seed,
+static bool prepare(const ShutterStillRequest *q, const ShutterExposurePlan *plan,
+                    unsigned stratum, const CameraSequenceSample *mapped, unsigned seed,
                     RuntimeNative3DPreparedFrame *frame, char *diag, size_t size) {
     RayEvaluatedSceneServiceResult evaluated;
-    if (!RayEvaluatedSceneCaptureViewSample(time, q->camera_id, &evaluated)) {
+    TimelineSample presentation = plan->samples[stratum];
+    bool captured = q->settings.held_world
+        ? RayEvaluatedSceneCaptureHeldViewSample(plan->held_sample, presentation, q->camera_id, &evaluated)
+        : RayEvaluatedSceneCaptureViewSample(presentation, q->camera_id, &evaluated);
+    if (!captured) {
         snprintf(diag, size, "shutter evaluated camera or scene sample refused");
         return false;
     }
@@ -113,7 +117,7 @@ static bool prepare(const ShutterStillRequest *q, TimelineSample time,
     profile.surface_path.seed = (int)seed;
     /* The static native cache is shared by the process. Qualify the first
        shutter implementation with independent actual geometry preparation. */
-    RuntimeNative3DPreparedSceneMarkDirty("physical shutter sample");
+    RuntimeNative3DPreparedSceneMarkDirty("shutter sample");
     if (!RuntimeNative3DPrepareEvaluatedFrameWithProfile(frame, q->width, q->height,
              &evaluated.snapshot, NULL, NULL, NULL, &profile)) {
         snprintf(diag, size, "%s", RuntimeNative3DPrepareFrameLastDiagnostics());
@@ -164,7 +168,13 @@ static json_object *resolve_receipt(const ShutterStillRequest *q, const ShutterE
     json_object_object_add(receipt, "photograph", photograph);
     json_object_object_add(photograph, "scene_sha256", json_object_new_string(q->scene_sha256));
     json_object_object_add(photograph, "camera_id", json_object_new_string(q->camera_id));
-    json_object_object_add(photograph, "mode", json_object_new_string("physical"));
+    json_object_object_add(photograph, "mode",
+        json_object_new_string(q->settings.held_world ? "held_world" : "physical"));
+    if (q->settings.held_world) {
+        json_object_object_add(photograph, "held_simulation_time_s",
+                               time_json(q->settings.held_simulation_time));
+        json_object_object_add(photograph, "aperture_domain", json_object_new_string("presentation"));
+    }
     json_object_object_add(photograph, "response", json_object_new_string("normalized"));
     json_object_object_add(photograph, "alignment", json_object_new_string(q->settings.centered ? "center" : "open"));
     json_object_object_add(photograph, "timestamp_s", time_json(q->settings.timestamp));
@@ -198,12 +208,18 @@ static json_object *resolve_receipt(const ShutterStillRequest *q, const ShutterE
     json_object_object_add(receipt, "samples", samples);
     for (unsigned i = 0; i < q->settings.strata; ++i) {
         RuntimeNative3DPreparedFrame frame = {0};
-        if (!prepare(q, plan->samples[i], &camera[i],
+        if (!prepare(q, plan, i, &camera[i],
                      ShutterExposure_CameraSeed(&streams, 0, i), &frame, diag, size)) goto fail;
         json_object *sample = json_object_new_object();
         json_object_array_add(samples, sample);
-        json_object_object_add(sample, "simulation_time_s", time_json(plan->times[i]));
-        json_object_object_add(sample, "timeline_address", address_json(plan->samples[i]));
+        json_object_object_add(sample, "simulation_time_s",
+            time_json(q->settings.held_world ? q->settings.held_simulation_time : plan->times[i]));
+        json_object_object_add(sample, "timeline_address",
+            address_json(q->settings.held_world ? plan->held_sample : plan->samples[i]));
+        if (q->settings.held_world) {
+            json_object_object_add(sample, "presentation_time_s", time_json(plan->times[i]));
+            json_object_object_add(sample, "presentation_address", address_json(plan->samples[i]));
+        }
         json_object_object_add(sample, "camera_time_s", time_json(camera[i].motion_time));
         json_object_object_add(sample, "camera_address", address_json(camera[i].motion_sample));
         json_object_object_add(sample, "temporal_weight", time_json((SequenceTime){1, q->settings.strata}));
@@ -236,7 +252,7 @@ static bool integrate(const ShutterStillRequest *q, const ShutterExposurePlan *p
             json_object *seeds = json_object_object_get(sample, "camera_seeds");
             unsigned seed = (unsigned)json_object_get_int(json_object_array_get_idx(seeds, b));
             RuntimeNative3DPreparedFrame frame = {0};
-            if (!prepare(q, plan->samples[i], &camera[i], seed, &frame, diag, size)) return false;
+            if (!prepare(q, plan, i, &camera[i], seed, &frame, diag, size)) return false;
             json_object *expected = json_object_object_get(sample, "prepared");
             json_object *actual = sample_state(&frame);
             bool identical = json_object_equal(expected, actual);

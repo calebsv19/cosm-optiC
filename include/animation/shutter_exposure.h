@@ -7,14 +7,14 @@
 #define SHUTTER_MAX_REPLICATES 4
 
 typedef struct ShutterExposureSettings {
-    SequenceTime timestamp, duration;
-    bool centered;
+    SequenceTime timestamp, duration, held_simulation_time;
+    bool centered, held_world;
     unsigned strata, replicates, spp, seed;
 } ShutterExposureSettings;
 
 typedef struct ShutterExposurePlan {
     SequenceTime open, close;
-    TimelineSample open_sample, close_sample;
+    TimelineSample open_sample, close_sample, held_sample;
     SequenceTime times[SHUTTER_MAX_STRATA];
     TimelineSample samples[SHUTTER_MAX_STRATA];
 } ShutterExposurePlan;

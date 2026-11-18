@@ -1,4 +1,5 @@
 #include "animation/evaluated_scene_snapshot.h"
+#include "animation/camera_sequence.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -165,6 +166,15 @@ TimelineStatus RayEvaluatedSceneSnapshotValidate(
     if (status != TIMELINE_STATUS_OK ||
         !TimelineEvaluationContextsReferToSameSample(&snapshot->frame, &rebuilt)) {
         return TIMELINE_STATUS_INVALID_SNAPSHOT;
+    }
+    if (snapshot->camera.has_separate_presentation_sample) {
+        if (snapshot->has_sequence || snapshot->simulation.valid ||
+            !snapshot->camera.rig_revision || snapshot->camera.clock_policy != CAMERA_CLOCK_CONTINUOUS ||
+            !snapshot->camera.selected || snapshot->camera.inspection_id[0] ||
+            TimelineEvaluationContextBuild(snapshot->frame.rate, snapshot->frame.range,
+                snapshot->camera.presentation_sample, &rebuilt) != TIMELINE_STATUS_OK) {
+            return TIMELINE_STATUS_INVALID_SNAPSHOT;
+        }
     }
     if(snapshot->has_sequence) {
         const SequenceEvaluation *q=&snapshot->sequence;

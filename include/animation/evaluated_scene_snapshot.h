@@ -91,6 +91,10 @@ typedef struct RayEvaluatedCamera {
     SequenceTime inspection_time;
     int clock_policy;
     SequenceTime motion_time;
+    /* Authored held-world views evaluate the rig on this presentation sample
+       while the snapshot's world frame continues to own geometry and light. */
+    bool has_separate_presentation_sample;
+    TimelineSample presentation_sample;
     uint64_t rig_revision;
     bool selected;
     bool valid;

@@ -53,6 +53,10 @@ SequenceStatus ShutterExposure_Resolve(const ShutterExposureSettings *settings,
     if (status != SEQUENCE_OK) return status;
     status = address(plan.close, rate, range, last, &plan.close_sample);
     if (status != SEQUENCE_OK) return status;
+    if (settings->held_world) {
+        status = address(settings->held_simulation_time, rate, range, last, &plan.held_sample);
+        if (status != SEQUENCE_OK) return status;
+    }
     for (unsigned i = 0; i < settings->strata; ++i) {
         SequenceTime offset;
         status = SequenceTimeMultiply(settings->duration,
