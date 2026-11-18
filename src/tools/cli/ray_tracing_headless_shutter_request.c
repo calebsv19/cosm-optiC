@@ -197,6 +197,9 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
             return refuse(diag, size, "shutter needs an authenticated scene-relative rigid recording");
         memcpy(q->rigid_revision, rev, sizeof(q->rigid_revision));
     }
+    if (json_object_object_get_ex(author, "sequence", NULL) ||
+        json_object_object_get_ex(author, "atmosphere_attachment", NULL))
+        return refuse(diag, size, "generic recorded and attached sources require a qualified shutter adapter");
     int editor_metadata = (field(ray, "editor_shutter_v1") != NULL) +
                           (field(ray, "editor_render_integrator_v1") != NULL);
     bool has_overlay_metadata = json_object_is_type(field(extensions, "overlay_merge"), json_type_object);
