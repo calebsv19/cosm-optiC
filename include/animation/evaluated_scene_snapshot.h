@@ -91,6 +91,7 @@ typedef struct RayEvaluatedCamera {
     SequenceTime inspection_time;
     int clock_policy;
     SequenceTime motion_time;
+    TimelineSample motion_sample;
     /* Authored held-world views evaluate the rig on this presentation sample
        while the snapshot's world frame continues to own geometry and light. */
     bool has_separate_presentation_sample;
@@ -106,6 +107,7 @@ typedef struct RayEvaluatedCamera {
     double yaw_radians;
     double pitch_radians;
     double fov_y_degrees;
+    double focus_distance_m; /* Zero when the camera has no focus channel. */
     double aspect_ratio;
     double zoom;
 } RayEvaluatedCamera;

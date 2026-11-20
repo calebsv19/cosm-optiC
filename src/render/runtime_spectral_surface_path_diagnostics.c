@@ -97,6 +97,21 @@ static json_object *event_json(const RuntimeSpectralPathEvent *e) {
     return o;
 fail:json_object_put(o);return NULL;
 }
+
+bool RuntimeSpectralSurfacePath_AddCameraLensJSON(json_object *object,
+                                                  const RuntimeSpectralSurfacePathConfig *p) {
+    if (p->lens_aperture_diameter_m <= 0.0) return true;
+    json_object *lens = json_object_new_object();
+    if (!lens) return false;
+    S(lens, "mode", "thin_lens");
+    N(lens, "focus_distance_m", p->lens_focus_distance_m);
+    N(lens, "aperture_diameter_m", p->lens_aperture_diameter_m);
+    return spectral_json_add(object, "camera_lens", lens);
+fail:
+    json_object_put(lens);
+    return false;
+}
+
 static json_object *quality_json(const RuntimeSpectralPencil *profile) {
     const RuntimeSpectralSurfacePathConfig *p=&profile->surface_path;
     json_object *o=json_object_new_object();if(!o)return NULL;
@@ -108,6 +123,7 @@ static json_object *quality_json(const RuntimeSpectralPencil *profile) {
     S(o,"medium_sampling",p->medium_split_first?"split_first":"analog");
     I(o,"maximum_camera_branches",spectral_path_max_branches(p));
     S(o,"camera_sampler",p->camera_qmc?"scrambled_path_v1":"hashed_v1");
+    if (!RuntimeSpectralSurfacePath_AddCameraLensJSON(o, p)) goto fail;
     S(o,"sample_error_model","within_pixel_iid_heuristic; use independent seeds for uncertainty");
     S(o,"wavelength_sampler","shifted_source_cdf_v1");S(o,"observer","cie1931_sample_wavelength");
     S(o,"component",component_names[p->output_component]);

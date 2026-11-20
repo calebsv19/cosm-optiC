@@ -166,6 +166,8 @@ static bool ray_evaluated_capture_camera(const TimelineEvaluationContext* contex
     out_camera->yaw_radians = sample.yaw_radians;
     out_camera->pitch_radians = sample.pitch_radians;
     out_camera->fov_y_degrees = sample.fov_y_degrees;
+    out_camera->focus_distance_m = sample.focus_distance_m;
+    out_camera->motion_sample = context->sample;
     out_camera->aspect_ratio = sample.aspect_ratio;
     out_camera->zoom = sceneSettings.camera.zoom;
     return out_camera->valid;

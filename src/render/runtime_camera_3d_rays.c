@@ -90,6 +90,38 @@ Ray3D RuntimeCameraProjector3D_MakePrimaryRay(const RuntimeCameraProjector3D* pr
     return ray;
 }
 
+static Vec3 thin_lens_direction(Vec3 direction, Vec3 forward, Vec3 aperture_offset,
+                               FISICS_DIM(length) FISICS_UNIT(meter) double focus_distance_m) {
+    FISICS_DIM(length) FISICS_UNIT(meter) double focus_ray_distance_m =
+        focus_distance_m / vec3_dot(direction, forward);
+    return vec3_sub(vec3_scale(direction, focus_ray_distance_m), aperture_offset);
+}
+
+Ray3D RuntimeCameraProjector3D_ApplyThinLens(const RuntimeCameraProjector3D* projector,
+                                            Ray3D pinhole,
+                                            FISICS_DIM(length) FISICS_UNIT(meter) double focus_distance_m,
+                                            FISICS_DIM(length) FISICS_UNIT(meter) double aperture_diameter_m,
+                                            double aperture_radius_sample,
+                                            double aperture_angle_sample) {
+    FISICS_DIM(length) FISICS_UNIT(meter) double radius_m =
+        0.5 * aperture_diameter_m * sqrt(aperture_radius_sample);
+    const double angle = 2.0 * M_PI * aperture_angle_sample;
+    const Vec3 offset = vec3_add(vec3_scale(projector->right, radius_m * cos(angle)),
+                                 vec3_scale(projector->up, radius_m * sin(angle)));
+    Ray3D ray = RuntimeRay3D_Make(vec3_add(pinhole.origin, offset),
+        thin_lens_direction(pinhole.direction, projector->forward, offset, focus_distance_m));
+    if (pinhole.hasDifferentials) {
+        ray.hasDifferentials = true;
+        ray.hasDifferentialOrigins = true;
+        ray.originDx = ray.originDy = ray.origin;
+        ray.directionDx = vec3_normalize(thin_lens_direction(
+            pinhole.directionDx, projector->forward, offset, focus_distance_m));
+        ray.directionDy = vec3_normalize(thin_lens_direction(
+            pinhole.directionDy, projector->forward, offset, focus_distance_m));
+    }
+    return ray;
+}
+
 bool RuntimeCameraProjector3D_ProjectPoint(const RuntimeCameraProjector3D* projector,
                                            Vec3 world_point,
                                            double* out_screen_x,

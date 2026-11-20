@@ -44,6 +44,16 @@ static bool surface_volume_direction_choice(json_object *options,RuntimeSpectral
     return surface_sampling_choice(options,"volume_direction_sampling","phase","light_mis",&p->volume_light_mis);
 }
 
+static bool surface_lens_parse(json_object *options, RuntimeSpectralSurfacePathConfig *path) {
+    json_object *object = NULL;
+    if (!json_object_object_get_ex(options, "camera_lens", &object)) return true;
+    RuntimeSpectralCameraLens lens;
+    if (!RuntimeSpectralCameraLens_Parse(object, &lens)) return false;
+    path->lens_focus_distance_m = lens.focus_distance_m;
+    path->lens_aperture_diameter_m = lens.aperture_diameter_m;
+    return true;
+}
+
 static bool surface_fresnel_choice(json_object *options,RuntimeSpectralSurfacePathConfig *p) {
     json_object *v=NULL;
     if(!json_object_object_get_ex(options,"camera_fresnel",&v))return true;
@@ -100,7 +110,8 @@ static bool surface_path_parse(json_object *s, int width, int height,
         strcmp(json_object_get_string(quality), "surface_path_v1") ||
         json_object_get_string_len(quality) != (int)sizeof("surface_path_v1") - 1)) return false;
     if (!ONLY(s, "surface_path_v1", "exposure", "display_transform", "quality_profile") ||
-        !ONLY(q, "samples", "max_depth", "seed", "light", "materials", "probes", "medium", "output_component", "path_trace", "caustics", "linear_components", "camera_sampler", "sample_audit", "medium_sampling", "continuation_roulette", "volume_direction_sampling") ||
+        !ONLY(q, "samples", "max_depth", "seed", "light", "materials", "probes", "medium", "output_component", "path_trace", "caustics", "linear_components", "camera_sampler", "sample_audit", "medium_sampling", "continuation_roulette", "volume_direction_sampling", "camera_lens") ||
+        !surface_lens_parse(q, p) ||
         !surface_volume_direction_choice(q,p) ||
         !surface_sampling_choice(q,"continuation_roulette","throughput","fog_survival",&p->fog_survival) ||
         !surface_sampling_choice(q,"medium_sampling","analog","split_first",&p->medium_split_first) ||

@@ -151,6 +151,8 @@ typedef struct {
     Vec3 medium_lo, medium_hi;
     RuntimeSpectralCurve sigma_a, sigma_s;
     double g, caustic_cell_m;
+    double lens_focus_distance_m, lens_aperture_diameter_m;
+    bool lens_focus_locked; /* Explicit one-render lens override. */
     bool camera_qmc; /* Explicit candidate; defaults remain hashed until qualified. */
     bool sample_audit_enabled;
     int sample_audit_x, sample_audit_y, sample_audit_limit;

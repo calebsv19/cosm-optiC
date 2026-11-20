@@ -19,6 +19,8 @@ void SceneEditorTimelineRender(SDL_Renderer* renderer, const SceneEditorPaneLayo
 bool SceneEditorTimelineActivate(void);
 const char* SceneEditorTimelineStatus(void);
 bool SceneEditorTimelineSetKey(double value);
+bool SceneEditorTimelineKeyFocus(int64_t presentation_frame, double distance_m,
+                                 unsigned long long revision, char *diagnostic, size_t diagnostic_size);
 bool SceneEditorTimelineAddChannel(const char* property);
 bool SceneEditorTimelineDeleteKey(void);
 bool SceneEditorTimelineMoveKey(int64_t destination_frame);

@@ -34,6 +34,8 @@ TimelineStatus TimelineCameraChannelsResolve(
         } else if (strcmp(id, "camera/fov_y") == 0) {
             channels.has_fov = true;
             channels.fov = property->track.value.as.scalar;
+        } else if (strcmp(id, TIMELINE_CAMERA_FOCUS_PROPERTY) == 0) {
+            channels.focus_distance_m = property->track.value.as.scalar;
         } else {
             return TIMELINE_STATUS_INVALID_SNAPSHOT;
         }

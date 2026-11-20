@@ -152,6 +152,8 @@ TimelineStatus RayEvaluatedSceneSnapshotValidate(
         !isfinite(snapshot->light.intensity) ||
         snapshot->light.intensity < 0.0 ||
         !ray_evaluated_vec3_finite(snapshot->camera.position) ||
+        !isfinite(snapshot->camera.focus_distance_m) || snapshot->camera.focus_distance_m < 0 ||
+        snapshot->camera.focus_distance_m > 1e6 ||
         (snapshot->camera.has_orientation_frame && !MotionFrameValid(&snapshot->camera.orientation_frame)) ||
         snapshot->object_transform_count >
             RAY_EVALUATED_OBJECT_TRANSFORM_CAPACITY) {

@@ -475,6 +475,9 @@ static void verify_viewport_gestures(SceneEditor *editor) {verify_viewport_gestu
 #include "scene_editor_lighting_mcp_acceptance.h"
 #include "scene_editor_render_mcp_acceptance.h"
 #include "scene_editor_shutter_acceptance.h"
+#include "scene_editor_lens_acceptance.h"
+#include "scene_editor_pick_focus_acceptance.h"
+#include "scene_editor_focus_keys_acceptance.h"
 #include "render/runtime_spectral_film.h"
 #include "app/evaluated_scene_service.h"
 #include "scene_editor_scene_lifecycle_acceptance.h"
@@ -521,6 +524,33 @@ int main(int argc, char** argv) {
      * only after the actual native window has settled and painted. */
     for(int i=0;i<3;i++) {SDL_Delay(40);SDL_PumpEvents();SceneEditorSessionRuntimeRender(&editor);}
     assert(SceneEditorDocumentIsOpen());
+    if (argc == 4 && !strcmp(argv[3], "--focus-keys")) {
+        focus_keyframes_workflow(&editor);
+        DestroySceneEditor(&editor);
+        active_editor = NULL;
+        vk_shared_device_shutdown();
+        TTF_Quit();
+        SDL_Quit();
+        return 0;
+    }
+    if (argc == 4 && !strcmp(argv[3], "--pick-focus")) {
+        pick_focus_workflow(&editor);
+        DestroySceneEditor(&editor);
+        active_editor = NULL;
+        vk_shared_device_shutdown();
+        TTF_Quit();
+        SDL_Quit();
+        return 0;
+    }
+    if (argc == 4 && (!strcmp(argv[3], "--lens-workflow") || !strcmp(argv[3], "--lens-reopen"))) {
+        lens_workflow(&editor, !strcmp(argv[3], "--lens-reopen"));
+        DestroySceneEditor(&editor);
+        active_editor = NULL;
+        vk_shared_device_shutdown();
+        TTF_Quit();
+        SDL_Quit();
+        return 0;
+    }
     if(argc==4 && (!strcmp(argv[3],"--shutter-workflow") || !strcmp(argv[3],"--shutter-reopen"))) {
         shutter_workflow(&editor,argv[2],!strcmp(argv[3],"--shutter-reopen"));
         DestroySceneEditor(&editor);active_editor=NULL;vk_shared_device_shutdown();TTF_Quit();SDL_Quit();return 0;

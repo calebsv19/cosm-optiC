@@ -166,6 +166,14 @@ static bool prepare(const ShutterStillRequest *q, const ShutterExposurePlan *pla
         snprintf(diag, size, "shutter sample did not prepare ordinary V3 with the admitted geometry");
         return false;
     }
+    const RuntimeSpectralSurfacePathConfig *prepared_profile = &frame->spectralFrame->profile.surface_path;
+    if (prepared_profile->lens_aperture_diameter_m != profile.surface_path.lens_aperture_diameter_m ||
+        prepared_profile->lens_focus_distance_m != RuntimeSpectralTransport_FocusDistance(
+            &profile.surface_path, &evaluated.snapshot.camera)) {
+        RuntimeNative3DPreparedFrame_Free(frame);
+        snprintf(diag, size, "prepared shutter lens differs from the admitted camera lens");
+        return false;
+    }
     if (!prepared_positions_match(frame, &evaluated.snapshot)) {
         RuntimeNative3DPreparedFrame_Free(frame);
         snprintf(diag, size, "prepared geometry differs from authored shutter transforms");
@@ -177,6 +185,11 @@ static bool prepare(const ShutterStillRequest *q, const ShutterExposurePlan *pla
 static json_object *sample_state(const RuntimeNative3DPreparedFrame *frame) {
     const RuntimeCameraProjector3D *p = &frame->projector;
     json_object *o = json_object_new_object();
+    if (!o) return NULL;
+    if (!RuntimeSpectralSurfacePath_AddCameraLensJSON(o, &frame->spectralFrame->profile.surface_path)) {
+        json_object_put(o);
+        return NULL;
+    }
     json_object_object_add(o, "shot_id", json_object_new_string(frame->evaluatedScene.camera.shot_id));
     json_object_object_add(o, "origin_m", vec_json(p->origin));
     json_object_object_add(o, "forward", vec_json(p->forward));
@@ -253,6 +266,12 @@ static json_object *resolve_receipt(const ShutterStillRequest *q, const ShutterE
     json_object_object_add(photograph, "duration_s", time_json(q->settings.duration));
     json_object_object_add(photograph, "open_s", time_json(plan->open));
     json_object_object_add(photograph, "close_s", time_json(plan->close));
+    if (!RuntimeSpectralSurfacePath_AddCameraLensJSON(photograph, &q->profile.surface_path)) {
+        snprintf(diag, size, "could not record shutter lens parameters");
+        goto fail;
+    }
+    if (q->animated_focus) json_object_object_add(photograph, "camera_focus_source",
+                                                json_object_new_string("timeline"));
     char sha[65];
     if (!digest_json(photograph, sha)) goto fail;
     json_object_object_add(receipt, "photograph_sha256", json_object_new_string(sha));
@@ -312,7 +331,13 @@ static json_object *resolve_receipt(const ShutterStillRequest *q, const ShutterE
         json_object_object_add(sample, "camera_address", address_json(camera[i].motion_sample));
         json_object_object_add(sample, "temporal_weight", time_json((SequenceTime){1, q->settings.strata}));
         json_object_object_add(sample, "film_weight_per_sample", time_json((SequenceTime){1, count}));
-        json_object_object_add(sample, "prepared", sample_state(&frame));
+        json_object *prepared = sample_state(&frame);
+        if (!prepared) {
+            RuntimeNative3DPreparedFrame_Free(&frame);
+            snprintf(diag, size, "could not record prepared shutter state");
+            goto fail;
+        }
+        json_object_object_add(sample, "prepared", prepared);
         json_object *seeds = json_object_new_array();
         json_object_object_add(sample, "camera_seeds", seeds);
         json_object *map_plans = maps ? json_object_new_array() : NULL;
@@ -374,7 +399,7 @@ static bool integrate(const ShutterStillRequest *q, const ShutterExposurePlan *p
             if (!prepare(q, plan, i, &camera[i], seed, map_seed, &frame, diag, size)) return false;
             json_object *expected = json_object_object_get(sample, "prepared");
             json_object *actual = sample_state(&frame);
-            bool identical = json_object_equal(expected, actual);
+            bool identical = actual && json_object_equal(expected, actual);
             json_object_put(actual);
             if (!identical) {
                 RuntimeNative3DPreparedFrame_Free(&frame);

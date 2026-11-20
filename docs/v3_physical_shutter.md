@@ -92,6 +92,42 @@ For a retained copy of the fixture, pass `--output-root <fresh-root>` to
 `tests/integration/test_headless_spectral_shutter.py` with `--cli` pointing to
 the built executable.
 
+## Thin-lens exposures
+
+Save `camera_lens` under the scene's ordinary V3 `surface_path_v1`
+profile. Use `mode: "thin_lens"` with a focus distance and an aperture
+diameter in meters. Aperture diameter is constant across the exposure.
+If the camera has an enabled `camera/focus_distance` track, evaluate it
+on the selected camera clock at each midpoint. The base lens stays in
+the photograph header, and `camera_focus_source: "timeline"` identifies
+animated focus. Each prepared sample records its actual focus distance.
+The focus track holds outside its first and last keys. An exposure that
+crosses an internal stepped focus transition is refused. An explicit
+one-capture lens override fixes focus for the entire exposure.
+At every midpoint the sampler applies the circular aperture in the
+evaluated camera frame and traces the resulting rays through that
+instant's world. Aperture sampling uses a separate stream within the
+existing camera samples per stratum.
+
+The resolved photograph and each prepared sample record the active
+lens settings. Exposure integration averages the unexposed linear
+components from those samples before display. Omit the setting or use
+`mode: "off"` for the pinhole camera. See
+[thin-lens settings and verification](spectral_surface_path.md#thin-lens-stills).
+
+A one-capture override uses the same `camera_lens` object at the top
+level of `optic_v3_shutter_capture_v1`. Omission inherits the saved
+profile. `{"mode":"off"}` explicitly selects pinhole for the capture.
+Both values in an active override are in meters. The request retains the
+original scene path and its saved digest, and the native helper applies
+the override after profile validation. The resolved active lens is part of
+the photograph identity and appears in each prepared sample. An explicit
+Off override over the same already-pinhole scene retains the original
+photograph identity and sampling streams. The optional field is for
+ordinary V3 surface capture, including Held World. Without the override,
+the focus track can keep advancing on the camera clock while a held world
+stays at its fixed simulation time.
+
 ## Mirrors, smooth glass and surface caustics
 
 An ordinary V3 plane with explicit `"model":"mirror"` and a spectral

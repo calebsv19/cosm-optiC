@@ -12,7 +12,9 @@ For ordinary opaque spectral indirect lighting, see the [V3 surface path workflo
 Disney V3 Spectral is available on the local headless route using a v2 request
 with a saved/default ordinary scene profile or explicit calibration spectra. Successful preflight returns
 `spectral_execution` with the effective film schedule and capabilities.
-The local film uses one serial pass for one static frame. The request may spell
+The local film uses one serial pass for one frame. An ordinary V3
+request can set `render.start_frame` to render an absolute authored frame
+address, including the camera's focus track at that time. The request may spell
 out `temporal_frames: 1`, `frame_count: 1`, `denoise_enabled: false` and
 `use_tiled_renderer: false`. Additional temporal passes, tiles, explicit worker
 scheduling, denoise and checkpoint/resume require a different route. Detached

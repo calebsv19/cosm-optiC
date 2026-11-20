@@ -16,6 +16,8 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
 void RuntimeSpectralSurfacePath_Free(RuntimeSpectralSurfacePath *);
 void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *,RuntimeSpectralReadout *);
 bool RuntimeSpectralSurfacePath_SurfaceMapKey(const RuntimeSpectralSurfacePath *, unsigned seed, char key[65]);
+bool RuntimeSpectralSurfacePath_AddCameraLensJSON(struct json_object *,
+    const RuntimeSpectralSurfacePathConfig *);
 struct json_object *RuntimeSpectralSurfacePath_GlassReadoutJSON(const RuntimeSpectralPencil *,
     const RuntimeSpectralReadout *);
 bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *,

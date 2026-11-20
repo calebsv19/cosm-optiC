@@ -7,6 +7,9 @@
 #include "editor/scene_editor_timeline.h"
 #include "editor/scene_editor_document.h"
 #include "editor/scene_editor_document_timeline.h"
+#include "editor/scene_editor_spectral_profile.h"
+#include "editor/scene_editor_command_guard.h"
+#include "animation/timeline_camera_channels.h"
 #include "editor/scene_editor_workspace_profile.h"
 #include "app/scene_timeline_session.h"
 #include "app/evaluated_scene_service.h"
@@ -61,6 +64,11 @@ static bool sync_document(void) {
     TimelinePropertyRegistryInitFoundationDefaults(&registry);
     memset(&bindings, 0, sizeof(bindings));
     TimelineEntityBindingsAdd(&bindings, "main-camera", "camera/main", TIMELINE_PROPERTY_TARGET_CAMERA, true, false);
+    for (size_t i=0; i<document.track_count; ++i) {
+        const char *target = document.tracks[i].target_id;
+        if (!strncmp(target,"camera/",7) && strcmp(target,"camera/main"))
+            TimelineEntityBindingsAdd(&bindings,target+7,target,TIMELINE_PROPERTY_TARGET_CAMERA,true,false);
+    }
     RuntimeSceneBridge3DLightSeedState lights;
     runtime_scene_bridge_get_last_3d_light_seed_state(&lights);
     for (int i=0; lights.valid && i<lights.light_count; ++i) {
@@ -227,14 +235,9 @@ bool SceneEditorTimelineAddChannel(const char* property) {
     if(ok) {snprintf(status_line,sizeof(status_line),"Channel added from the current evaluated value.");}
     return ok;
 }
-bool SceneEditorTimelineSetKey(double value) {
-    if (!sync_document() || selected>=document.track_count || !isfinite(value)) return false;
-    TimelineTrack* track=&document.tracks[selected];
-    if(!SceneEditorObjectTimelineEditable(track->target_id,status_line,sizeof(status_line))) return false;
-    if (track->value_type!=TIMELINE_VALUE_SCALAR ||
-        SceneTimelineSessionBeginEdit(&session,SceneEditorDocumentRevision(),session.timeline_revision)!=TIMELINE_STATUS_OK) return false;
+static TimelineStatus set_scalar_key(TimelineTrack *track, int64_t frame, double value) {
     TimelineKeyframe key={0};
-    key.frame=session.transport.sample.absolute_frame;
+    key.frame=frame;
     key.value=TimelineValueScalar(value);
     key.interpolation_to_next=TIMELINE_INTERPOLATION_LINEAR;
     bool replaced=false;
@@ -254,6 +257,15 @@ bool SceneEditorTimelineSetKey(double value) {
     TimelineStatus status=replaced?TIMELINE_STATUS_OK:TimelineTrackInsertKey(track,key,&inserted_index);
     if(status==TIMELINE_STATUS_OK && !replaced) fit_temporal_handles(track);
     if(status==TIMELINE_STATUS_OK) status=TimelineTrackRecomputeTangents(track);
+    return status;
+}
+bool SceneEditorTimelineSetKey(double value) {
+    if (!sync_document() || selected>=document.track_count || !isfinite(value)) return false;
+    TimelineTrack* track=&document.tracks[selected];
+    if(!SceneEditorObjectTimelineEditable(track->target_id,status_line,sizeof(status_line))) return false;
+    if (track->value_type!=TIMELINE_VALUE_SCALAR ||
+        SceneTimelineSessionBeginEdit(&session,SceneEditorDocumentRevision(),session.timeline_revision)!=TIMELINE_STATUS_OK) return false;
+    TimelineStatus status=set_scalar_key(track,session.transport.sample.absolute_frame,value);
     bool ok=status==TIMELINE_STATUS_OK && TimelineEntityBindingsValidateDocument(&bindings,&registry,&document)==TIMELINE_STATUS_OK &&
         SceneEditorDocumentSetTimeline(&document,session.scene_revision,status_line,sizeof(status_line));
     SceneTimelineSessionEndEdit(&session);
@@ -262,6 +274,77 @@ bool SceneEditorTimelineSetKey(double value) {
     if(!ok) snprintf(status_line,sizeof(status_line),"Key rejected: check property bounds, target, and scene revision.");
     return ok;
 }
+bool SceneEditorTimelineKeyFocus(int64_t frame, double distance_m, unsigned long long revision,
+                                  char *diagnostic, size_t size) {
+    RuntimeSpectralCameraLens saved;
+    if (!SceneEditorSpectralLensRead(&saved) || saved.aperture_diameter_m <= 0) {
+        snprintf(diagnostic,size,"Apply Thin Lens defaults before keying focus.");
+        return false;
+    }
+    if (revision != SceneEditorDocumentRevision() || SceneEditorCommandInteractionActive() || !sync_document() ||
+        !RuntimeSpectralCameraLens_Valid((RuntimeSpectralCameraLens){distance_m,saved.aperture_diameter_m})) {
+        snprintf(diagnostic,size,"Focus keys require an authored timeline and valid focus distance.");
+        return false;
+    }
+    RayEvaluatedSceneServiceResult evaluated;
+    if (!RayEvaluatedSceneCaptureSample((TimelineSample){frame,0,1},&evaluated) ||
+        !evaluated.snapshot.camera.valid) {
+        snprintf(diagnostic,size,"The render frame has no evaluated camera.");
+        return false;
+    }
+    const RayEvaluatedCamera *camera = &evaluated.snapshot.camera;
+    const TimelineSample address = camera->motion_sample;
+    if (address.subframe_numerator) {
+        snprintf(diagnostic,size,"Choose a render frame on a whole camera-clock frame.");
+        return false;
+    }
+    size_t index=0;
+    for (; index<document.track_count; ++index) {
+        const TimelineTrack *t=&document.tracks[index];
+        if (!strcmp(t->target_id,camera->target_id) &&
+            !strcmp(t->property_id,TIMELINE_CAMERA_FOCUS_PROPERTY)) break;
+    }
+    TimelineTrack track;
+    if (index<document.track_count) {
+        track=document.tracks[index];
+        if (!track.enabled) {
+            snprintf(diagnostic,size,"Enable the camera's focus track before adding a key.");
+            return false;
+        }
+    } else {
+        char id[TIMELINE_ID_CAPACITY];
+        unsigned candidate=0;
+        bool collision;
+        do {
+            snprintf(id,sizeof(id),"camera-focus-%u",candidate++);
+            collision=false;
+            for (size_t i=0; i<document.track_count; ++i)
+                collision |= !strcmp(document.tracks[i].track_id,id);
+        } while (collision);
+        if (TimelineTrackInit(&track,id,camera->target_id,TIMELINE_CAMERA_FOCUS_PROPERTY,
+                TIMELINE_VALUE_SCALAR)!=TIMELINE_STATUS_OK ||
+            TimelineTrackSetUnit(&track,TIMELINE_UNIT_WORLD_DISTANCE)!=TIMELINE_STATUS_OK) return false;
+    }
+    if (set_scalar_key(&track,address.absolute_frame,distance_m)!=TIMELINE_STATUS_OK) {
+        snprintf(diagnostic,size,"Could not insert the focus key.");
+        return false;
+    }
+    bool ok = true;
+    if (index<document.track_count) document.tracks[index]=track;
+    else ok = TimelineDocumentAddTrack(&document,&track)==TIMELINE_STATUS_OK;
+    if (ok) ok = SceneEditorDocumentSetTimeline(&document,revision,diagnostic,size);
+    available=false;
+    if (ok) {
+        snprintf(selected_track,sizeof(selected_track),"%s",track.track_id);
+        if (sync_document()) {
+            SceneEditorTimelineSelectTrack(index);
+            SceneEditorTimelineSelectKey(address.absolute_frame,false);
+        }
+        snprintf(diagnostic,size,"Focus key at camera frame %lld.",(long long)address.absolute_frame);
+    }
+    return ok;
+}
+
 static size_t key_at_playhead(void) {
     if(selected>=document.track_count) return SIZE_MAX;
     TimelineTrack* track=&document.tracks[selected];

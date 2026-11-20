@@ -10,6 +10,8 @@ typedef enum {RUNTIME_SPECTRAL_UNRESOLVED,RUNTIME_SPECTRAL_SURFACE_PATH,RUNTIME_
 RuntimeSpectralTransportRoute RuntimeSpectralTransport_Route(const RuntimeSpectralPencil *);
 const char *RuntimeSpectralTransport_RouteLabel(RuntimeSpectralTransportRoute);
 typedef enum {RUNTIME_SPECTRAL_FINAL,RUNTIME_SPECTRAL_PREVIEW} RuntimeSpectralTransportPurpose;
+double RuntimeSpectralTransport_FocusDistance(const RuntimeSpectralSurfacePathConfig *,
+                                              const RayEvaluatedCamera *);
 bool RuntimeSpectralTransport_Prepare(RuntimeNative3DPreparedFrame *,const RuntimeSpectralPencil *,
     const char *,RuntimeSpectralTransportPurpose,char *,size_t);
 const char *RuntimeSpectralTransport_StatusLabel(RuntimeSpectralExecutionStatus);

@@ -275,6 +275,15 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
             PathRandom rng=spectral_path_random_init(pixel,(unsigned)p->seed,(unsigned)sample,p->camera_qmc);
             double px=x+spectral_path_random(&rng)-.5,py=y+spectral_path_random(&rng)-.5;
             Ray3D ray=RuntimeCameraProjector3D_MakePrimaryRay(&frame->projector,px,py);
+            if (p->lens_aperture_diameter_m > 0.0) {
+                PathRandom aperture_rng = rng;
+                spectral_path_random_fork(&aperture_rng, UINT64_C(0xe93ac59f6957ac91));
+                double radius_sample = spectral_path_random(&aperture_rng);
+                double angle_sample = spectral_path_random(&aperture_rng);
+                ray = RuntimeCameraProjector3D_ApplyThinLens(&frame->projector, ray,
+                    p->lens_focus_distance_m, p->lens_aperture_diameter_m,
+                    radius_sample, angle_sample);
+            }
             bool traced=p->trace_enabled && x==p->trace_x && y==p->trace_y && sample==p->trace_sample;
             bool audit=p->sample_audit_enabled && x==p->sample_audit_x && y==p->sample_audit_y;
             unsigned long long hits_before=out->surface_path.source_hit,volume_before=out->surface_path.volume_events;

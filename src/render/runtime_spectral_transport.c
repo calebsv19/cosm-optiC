@@ -41,6 +41,14 @@ bool RuntimeSpectralTransport_IsSurfacePath(const RuntimeNative3DPreparedFrame *
     return frame && frame->spectralFrame && frame->spectralFrame->surface_path;
 }
 
+double RuntimeSpectralTransport_FocusDistance(const RuntimeSpectralSurfacePathConfig *lens,
+                                              const RayEvaluatedCamera *camera) {
+    if (lens->lens_aperture_diameter_m > 0 && !lens->lens_focus_locked &&
+        camera && camera->focus_distance_m > 0)
+        return camera->focus_distance_m;
+    return lens->lens_focus_distance_m;
+}
+
 bool RuntimeSpectralTransport_Prepare(RuntimeNative3DPreparedFrame *frame,const RuntimeSpectralPencil *requested,
     const char *scene_path,RuntimeSpectralTransportPurpose purpose,char *diag,size_t size) {
     RuntimeSpectralPencil saved={0};
@@ -61,6 +69,8 @@ bool RuntimeSpectralTransport_Prepare(RuntimeNative3DPreparedFrame *frame,const 
     if(frame->scene.volume.enabled || (frame->physicalAtmosphere && saved.surface_path.enabled)) {
         snprintf(diag,size,"V3: ordinary volume/atmosphere needs an explicitly qualified spectral medium route");return false;
     }
+    saved.surface_path.lens_focus_distance_m = RuntimeSpectralTransport_FocusDistance(
+        &saved.surface_path, frame->evaluatedSceneBound ? &frame->evaluatedScene.camera : NULL);
     int requested_samples=saved.surface_path.samples;
     if(purpose==RUNTIME_SPECTRAL_PREVIEW && saved.surface_path.enabled) {
         /* Purpose changes sampling cost, never the transport model. Final-only

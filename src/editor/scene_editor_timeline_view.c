@@ -61,6 +61,7 @@ double TimelineViewTick(const TimelineView* v,int width) {
     double n=wanted/power;return power*(n<=1?1:n<=2?2:n<=5?5:10);
 }
 const char* TimelineChannelLabel(const char* p) {
+    if(!strcmp(p,"camera/focus_distance")) return "Focus Distance (m)";
     if(strstr(p,"position_x")) return "Position X";
     if(strstr(p,"position_y")) return "Position Y";
     if(strstr(p,"position_z")) return "Position Z";

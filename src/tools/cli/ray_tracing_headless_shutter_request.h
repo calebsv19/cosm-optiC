@@ -5,6 +5,7 @@
 #include "animation/shutter_exposure.h"
 #include "animation/timeline_track.h"
 #include "render/runtime_spectral_pencil.h"
+#include "render/runtime_spectral_camera_lens.h"
 
 #include <json-c/json.h>
 #include <limits.h>
@@ -27,6 +28,8 @@ typedef struct ShutterStillRequest {
     ShutterAsset rigid_meshes[32];
     size_t rigid_mesh_count;
     ShutterRecordedVolume *recorded_volume;
+    bool override_lens, animated_focus;
+    RuntimeSpectralCameraLens lens;
     RuntimeSpectralPencil profile;
     json_object *scene;
 } ShutterStillRequest;

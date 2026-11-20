@@ -8,6 +8,7 @@
 #include "import/runtime_scene_object_timeline.h"
 #include "import/runtime_scene_timeline.h"
 #include "render/runtime_spectral_scene_profile.h"
+#include "animation/timeline_camera_channels.h"
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -246,6 +247,13 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
             return refuse(diag, size, "shutter supports inline planes and boxes plus one pinned smooth-glass mesh");
         }
     }
+    if (q->override_lens) {
+        if (recorded_volume || !q->profile.surface_path.enabled)
+            return refuse(diag, size, "camera_lens override requires ordinary V3 surface transport");
+        q->profile.surface_path.lens_focus_locked = true;
+        q->profile.surface_path.lens_focus_distance_m = q->lens.focus_distance_m;
+        q->profile.surface_path.lens_aperture_diameter_m = q->lens.aperture_diameter_m;
+    }
     if (recorded_volume) {
         if (q->rigid || q->rigid_subtick)
             return refuse(diag,size,"recorded volume requires its own shutter scene");
@@ -281,9 +289,12 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
 
 static bool parse_request(json_object *root, const char *dir, ShutterStillRequest *q,
                           char *diag, size_t size) {
-    if (!fields(root, 7) || strcmp(word(root, "schema"), "optic_v3_shutter_capture_v1")) {
-        return refuse(diag, size, "expected optic_v3_shutter_capture_v1 and its seven declared fields");
-    }
+    json_object *lens = NULL;
+    q->override_lens = json_object_object_get_ex(root, "camera_lens", &lens);
+    if (!fields(root, 7 + q->override_lens) || strcmp(word(root, "schema"), "optic_v3_shutter_capture_v1"))
+        return refuse(diag, size, "expected optic_v3_shutter_capture_v1 with its declared fields");
+    if (q->override_lens && !RuntimeSpectralCameraLens_Parse(lens, &q->lens))
+        return refuse(diag, size, "invalid camera_lens override; use off or positive focus and aperture in meters");
     json_object *capture = field(root, "capture");
     json_object *shutter = field(root, "shutter");
     json_object *sampling = field(root, "sampling");
@@ -369,7 +380,7 @@ static int compare_key(int64_t frame, TimelineSample sample) {
     return sample.subframe_numerator ? -1 : 0;
 }
 
-static bool tracks_cover(const ShutterStillRequest *q, const ShutterExposurePlan *plan,
+static bool tracks_cover(ShutterStillRequest *q, const ShutterExposurePlan *plan,
                          TimelineSample camera_open, TimelineSample camera_close,
                          char *diag, size_t size) {
     const TimelineDocument *document = RuntimeSceneTimelineRead();
@@ -379,9 +390,13 @@ static bool tracks_cover(const ShutterStillRequest *q, const ShutterExposurePlan
         if (!t->enabled) continue;
         bool camera = !strcmp(t->target_id, q->camera_id);
         if (!camera && !strncmp(t->target_id, "camera/", 7)) continue;
+        const bool focus = camera && !strcmp(t->property_id, TIMELINE_CAMERA_FOCUS_PROPERTY);
+        if (focus && (q->profile.surface_path.lens_focus_locked ||
+                      q->profile.surface_path.lens_aperture_diameter_m <= 0)) continue;
+        if (focus) q->animated_focus = true;
         if (t->source != TIMELINE_CHANNEL_SOURCE_AUTHORED ||
             (!camera && RuntimeObjectTimelineAxis(t->property_id) < 0) ||
-            (camera && strcmp(t->property_id, "camera/position") &&
+            (camera && !focus && strcmp(t->property_id, "camera/position") &&
              strcmp(t->property_id, "camera/yaw") && strcmp(t->property_id, "camera/pitch") &&
              strcmp(t->property_id, "camera/fov_y"))) {
             return refuse(diag, size, "shutter stage 1 admits authored object position and camera pose/lens tracks");
@@ -390,7 +405,7 @@ static bool tracks_cover(const ShutterStillRequest *q, const ShutterExposurePlan
             : q->settings.held_world ? plan->held_sample : plan->open_sample;
         TimelineSample close = camera ? camera_close
             : q->settings.held_world ? plan->held_sample : plan->close_sample;
-        if (t->key_count > 1 && (compare_key(t->keys[0].frame, open) > 0 ||
+        if (!focus && t->key_count > 1 && (compare_key(t->keys[0].frame, open) > 0 ||
             compare_key(t->keys[t->key_count-1].frame, close) < 0)) {
             return refuse(diag, size, "shutter extends beyond an animated track's key coverage");
         }

@@ -48,6 +48,100 @@ source/material adapters, editor job controls and shared diagnostics follow the
 estimator remains separate. Historical calibration and V2/Direct Light behavior
 are unchanged.
 
+## Thin-lens stills
+
+In the Render workspace, open **Render frame**, select **V3 Spectral**
+with **Scene transport**, and open **Lens**. The sub-panel shares the
+Render panel footprint and keeps its render controls available. **Lens: Off**
+uses the pinhole camera. **Lens: Thin lens** accepts focus distance in meters
+and aperture diameter in millimeters. Turning on an unset lens starts at
+5 m focus and a 30 mm diameter. A change is marked **This render only**.
+**Use saved lens** drops the override. A submitted render consumes the
+override and the next draft inherits the saved default.
+
+Use **Quick Preview** for a small native V3 still at the Render panel's
+selected frame. It preserves the output aspect to preview-pixel precision
+and limits the image to 320 × 144 and 24 samples per pixel with shutter Off.
+**Pick Focus** opens the same preview and enables surface picking. Click the
+subject in the camera image. The editor sets focus to the nearest surface's
+depth along the camera forward axis, then refreshes the preview. It uses
+the prepared scene and pinhole ray at that image pixel. Empty pixels keep
+the current focus, and edits to the scene or a different render frame
+require a fresh preview. Picking while Lens Off enables Thin Lens and uses
+the last thin-lens aperture for the session.
+
+Use **Lens settings** to return to the controls. The pick is a one-render
+override until applied as a default. Preview jobs retain their own
+receipts and leave the final render dimensions, sampling, shutter, and
+latest final result intact.
+
+### Focus keys
+
+Apply Thin Lens defaults to an authored scene, choose a render frame,
+and use **Pick Focus**. After clicking the subject, use **Key Focus**
+beneath the image. It creates or updates the selected camera's
+**Focus Distance (m)** channel at the corresponding whole camera-clock
+frame. The preview then follows the channel. Change the render frame
+and repeat to rack focus between subjects. Keys begin with linear
+interpolation in meters and use the existing timeline interpolation,
+curve, undo, and save controls. The first and last distances hold
+outside their keys. Aperture comes from the saved lens. Lens Off makes
+the channel inactive, and a one-render lens override temporarily
+takes precedence over the channel.
+
+Agents can call `animation_key_focus` with the presentation `frame`,
+`focus_distance_m`, and current document revision. It uses the same
+authoring command as the preview. `animation_read` and
+`animation_track_read` expose the resulting channel and keys. A
+retimed camera can be keyed through this command at render frames
+that land on whole camera-clock frames.
+
+**Apply lens defaults** edits only the lens setting in the ordinary V3
+profile, with Undo and Redo through the scene document. Use the ordinary
+**Save** action to persist it. For shutter jobs, the document must satisfy
+the existing saved-scene admission. The desktop job receipt records
+`camera_lens` as the effective lens and includes
+`settings.camera_lens_override` when the job carried an override.
+Lens controls are available for metric ordinary V3 surface transport.
+The separate photon-deposition and calibration render routes use their
+existing camera policies.
+
+Add the following object to `surface_path_v1` in a V3 headless request or
+saved spectral profile.
+
+```json
+{
+  "camera_lens": {
+    "mode": "thin_lens",
+    "focus_distance_m": 0.8,
+    "aperture_diameter_m": 0.028
+  }
+}
+```
+
+Focus distance is measured along the camera's forward axis. The saved
+projector's field of view and zoom determine framing. The camera samples
+a uniform circular aperture for each primary ray and sends that ray
+through the corresponding point on the focus plane. Neighboring ray
+differentials use the same sampled aperture point. The lens keeps the
+existing exposure normalization and uses a deterministic sample stream
+independent of the pixel and transport streams.
+
+The accepted ranges are `1e-6` to `1e6` meters for focus distance and
+`1e-6` to `100` meters for aperture diameter. Omission and
+`"camera_lens": {"mode": "off"}` both select the pinhole camera.
+The active lens setting appears in the spectral transport quality report.
+The same saved lens setting can be used with an ordinary V3 physical shutter
+capture. The shutter evaluates the scene and camera at each planned time,
+then samples the lens in that camera frame. See the
+[shutter lens contract](v3_physical_shutter.md#thin-lens-exposures).
+
+Run `make test-headless-spectral-thin-lens` for the three-depth, two-aperture
+sweep, exact Lens Off parity, and a native shutter exposure compared with
+independently posed thin-lens stills. To include a separate
+pre-change renderer, run the same integration script with `--baseline`
+and pass `--output-root` to retain the native renders and measurements.
+
 ## Scene and source contract
 
 Use a static meter-scale runtime scene with `world_scale: 1`
@@ -59,7 +153,7 @@ appearance. Mesh references use the normal native asset loader.
 
 The path configuration may contain `light`, `materials`, `samples`,
 `max_depth`, `seed`, `probes`, `path_trace`, `sample_audit`, `camera_sampler`,
-`medium`, `medium_sampling`, `continuation_roulette`, `volume_direction_sampling`, `output_component`, `caustics`, `linear_components`. Omitted
+`medium`, `medium_sampling`, `continuation_roulette`, `volume_direction_sampling`, `output_component`, `caustics`, `linear_components`, and `camera_lens`. Omitted
 `light` uses the native incident sources; a supplied explicit source requires
 an empty scene light list. An explicit source is one of:
 
