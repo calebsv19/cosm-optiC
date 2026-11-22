@@ -173,13 +173,6 @@ static void read_final_result(void) {
 
 bool SceneEditorRenderPanelEvent(SDL_Event* e) {
     if(!e) return false;
-    if (e->type == SDL_WINDOWEVENT &&
-        (e->window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
-         e->window.event == SDL_WINDOWEVENT_HIDDEN ||
-         e->window.event == SDL_WINDOWEVENT_MINIMIZED)) {
-        SceneEditorRenderPanelReleaseFocus();
-        return false;
-    }
     if (open && lens_open && SceneEditorFocusPreviewEvent(e, &draft_options, last_thin_lens))
         return true;
     if((field>=0) && scene_editor_shared_field_event(input,sizeof(input),e))return true;
@@ -218,7 +211,16 @@ bool SceneEditorRenderPanelEvent(SDL_Event* e) {
             return true;
         }return true;
     }
-    if(e->type==SDL_KEYDOWN && e->key.keysym.sym==SDLK_ESCAPE && open) {if(SceneEditorRenderActive()) SceneEditorRenderCancel(SceneEditorRenderLatestId(),feedback,sizeof(feedback));else if (lens_open) lens_open=false;else open=false;return true;}
+    if (e->type == SDL_KEYDOWN && e->key.keysym.sym == SDLK_ESCAPE && open) {
+        if (e->key.repeat) return true;
+        if (SceneEditorRenderActive())
+            SceneEditorRenderCancel(SceneEditorRenderLatestId(), feedback, sizeof(feedback));
+        else if (lens_open)
+            lens_open = false;
+        else
+            open = false;
+        return true;
+    }
     if(e->type!=SDL_MOUSEBUTTONDOWN || e->button.button!=SDL_BUTTON_LEFT) return false;
     int x=e->button.x,y=e->button.y;
     if (field >= 0 && !hit(fields[field], x, y)) SceneEditorRenderPanelReleaseFocus();

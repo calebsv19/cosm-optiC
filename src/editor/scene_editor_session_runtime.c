@@ -22,6 +22,7 @@
 #include "editor/scene_editor_session_runtime.h"
 
 #include <stdint.h>
+#include "kit_ui_window_sdl.h"
 
 #include "app/scene_loop_diag.h"
 #include "app/scene_loop_policy.h"
@@ -97,14 +98,25 @@ static void scene_timeline_sync_tool_selection(SceneEditor* editor) {
         editor->currentMode=mode;animSettings.editorMode=mode;
     }
 }
+void SceneEditorSessionReleaseRenderInput(void) {
+    SceneEditorRenderPanelReleaseFocus();
+    if (SceneEditorCameraInspectorActive()) SceneEditorCameraInspectorReset();
+    SceneEditorRenderAuthoringReleaseFocus();
+    SceneEditorTimelineReleaseFocus();
+}
+
 void SceneEditorSessionRuntimeHandleEvent(SceneEditor* editor, SDL_Event* event) {
     SceneEditorInputRouterCallbacks callbacks = {0};
     if (!editor || !event) {
         return;
     }
-    if(SceneEditorSharedUiFilter(editor,event) || SceneEditorSharedUiRoute(editor,event)) return;
-    if(SceneEditorSceneDialogEvent(event)) return;
-    if(SceneEditorRenderPanelEvent(event)) return;
+    if (SceneEditorSharedUiFilter(editor, event)) return;
+    if (kit_ui_window_event_invalidates_sdl(event)) SceneEditorSessionReleaseRenderInput();
+    if (SceneEditorSharedUiRoute(editor, event)) return;
+    if (SceneEditorSceneDialogEvent(event)) return;
+    if (SceneEditorLifecycleClosePending() && SceneEditorLifecycleHandleEvent(editor, event)) return;
+    if (SceneEditorRenameActive() && SceneEditorRenameHandleEvent(event)) return;
+    if (SceneEditorRenderPanelEvent(event)) return;
     if(SceneEditorRenderActive()) {
         if(event->type==SDL_DROPFILE) {SDL_free(event->drop.file);event->drop.file=NULL;}
         bool close_requested=event->type==SDL_QUIT || (event->type==SDL_WINDOWEVENT && event->window.event==SDL_WINDOWEVENT_CLOSE && editor->window && event->window.windowID==SDL_GetWindowID(editor->window));
@@ -127,7 +139,6 @@ void SceneEditorSessionRuntimeHandleEvent(SceneEditor* editor, SDL_Event* event)
     }
     if(editor->currentMode==EDITOR_MODE_MATERIAL && SceneEditorSurfaceMaterialPanelActive() &&
        SceneEditorSurfaceMaterialPanelEvent(event,MaterialEditorResolveFocusedObjectIndex())) return;
-    if (SceneEditorRenameActive() && SceneEditorRenameHandleEvent(event)) return;
     if (SceneEditorTransformPanelImportHandleEvent(event)) return;
     if(SceneEditorWorkspaceProfileMenuOpen() && SceneEditorWorkspaceProfileHandleEvent(editor,event)) return;
     if(SceneEditorRenderAuthoringEvent(editor,event)) return;

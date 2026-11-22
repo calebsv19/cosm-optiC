@@ -1,7 +1,6 @@
 #include "editor/scene_editor_scene_commands.h"
 #include "editor/scene_editor_document.h"
-#include "editor/scene_editor_render_control.h"
-#include "editor/scene_editor_timeline.h"
+#include "editor/scene_editor_session_runtime.h"
 #include "editor/scene_editor_typography.h"
 #include "editor/scene_editor_chrome_shell.h"
 #include <stdio.h>
@@ -14,8 +13,7 @@ static SceneEditorSharedText draft;
 bool SceneEditorSceneDialogActive(void) {return active;}
 void SceneEditorSceneDialogOpen(const char* command) {
     if(active) return;
-    SceneEditorRenderPanelReleaseFocus();
-    SceneEditorTimelineReleaseFocus();
+    SceneEditorSessionReleaseRenderInput();
     snprintf(operation,sizeof(operation),"%s",command);
     snprintf(path,sizeof(path),"%s",SceneEditorDocumentPath());
     scene_editor_shared_text_bind(&draft,path,sizeof(path),KIT_UI_TEXT_SINGLE_LINE);

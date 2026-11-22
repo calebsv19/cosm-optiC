@@ -67,6 +67,11 @@ static int64_t clamp_frame(const TimelineDocument* d,double frame) {
     int64_t end;TimelineRangeEndFrame(d->range,&end);
     return (int64_t)llround(fmax((double)d->range.start_frame,fmin((double)end,frame)));
 }
+static int64_t key_drag_frame(const TimelineDocument *document, SDL_Rect grid, int x) {
+    if (x == ui.drag_press_x) return ui.drag_origin;
+    return clamp_frame(document, TimelineViewFrame(&ui.view, grid, x));
+}
+
 static double value_at(const TimelineDocument* d,const SceneTimelineSession* s,size_t track) {
     TimelineEvaluationContext c;TimelineEvaluationResult r;
     if(track<d->track_count && TimelineEvaluationContextBuild(d->rate,d->range,s->transport.sample,&c)==TIMELINE_STATUS_OK &&
@@ -130,19 +135,28 @@ bool SceneEditorTimelineUIEvent(SDL_Event* e,const SceneEditorPaneLayout* pane,c
     if(e->type==SDL_MOUSEMOTION && d) {
         if(ui.panning) {TimelineViewPan(&ui.view,(ui.pan_x-e->motion.x)*ui.view.span/l->grid.w);ui.pan_x=e->motion.x;return true;}
         if(ui.scrubbing) {seek(d,TimelineViewFrame(&ui.view,l->grid,e->motion.x));return true;}
-        if(ui.dragging) {ui.drag_frame=clamp_frame(d,TimelineViewFrame(&ui.view,l->grid,e->motion.x));return true;}
+        if(ui.dragging) {ui.drag_frame=key_drag_frame(d,l->grid,e->motion.x);return true;}
     }
     if(e->type==SDL_MOUSEBUTTONUP) {
-        if(e->button.button==SDL_BUTTON_MIDDLE && ui.panning) {ui.panning=false;return true;}
-        if(e->button.button==SDL_BUTTON_LEFT && (ui.scrubbing || ui.dragging)) {
-            ui.scrubbing=false;
-            if(ui.dragging) {
-                ui.dragging=false;
-                if(ui.drag_frame!=ui.drag_origin && ui.revision==SceneEditorDocumentRevision()) {
-                    SceneEditorTimelineKeySelection keys;
-                    if(SceneEditorTimelineSelectionRead(&keys)) SceneEditorTimelineMoveSelectedKeys(keys.primary.frame+(ui.drag_frame-ui.drag_origin));
-                }
-            }return true;
+        if (e->button.button == SDL_BUTTON_MIDDLE && ui.panning) {
+            ui.panning = false;
+            if (d && l->grid.w > 0)
+                TimelineViewPan(&ui.view, (ui.pan_x - e->button.x) * ui.view.span / l->grid.w);
+            return true;
+        }
+        if (e->button.button == SDL_BUTTON_LEFT && ui.scrubbing) {
+            ui.scrubbing = false;
+            if (d) seek(d, TimelineViewFrame(&ui.view, l->grid, e->button.x));
+            return true;
+        }
+        if (e->button.button == SDL_BUTTON_LEFT && ui.dragging) {
+            ui.dragging = false;
+            const int64_t frame = key_drag_frame(d, l->grid, e->button.x);
+            SceneEditorTimelineKeySelection keys;
+            if (frame != ui.drag_origin && ui.revision == SceneEditorDocumentRevision() &&
+                SceneEditorTimelineSelectionRead(&keys))
+                SceneEditorTimelineMoveSelectedKeys(keys.primary.frame + (frame - ui.drag_origin));
+            return true;
         }
     }
     if(e->type==SDL_MOUSEBUTTONDOWN) {
@@ -228,6 +242,7 @@ bool SceneEditorTimelineUIEvent(SDL_Event* e,const SceneEditorPaneLayout* pane,c
                         if(toggle || !SceneEditorTimelineKeySelected(t->track_id,t->keys[k].frame))
                             SceneEditorTimelineSelectKey(t->keys[k].frame,toggle);
                         ui.dragging=!toggle;ui.drag_frame=ui.drag_origin=t->keys[k].frame;
+                        ui.drag_press_x = x;
                         ui.revision=SceneEditorDocumentRevision();snprintf(ui.drag_track,sizeof(ui.drag_track),"%s",t->track_id);
                     }
                 }

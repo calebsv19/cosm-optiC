@@ -179,6 +179,7 @@ bool SceneEditorFocusPreviewEvent(SDL_Event *event, SceneEditorRenderOptions *dr
     (void)retire_stale_preview();
     const bool active = SceneEditorRenderActive();
     if (event->type == SDL_KEYDOWN && event->key.keysym.sym == SDLK_ESCAPE) {
+        if (event->key.repeat) return true;
         if (active) SceneEditorRenderCancel(preview.job_id, preview.message, sizeof(preview.message));
         else if (preview.armed) preview.armed = false;
         else SceneEditorFocusPreviewClose();

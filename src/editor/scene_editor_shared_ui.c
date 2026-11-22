@@ -101,7 +101,7 @@ bool SceneEditorSharedUiFilter(SceneEditor *editor,const SDL_Event *e) {
     if(input && editor->window && !ui.observed.presentable)return true;
     if(e->type==SDL_WINDOWEVENT || e->type==SDL_QUIT)return false;
     if(e->type==SDL_MOUSEBUTTONDOWN && e->button.button==SDL_BUTTON_LEFT)ui.blocked_release=false;
-    if(e->type==SDL_MOUSEBUTTONUP && ui.blocked_release)return true;
+    if (e->type == SDL_MOUSEBUTTONUP && e->button.button == SDL_BUTTON_LEFT && ui.blocked_release) return true;
     return false;
 }
 bool SceneEditorSharedUiRoute(SceneEditor *editor,SDL_Event *e) {

@@ -1,6 +1,7 @@
 #include "editor/scene_editor_shared_text.h"
 #include "editor/scene_editor_shared_ui.h"
 #include "editor/scene_editor_rename.h"
+#include "editor/scene_editor_session_runtime.h"
 #include "editor/scene_editor_object_commands.h"
 #include "editor/object_editor_selection_tracker.h"
 #include "editor/scene_editor_object_list.h"
@@ -44,6 +45,7 @@ bool SceneEditorRenameBegin(void) {
     if(info.locked || RayTracingDeepRenderDesktopHost_HasActiveWork()) {
         SceneEditorChromeShellSetActionFeedback(info.locked ? "Unlock this object to rename" : "Object edits wait for the active render",4000);return true;
     }
+    SceneEditorSessionReleaseRenderInput();
     memset(&edit,0,sizeof(edit));edit.active=true;
     snprintf(edit.id,sizeof(edit.id),"%s",info.id);snprintf(edit.text,sizeof(edit.text),"%s",info.name);
     scene_editor_shared_text_bind(&edit.draft,edit.text,97,KIT_UI_TEXT_SINGLE_LINE);
