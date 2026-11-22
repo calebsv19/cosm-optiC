@@ -481,6 +481,7 @@ static void verify_viewport_gestures(SceneEditor *editor) {verify_viewport_gestu
 #include "render/runtime_spectral_film.h"
 #include "app/evaluated_scene_service.h"
 #include "scene_editor_scene_lifecycle_acceptance.h"
+#include "scene_editor_l5_input_acceptance.h"
 #include "scene_editor_cross_save_as_acceptance.h"
 #include "editor/scene_editor_shared_ui.h"
 #include "scene_editor_shared_ui_acceptance.h"
@@ -524,6 +525,15 @@ int main(int argc, char** argv) {
      * only after the actual native window has settled and painted. */
     for(int i=0;i<3;i++) {SDL_Delay(40);SDL_PumpEvents();SceneEditorSessionRuntimeRender(&editor);}
     assert(SceneEditorDocumentIsOpen());
+    if (argc == 5 && !strcmp(argv[3], "--l5-input")) {
+        l5_input_ownership(&editor, argv[4]);
+        DestroySceneEditor(&editor);
+        active_editor = NULL;
+        vk_shared_device_shutdown();
+        TTF_Quit();
+        SDL_Quit();
+        return 0;
+    }
     if (argc == 4 && !strcmp(argv[3], "--focus-keys")) {
         focus_keyframes_workflow(&editor);
         DestroySceneEditor(&editor);

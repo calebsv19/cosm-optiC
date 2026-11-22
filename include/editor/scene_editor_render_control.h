@@ -31,6 +31,7 @@ bool SceneEditorRenderPickFocus(const char *job_id, int frame, int pixel_x, int 
 bool SceneEditorRenderPanelEvent(SDL_Event* event);
 void SceneEditorRenderPanelDraw(SDL_Renderer* renderer);
 bool SceneEditorRenderPanelDraftActive(void);
+void SceneEditorRenderPanelReleaseFocus(void);
 bool SceneEditorRenderPanelResultVerified(void);
 void SceneEditorRenderPanelReset(void);
 bool SceneEditorRenderPanelControl(const char* name,SDL_Rect* out);

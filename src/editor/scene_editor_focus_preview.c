@@ -95,6 +95,17 @@ static bool upload_image(SDL_Renderer *renderer, const char *path) {
     return uploaded;
 }
 
+static bool retire_stale_preview(void) {
+    if (preview.revision == SceneEditorDocumentRevision() &&
+        !strcmp(preview.job_id, SceneEditorRenderLatestId())) return false;
+    clear_image();
+    preview.key = (SDL_Rect){0};
+    preview.pending = false;
+    preview.armed = false;
+    snprintf(preview.message, sizeof(preview.message), "Scene or render changed. Refresh preview.");
+    return true;
+}
+
 static void read_preview(SDL_Renderer *renderer) {
     if (!preview.pending || SceneEditorRenderActive()) return;
     preview.pending = false;
@@ -113,7 +124,8 @@ static void read_preview(SDL_Renderer *renderer) {
 }
 
 void SceneEditorFocusPreviewDraw(SDL_Renderer *renderer, SDL_Rect panel) {
-    read_preview(renderer);
+    const bool stale = retire_stale_preview();
+    if (!stale) read_preview(renderer);
     const bool active = SceneEditorRenderActive();
     preview.back = (SDL_Rect){panel.x+8, panel.y+8, 111, 28};
     preview.pick = (SDL_Rect){panel.x+125, panel.y+8, 111, 28};
@@ -139,13 +151,13 @@ void SceneEditorFocusPreviewDraw(SDL_Renderer *renderer, SDL_Rect panel) {
         SDL_RenderCopy(renderer, preview.texture, NULL, &preview.image);
 #endif
     }
-    char label[96];
-    if (active) snprintf(label, sizeof(label), "Rendering quick preview...");
+    char label[96] = "";
+    if (active && !stale) snprintf(label, sizeof(label), "Rendering quick preview...");
     else if (preview.image_ready && preview.lens.aperture_diameter_m > 0)
         snprintf(label, sizeof(label), "Frame %d  |  %.3f m  |  Shutter off", preview.frame, preview.lens.focus_distance_m);
-    else snprintf(label, sizeof(label), "Lens Off  |  24 spp  |  Shutter off");
+    else if (preview.image_ready) snprintf(label, sizeof(label), "Lens Off  |  24 spp  |  Shutter off");
     const SDL_Color color = {225,230,240,255};
-    scene_editor_shared_label_at(renderer, label, panel.x+8, panel.y+186, color, 12);
+    if (*label) scene_editor_shared_label_at(renderer, label, panel.x+8, panel.y+186, color, 12);
     if (*preview.message)
         scene_editor_shared_label_at(renderer, preview.message, panel.x+8, panel.y+203, color, 12);
 }
@@ -164,6 +176,7 @@ bool SceneEditorFocusPreviewControl(const char *name, SDL_Rect *out) {
 bool SceneEditorFocusPreviewEvent(SDL_Event *event, SceneEditorRenderOptions *draft,
                                   RuntimeSpectralCameraLens starter) {
     if (!preview.open) return false;
+    (void)retire_stale_preview();
     const bool active = SceneEditorRenderActive();
     if (event->type == SDL_KEYDOWN && event->key.keysym.sym == SDLK_ESCAPE) {
         if (active) SceneEditorRenderCancel(preview.job_id, preview.message, sizeof(preview.message));

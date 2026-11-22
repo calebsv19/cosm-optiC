@@ -1,6 +1,7 @@
 #include "editor/scene_editor_event_planner.h"
 #include "editor/scene_editor_shared_ui.h"
 #include "editor/scene_editor_render_authoring.h"
+#include "editor/scene_editor_render_control.h"
 #include "editor/scene_editor_scene_commands.h"
 #include "editor/scene_editor_camera_inspector.h"
 #include "editor/scene_editor_mesh_preview_render.h"
@@ -46,6 +47,7 @@ void SceneEditorWorkspaceProfileSelect(SceneEditor* editor, SceneEditorWorkspace
     if(active==SCENE_WORKSPACE_RENDER&&profile!=SCENE_WORKSPACE_RENDER)SceneEditorEventPlannerOpen(false);
     SceneEditorTimelinePause();
     SceneEditorTimelineReleaseFocus();
+    if (active != profile) SceneEditorRenderPanelReleaseFocus();
     SceneEditorToolStateReset();
     SceneEditorObjectMoveGizmoReset();
     SceneEditorAtmosphereSelect(false);

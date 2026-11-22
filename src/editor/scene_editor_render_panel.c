@@ -19,6 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 static bool open,result_verified,lens_open;
+static unsigned long long result_revision;
 enum { LENS_FOCUS_FIELD = 7, LENS_APERTURE_FIELD, PANEL_FIELD_COUNT };
 static RuntimeSpectralCameraLens last_thin_lens = {5, .030};
 static SDL_Rect lens_tab, lens_back, lens_mode, lens_default, lens_apply, lens_pick, lens_preview;
@@ -28,14 +29,23 @@ static SDL_Rect toggle,panel,fields[PANEL_FIELD_COUNT],shutter_mode,shutter_alig
 static char panel_job_id[64];
 static char input[48],rows[PANEL_FIELD_COUNT][96],status[512],feedback[256],result_summary[128];
 bool SceneEditorRenderPanelDraftActive(void) {return field>=0;}
-bool SceneEditorRenderPanelResultVerified(void) {return result_verified;}
+bool SceneEditorRenderPanelResultVerified(void) {
+    return result_verified && result_revision == SceneEditorDocumentRevision();
+}
 static bool hit(SDL_Rect r,int x,int y) {return r.w>0 && x>=r.x && y>=r.y && x<r.x+r.w && y<r.y+r.h;}
-static void reset(void) {field=-1;do{scene_editor_shared_field_end(input);SDL_StopTextInput();}while(0);}
+void SceneEditorRenderPanelReleaseFocus(void) {
+    if (field < 0) return;
+    field = -1;
+    scene_editor_shared_field_end(input);
+    SDL_StopTextInput();
+}
 void SceneEditorRenderPanelReset(void) {
-    reset();
+    SceneEditorRenderPanelReleaseFocus();
     open = lens_open = false;
     SceneEditorFocusPreviewClose();
     last_thin_lens = (RuntimeSpectralCameraLens){5, .030};
+    result_verified = false;
+    result_summary[0] = 0;
     feedback[0] = 0;
 }
 bool SceneEditorRenderPanelControl(const char* name,SDL_Rect* out) {
@@ -102,10 +112,10 @@ static bool lens_input(SceneEditorRenderOptions *options) {
 
 static bool lens_click(int x, int y) {
     if (hit(lens_back, x, y)) {
-        reset();
+        SceneEditorRenderPanelReleaseFocus();
         lens_open = false;
     } else if (hit(lens_tab, x, y)) {
-        reset();
+        SceneEditorRenderPanelReleaseFocus();
         RuntimeSpectralCameraLens lens;
         lens_open = lens_settings(&lens);
         if (lens_open && lens.aperture_diameter_m > 0) last_thin_lens = lens;
@@ -117,17 +127,17 @@ static bool lens_click(int x, int y) {
             draft_options.lens = (RuntimeSpectralCameraLens){0};
         } else draft_options.lens = last_thin_lens;
         draft_options.override_lens = true;
-        reset();
+        SceneEditorRenderPanelReleaseFocus();
     } else if (hit(lens_pick, x, y) || hit(lens_preview, x, y)) {
-        reset();
+        SceneEditorRenderPanelReleaseFocus();
         feedback[0] = 0;
         SceneEditorFocusPreviewOpen(&draft_options, hit(lens_pick, x, y), feedback, sizeof(feedback));
         return true;
     } else if (hit(lens_default, x, y)) {
         draft_options.override_lens = false;
-        reset();
+        SceneEditorRenderPanelReleaseFocus();
     } else if (hit(lens_apply, x, y)) {
-        reset();
+        SceneEditorRenderPanelReleaseFocus();
         if (draft_options.override_lens &&
             SceneEditorSpectralLensSet(draft_options.lens, SceneEditorDocumentRevision(),
                                        feedback, sizeof(feedback))) {
@@ -140,14 +150,42 @@ static bool lens_click(int x, int y) {
     return true;
 }
 
+static void read_final_result(void) {
+    const char *id = SceneEditorRenderLatestFinalId();
+    json_object *job = SceneEditorRenderJobRead(id, true, feedback, sizeof(feedback));
+    result_summary[0] = 0;
+    result_verified = false;
+    if (!job) return;
+    feedback[0] = 0;
+    result_verified = json_object_get_boolean(json_object_object_get(job, "artifact_integrity"));
+    result_revision = json_object_get_uint64(json_object_object_get(job, "scene_revision"));
+    if (result_verified) {
+        json_object *settings = json_object_object_get(job, "settings");
+        snprintf(result_summary, sizeof(result_summary), "Verified BMP %dx%d | SHA %.12s",
+                 json_object_get_int(json_object_object_get(settings, "width")),
+                 json_object_get_int(json_object_object_get(settings, "height")),
+                 json_object_get_string(json_object_object_get(job, "image_sha256")));
+    } else {
+        snprintf(result_summary, sizeof(result_summary), "No verified final image.");
+    }
+    json_object_put(job);
+}
+
 bool SceneEditorRenderPanelEvent(SDL_Event* e) {
     if(!e) return false;
+    if (e->type == SDL_WINDOWEVENT &&
+        (e->window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
+         e->window.event == SDL_WINDOWEVENT_HIDDEN ||
+         e->window.event == SDL_WINDOWEVENT_MINIMIZED)) {
+        SceneEditorRenderPanelReleaseFocus();
+        return false;
+    }
     if (open && lens_open && SceneEditorFocusPreviewEvent(e, &draft_options, last_thin_lens))
         return true;
     if((field>=0) && scene_editor_shared_field_event(input,sizeof(input),e))return true;
     if(field>=0 && e->type==SDL_TEXTINPUT) {if(strlen(input)+strlen(e->text.text)<sizeof(input)) strcat(input,e->text.text);return true;}
     if(e->type==SDL_KEYDOWN && field>=0) {
-        if(e->key.keysym.sym==SDLK_ESCAPE) {reset();return true;}
+        if(e->key.keysym.sym==SDLK_ESCAPE) {SceneEditorRenderPanelReleaseFocus();return true;}
         if(e->key.keysym.sym==SDLK_BACKSPACE) {size_t n=strlen(input);if(n) input[n-1]=0;return true;}
         if(e->key.keysym.sym==SDLK_RETURN) {
             SceneEditorRenderOptions copy=draft_options;
@@ -173,7 +211,7 @@ bool SceneEditorRenderPanelEvent(SDL_Event* e) {
             if (valid && SceneEditorRenderOptionsValid(&copy)) {
                 draft_options=copy;
                 feedback[0]=0;
-                reset();
+                SceneEditorRenderPanelReleaseFocus();
             } else if (field >= LENS_FOCUS_FIELD) {
                 snprintf(feedback, sizeof(feedback), "Enter a positive focus or aperture in range.");
             } else snprintf(feedback,sizeof(feedback),"Invalid render setting. Enter seconds as N/D.");
@@ -183,19 +221,20 @@ bool SceneEditorRenderPanelEvent(SDL_Event* e) {
     if(e->type==SDL_KEYDOWN && e->key.keysym.sym==SDLK_ESCAPE && open) {if(SceneEditorRenderActive()) SceneEditorRenderCancel(SceneEditorRenderLatestId(),feedback,sizeof(feedback));else if (lens_open) lens_open=false;else open=false;return true;}
     if(e->type!=SDL_MOUSEBUTTONDOWN || e->button.button!=SDL_BUTTON_LEFT) return false;
     int x=e->button.x,y=e->button.y;
-    if(hit(toggle,x,y)) {reset();SceneEditorFocusPreviewClose();lens_open=false;open=!open;if(open) {draft_options=SceneEditorRenderOptionsGet();if(draft_options.shutter.mode!=EDITOR_SHUTTER_OFF)shutter_for_v3();TimelineSample sample;if(SceneEditorTimelineCurrentSample(&sample)) draft_options.frame=(int)sample.absolute_frame;}return true;}
+    if (field >= 0 && !hit(fields[field], x, y)) SceneEditorRenderPanelReleaseFocus();
+    if(hit(toggle,x,y)) {SceneEditorRenderPanelReleaseFocus();SceneEditorFocusPreviewClose();lens_open=false;open=!open;if(open) {draft_options=SceneEditorRenderOptionsGet();if(draft_options.shutter.mode!=EDITOR_SHUTTER_OFF)shutter_for_v3();TimelineSample sample;if(SceneEditorTimelineCurrentSample(&sample)) draft_options.frame=(int)sample.absolute_frame;}return true;}
     if(!open) return false;
-    if(hit(close_button,x,y)) {reset();SceneEditorFocusPreviewClose();open=lens_open=false;return true;}
-    if(hit(cancel,x,y)) {reset();SceneEditorRenderCancel(SceneEditorRenderLatestId(),feedback,sizeof(feedback));return true;}
+    if(hit(close_button,x,y)) {SceneEditorRenderPanelReleaseFocus();SceneEditorFocusPreviewClose();open=lens_open=false;return true;}
+    if(hit(cancel,x,y)) {SceneEditorRenderPanelReleaseFocus();SceneEditorRenderCancel(SceneEditorRenderLatestId(),feedback,sizeof(feedback));return true;}
     if(!SceneEditorRenderActive()) {
         if(lens_click(x,y)) return true;
         if(hit(results_button,x,y)) {
-            json_object* job=SceneEditorRenderJobRead(SceneEditorRenderLatestFinalId(),true,feedback,sizeof(feedback));result_verified=false;
-            if(job) {json_object *verified=NULL,*settings=NULL,*width=NULL,*height=NULL,*hash=NULL;json_object_object_get_ex(job,"artifact_integrity",&verified);result_verified=json_object_get_boolean(verified);json_object_object_get_ex(job,"settings",&settings);json_object_object_get_ex(settings,"width",&width);json_object_object_get_ex(settings,"height",&height);json_object_object_get_ex(job,"image_sha256",&hash);snprintf(result_summary,sizeof(result_summary),result_verified?"Verified BMP %dx%d | SHA %.12s":"No verified final image (%dx%d).",json_object_get_int(width),json_object_get_int(height),json_object_get_string(hash));json_object_put(job);}return true;
+            read_final_result();
+            return true;
         }
         for(int i=0;i<PANEL_FIELD_COUNT;++i) if(hit(fields[i],x,y)) {field=i;input[0]=0;do{scene_editor_shared_field_begin(input,sizeof(input),0);SDL_StartTextInput();}while(0);return true;}
         if (hit(shutter_mode,x,y)) {
-            reset();
+            SceneEditorRenderPanelReleaseFocus();
             draft_options.shutter.mode=(SceneEditorShutterMode)((draft_options.shutter.mode+1)%3);
             if (draft_options.shutter.mode!=EDITOR_SHUTTER_PHYSICAL) draft_options.shutter.reconstruct=false;
             if (draft_options.shutter.mode!=EDITOR_SHUTTER_OFF) shutter_for_v3();
@@ -210,15 +249,15 @@ bool SceneEditorRenderPanelEvent(SDL_Event* e) {
             return true;
         }
         if (hit(shutter_save,x,y)) {
-            reset();
+            SceneEditorRenderPanelReleaseFocus();
             if (SceneEditorShutterSet(&draft_options.shutter,feedback,sizeof(feedback)))
                 snprintf(feedback,sizeof(feedback),"Shutter defaults updated. Save scene to persist.");
             return true;
         }
-        if(hit(mode,x,y)) {reset();draft_options.override_lens=false;draft_options.shutter.mode=EDITOR_SHUTTER_OFF;draft_options.shutter.reconstruct=false;draft_options.integrator=draft_options.integrator==0?RAY_TRACING_3D_INTEGRATOR_DISNEY_V2:
+        if(hit(mode,x,y)) {SceneEditorRenderPanelReleaseFocus();draft_options.override_lens=false;draft_options.shutter.mode=EDITOR_SHUTTER_OFF;draft_options.shutter.reconstruct=false;draft_options.integrator=draft_options.integrator==0?RAY_TRACING_3D_INTEGRATOR_DISNEY_V2:
             draft_options.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V2?RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL:0;
             draft_options.spectral_camera_samples=0;draft_options.spectral_photons=draft_options.spectral_exposure_stops=0;draft_options.spectral_sampling=draft_options.spectral_max_passes=0;draft_options.deposition=EDITOR_SPECTRAL_DIRECT;draft_options.gather=EDITOR_GATHER_SCENE;if(draft_options.integrator!=RAY_TRACING_3D_INTEGRATOR_DISNEY_V2) draft_options.temporal_frames=1;return true;}
-        if(hit(deposition,x,y)) {reset();draft_options.override_lens=false;draft_options.deposition=(draft_options.deposition+1)%3;
+        if(hit(deposition,x,y)) {SceneEditorRenderPanelReleaseFocus();draft_options.override_lens=false;draft_options.deposition=(draft_options.deposition+1)%3;
             if(!draft_options.deposition) {draft_options.spectral_camera_samples=0;draft_options.spectral_photons=draft_options.spectral_exposure_stops=0;draft_options.spectral_sampling=draft_options.spectral_max_passes=0;draft_options.gather=EDITOR_GATHER_SCENE;}
             return true;}
         if(hit(sampling,x,y)) {draft_options.spectral_sampling=(draft_options.spectral_sampling+1)%3;return true;}
@@ -236,7 +275,7 @@ bool SceneEditorRenderPanelEvent(SDL_Event* e) {
             draft_options.spectral_exposure_stops=draft_options.spectral_exposure_stops==2 ? -1 : draft_options.spectral_exposure_stops+1;
             return true;
         }
-        if(hit(start,x,y)) {reset();feedback[0]=0;char id[64];struct timespec ts;clock_gettime(CLOCK_REALTIME,&ts);snprintf(id,sizeof(id),"ui-%d-%lld-%ld",getpid(),(long long)ts.tv_sec,ts.tv_nsec);SceneEditorRenderStart(id,&draft_options,SceneEditorDocumentRevision(),feedback,sizeof(feedback));return true;}
+        if(hit(start,x,y)) {SceneEditorRenderPanelReleaseFocus();feedback[0]=0;char id[64];struct timespec ts;clock_gettime(CLOCK_REALTIME,&ts);snprintf(id,sizeof(id),"ui-%d-%lld-%ld",getpid(),(long long)ts.tv_sec,ts.tv_nsec);SceneEditorRenderStart(id,&draft_options,SceneEditorDocumentRevision(),feedback,sizeof(feedback));return true;}
     }
     if(hit(panel,x,y)) return true;return false;
 }
@@ -340,7 +379,7 @@ void SceneEditorRenderPanelDraw(SDL_Renderer* r) {
     shutter_mode=shutter_alignment=shutter_save=shutter_rigid=sampling=gather=exposure=photons=deposition=mode=start=cancel=results_button=close_button=toggle=panel=(SDL_Rect){0};SceneEditorPaneLayout layout;
     if(!r || !SceneEditorGetPaneLayout(&layout) || (SceneEditorWorkspaceProfileGet()!=SCENE_WORKSPACE_RENDER && !SceneEditorRenderActive())) return;
     const char* current=SceneEditorRenderLatestFinalId();
-    if(strcmp(current,panel_job_id)) {snprintf(panel_job_id,sizeof(panel_job_id),"%s",current);reset();SceneEditorFocusPreviewClose();lens_open=false;draft_options=SceneEditorRenderOptionsGet();if(draft_options.shutter.mode!=EDITOR_SHUTTER_OFF)shutter_for_v3();result_summary[0]=0;result_verified=false;if(SceneEditorRenderActive()) open=true;}
+    if(strcmp(current,panel_job_id)) {snprintf(panel_job_id,sizeof(panel_job_id),"%s",current);SceneEditorRenderPanelReleaseFocus();SceneEditorFocusPreviewClose();lens_open=false;draft_options=SceneEditorRenderOptionsGet();if(draft_options.shutter.mode!=EDITOR_SHUTTER_OFF)shutter_for_v3();result_summary[0]=0;result_verified=false;if(SceneEditorRenderActive()) open=true;}
     toggle=(SDL_Rect){layout.viewport_rect.x+8,layout.viewport_rect.y+8,132,28};SceneEditorSharedUiPanelButton(r,6,128,toggle,"Render frame",open,true);if(!open) return;
     bool shutter=draft_options.shutter.mode!=EDITOR_SHUTTER_OFF;
     bool held=draft_options.shutter.mode==EDITOR_SHUTTER_HELD_WORLD;
@@ -348,7 +387,7 @@ void SceneEditorRenderPanelDraw(SDL_Renderer* r) {
     RuntimeSpectralCameraLens lens;
     const bool lens_available = lens_settings(&lens);
     if (lens_open && !lens_available) {
-        reset();
+        SceneEditorRenderPanelReleaseFocus();
         SceneEditorFocusPreviewClose();
         lens_open = false;
     }
@@ -369,29 +408,33 @@ void SceneEditorRenderPanelDraw(SDL_Renderer* r) {
     start=(SDL_Rect){panel.x+8,panel.y+footer,80,28};cancel=(SDL_Rect){panel.x+96,panel.y+footer,80,28};results_button=(SDL_Rect){panel.x+184,panel.y+footer,80,28};close_button=(SDL_Rect){panel.x+272,panel.y+footer,78,28};SceneEditorSharedUiPanelButton(r,6,512,start,"Start",false,!SceneEditorRenderActive());SceneEditorSharedUiPanelButton(r,6,640,cancel,"Cancel",false,SceneEditorRenderActive());SceneEditorSharedUiPanelButton(r,6,768,results_button,"Results",false,!SceneEditorRenderActive() && *SceneEditorRenderLatestFinalId());SceneEditorSharedUiPanelButton(r,6,896,close_button,"Close",false,true);
     const char* id=SceneEditorRenderLatestFinalId();json_object* job=NULL;char message[256];if(*id) job=SceneEditorRenderJobRead(id,false,message,sizeof(message));
     if(job) {
+        const char *prefix = json_object_get_uint64(json_object_object_get(job, "scene_revision")) ==
+                             SceneEditorDocumentRevision() ? "" : "Earlier scene | ";
         json_object *state=json_object_object_get(job,"state");
         json_object *settings=json_object_object_get(job,"settings");
         json_object *job_shutter=json_object_object_get(settings,"shutter");
         if (job_shutter) {
-            snprintf(status,sizeof(status),"%s | %d time strata",
-                     json_object_get_string(state),
+            snprintf(status,sizeof(status),"%s%s | %d time strata",
+                     prefix, json_object_get_string(state),
                      json_object_get_int(json_object_object_get(job_shutter,"time_strata")));
         } else {
             json_object *passes=json_object_object_get(job,"completed_subpasses");
             json_object *sampling_state=json_object_object_get(job,"spectral_sampling");
             json_object *sampling_status=json_object_object_get(sampling_state,"status");
-            snprintf(status,sizeof(status),"%s | %s | passes: %d",json_object_get_string(state),
+            snprintf(status,sizeof(status),"%s%s | %s | passes: %d",prefix,json_object_get_string(state),
                      sampling_status?json_object_get_string(sampling_status):"render",json_object_get_int(passes));
         }
         json_object_put(job);
     } else snprintf(status,sizeof(status),"No render job.");
+    const char *result_label = result_verified && !SceneEditorRenderPanelResultVerified()
+        ? "Verified result from an earlier scene revision" : result_summary;
     if (lens_open) {
         label(r, draft_options.override_lens ? "This render only" : "Using saved lens default",
               panel.x+8, panel.y+174);
         if (*feedback) label(r, feedback, panel.x+8, panel.y+198);
-        else if (*result_summary) label(r, result_summary, panel.x+8, panel.y+198);
+        else if (*result_label) label(r, result_label, panel.x+8, panel.y+198);
         else label(r,status,panel.x+8,panel.y+198);
         return;
     }
-    label(r,status,panel.x+8,panel.y+184+extra);label(r,id,panel.x+8,panel.y+208+extra);label(r,shutter ? "Output under job ID / capture" : "Output under job ID / frame.bmp",panel.x+8,panel.y+232+extra);label(r,shutter ? "Save scene before shutter capture." : "Edits pause during render.",panel.x+8,panel.y+256+extra);label(r,result_summary,panel.x+8,panel.y+286+extra);label(r,feedback,panel.x+8,panel.y+310+extra);
+    label(r,status,panel.x+8,panel.y+184+extra);label(r,id,panel.x+8,panel.y+208+extra);label(r,shutter ? "Output under job ID / capture" : "Output under job ID / frame.bmp",panel.x+8,panel.y+232+extra);label(r,shutter ? "Save scene before shutter capture." : "Edits pause during render.",panel.x+8,panel.y+256+extra);label(r,result_label,panel.x+8,panel.y+286+extra);label(r,feedback,panel.x+8,panel.y+310+extra);
 }
