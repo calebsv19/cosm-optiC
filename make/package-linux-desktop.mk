@@ -94,6 +94,8 @@ package-linux-desktop: package-linux-desktop-host-check
 	@cp "$(LINUX_DESKTOP_INSTALLER_SRC)" "$(LINUX_DESKTOP_INSTALLER)"
 	@chmod +x "$(LINUX_DESKTOP_BIN_DIR)/raytracing-bin" "$(LINUX_DESKTOP_BIN_DIR)/raytracing-launcher" "$(LINUX_DESKTOP_INSTALLER)"
 	@cp -R config/. "$(LINUX_DESKTOP_CONFIG_DIR)/"
+	@mkdir -p "$(LINUX_DESKTOP_RESOURCES_DIR)/bin"
+	@for helper in $(PACKAGE_ANIMATION_PREVIEW_HELPERS); do cp "tools/$$helper" "$(LINUX_DESKTOP_RESOURCES_DIR)/bin/$$helper" || exit 1; done
 	@if [ -d "$(SHARED_ASSETS_DIR)/fonts" ]; then \
 		mkdir -p "$(LINUX_DESKTOP_SHARED_DIR)/assets/fonts"; \
 		cp -R "$(SHARED_ASSETS_DIR)/fonts/." "$(LINUX_DESKTOP_SHARED_DIR)/assets/fonts/"; \

@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 from uuid import uuid4
 
 from animation_preview_review import change, job_path, recover, review_lock, tree_bytes
@@ -138,7 +139,34 @@ def current_plan(plan):
     return expected
 
 
-def native_frame(cli, workspace, plan, frame, lock_fd):
+class PreviewCanceled(ValueError):
+    """The job stopped before publishing a new candidate."""
+
+
+def render_process(args, lock_fd, *, cancel=None, **options):
+    if cancel is None:
+        return subprocess.run(args, capture_output=True, timeout=TIMEOUT, pass_fds=(lock_fd,), **options)
+    deadline = time.monotonic() + TIMEOUT
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          pass_fds=(lock_fd,), **options) as child:
+        try:
+            while True:
+                cancel()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(args, TIMEOUT)
+                try:
+                    out, err = child.communicate(timeout=min(0.15, remaining))
+                    return subprocess.CompletedProcess(args, child.returncode, out, err)
+                except subprocess.TimeoutExpired:
+                    continue
+        except BaseException:
+            child.kill()
+            child.communicate()
+            raise
+
+
+def native_frame(cli, workspace, plan, frame, lock_fd, cancel=None):
     run = workspace / f"frame-{frame}"
     run.mkdir()
     inspection = {"object_audit_enabled": False}
@@ -157,11 +185,10 @@ def native_frame(cli, workspace, plan, frame, lock_fd):
     write_new(run / "request.json", request)
     env = {"PATH": os.environ.get("PATH", os.defpath), "LC_ALL": "C",
            "RAY_TRACING_PROGRAM_ROOT": str(workspace), "TMPDIR": str(workspace / "tmp")}
-    result = subprocess.run([
+    result = render_process([
         str(cli), "--request", str(run / "request.json"), "--render",
         "--summary", str(run / "summary.json"), "--summary-file-only",
-    ], cwd=workspace, env=env, capture_output=True, text=True, errors="replace",
-        timeout=TIMEOUT, pass_fds=(lock_fd,))
+    ], lock_fd, cancel=cancel, cwd=workspace, env=env, text=True, errors="replace")
     summary_path = run / "summary.json"
     summary = read_json(summary_path) if summary_path.is_file() else {}
     if result.returncode:
@@ -180,7 +207,7 @@ def native_frame(cli, workspace, plan, frame, lock_fd):
                                        "camera": summary["evaluated_camera"]}
 
 
-def build_clip(root, plan, cli, encoder, lock_fd):
+def build_clip(root, plan, cli, encoder, lock_fd, progress, cancel):
     workspace = root / "work"
     workspace.mkdir()
     (workspace / "tmp").mkdir()
@@ -195,7 +222,9 @@ def build_clip(root, plan, cli, encoder, lock_fd):
     receipts = []
     slot = 0
     for row in plan["frame_map"]:
-        source, receipt = native_frame(cli, workspace, plan, row["frame"], lock_fd)
+        cancel()
+        progress("rendering", len(receipts), plan["render_count"])
+        source, receipt = native_frame(cli, workspace, plan, row["frame"], lock_fd, cancel)
         receipts.append(receipt)
         for i in range(slot, slot + row["hold_frames"]):
             # Link playback slots only inside disposable work. Native frame
@@ -204,14 +233,18 @@ def build_clip(root, plan, cli, encoder, lock_fd):
         slot += row["hold_frames"]
     rate = ratio(plan["rate"])
     movie = root / "preview.mp4"
-    encode = subprocess.run([
+    cancel()
+    progress("encoding", len(receipts), len(receipts))
+    encode = render_process([
         encoder["ffmpeg"], "-v", "error", "-nostdin", "-n", "-framerate", str(rate),
         "-start_number", "0", "-i", str(stage / "slot_%010d.bmp"),
         "-frames:v", str(plan["frame_count"]), *encoding_args(encoder["encoder"]),
         "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-video_track_timescale",
         str(rate.numerator), "-movie_timescale", str(rate.numerator), str(movie),
-    ], capture_output=True, text=True, errors="replace", timeout=TIMEOUT, pass_fds=(lock_fd,))
+    ], lock_fd, cancel=cancel, text=True, errors="replace")
+    cancel()
     require(encode.returncode == 0, f"preview encode failed: {encode.stderr.strip()[-1000:]}")
+    progress("verifying", len(receipts), len(receipts))
     stream = verify_video(movie, rate, plan["frame_count"], encoder["ffmpeg"], encoder["ffprobe"],
                           TIMEOUT, pass_fds=(lock_fd,))
     require((stream["width"], stream["height"], stream["codec_name"]) ==
@@ -220,6 +253,7 @@ def build_clip(root, plan, cli, encoder, lock_fd):
     require(file_digest(scene) == plan["scene_sha256"] and file_digest(cli) == renderer_digest and
             config_inventory(workspace) == configs, "preview render inputs changed")
     current_plan(plan)
+    cancel()
     with movie.open("rb") as stream_file:
         os.fsync(stream_file.fileno())
     working_bytes = tree_bytes(workspace)
@@ -259,12 +293,15 @@ def retained_result(root, job, *, fresh=False):
             "stale": stale, "working_bytes_retired": receipt["working_bytes_retired"]}
 
 
-def render(root, plan, cli, encoder_name):
+def render(root, plan, cli, encoder_name, *, progress=lambda *_: None, cancel=lambda: None):
     current_plan(plan)
     require(not Path(plan["scene"]).is_relative_to(root), "save the scene outside the preview review")
     cli = cli.resolve(strict=True)
     require(cli.is_file() and os.access(cli, os.X_OK), "native renderer is not executable")
+    progress("checking encoder", 0, plan["render_count"])
+    cancel()
     encoder = preflight_encoder(encoder=encoder_name)
+    cancel()
     with review_lock(root, create=True) as (state, reclaimed, lock_fd):
         require(shutil.disk_usage(root).free >= plan["estimated_frame_bytes"],
                 "available storage is smaller than the estimated native frames")
@@ -274,8 +311,9 @@ def render(root, plan, cli, encoder_name):
         directory.mkdir(mode=0o700)
         sync_dir(root)
         try:
-            build_clip(directory, plan, cli, encoder, lock_fd)
+            build_clip(directory, plan, cli, encoder, lock_fd, progress, cancel)
             result = retained_result(root, job, fresh=True)
+            cancel()
         except Exception:
             recover(root, state)
             raise

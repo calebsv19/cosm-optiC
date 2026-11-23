@@ -195,6 +195,9 @@ if [ -f "$TOOLS_DIR/scene_atmosphere_assets.py" ]; then
     export RAY_TRACING_SAVE_AS_HELPER="$TOOLS_DIR/scene_editor_save_as_assets.py"
     export RAY_TRACING_ATMOSPHERE_HELPER="$TOOLS_DIR/scene_atmosphere_assets.py"
 fi
+if [ -f "$TOOLS_DIR/animation_preview_editor.py" ]; then
+    export RAY_TRACING_ANIMATION_PREVIEW_HELPER="$TOOLS_DIR/animation_preview_editor.py"
+fi
 if [ -x "$TOOLS_DIR/ffmpeg" ] && [ -z "${RAY_TRACING_FFMPEG_BIN:-}" ]; then
     export RAY_TRACING_FFMPEG_BIN="$TOOLS_DIR/ffmpeg"
 fi

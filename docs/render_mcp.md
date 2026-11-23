@@ -95,3 +95,29 @@ close confirmation and fresh-process result reopening.
 Desktop prepared-light provenance comes from the prepared frame's light set,
 including its enabled count. See [complete scene workflow](mcp_scene_workflow.md)
 for full authoring/readback and intensity-change render checks.
+
+## Animation Preview Range
+
+Preview commands use the Render workspace's separate Direct Light review.
+Use `preview_plan` with inclusive absolute `first` and `last`, a positive
+`step`, `pins`, even `width` and `height`, `ambient` (a number or null),
+and the current `expected_revision`. Poll `preview_status` for the plan ID,
+duration, playback rate, sample count and storage estimate. Use
+`preview_start` with that exact `plan_id` and current revision.
+
+While rendering, `preview_status` reads progress and the editor's
+`operation_id`. Pass that ID to `preview_cancel` with the current revision.
+Continue polling until a terminal state. A canceled render leaves previously
+retained work available.
+
+Use `preview_results` with a retained `job_id` to request fresh verification
+of its MP4 and receipt. Use `preview_refresh` to reload the review after
+opening the scene or changes from the CLI. Poll `preview_status` for the
+verified readback. `preview_accept` and `preview_discard` use the current
+candidate job ID. All commands except `preview_status` take the current
+`expected_revision`. The `review` readback identifies accepted and candidate
+results; the `result` field reports the latest operation result. The receipt
+holds the complete exact frame map.
+
+The [native and headless workflow](headless_agent_render_cli.md#local-animation-motion-preview)
+describes admission, frame timing and review storage.

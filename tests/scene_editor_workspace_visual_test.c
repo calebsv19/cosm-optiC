@@ -474,6 +474,7 @@ static void verify_viewport_gestures(SceneEditor *editor) {verify_viewport_gestu
 #include "scene_editor_optical_matrices_acceptance.h"
 #include "scene_editor_lighting_mcp_acceptance.h"
 #include "scene_editor_render_mcp_acceptance.h"
+#include "scene_editor_preview_range_acceptance.h"
 #include "scene_editor_shutter_acceptance.h"
 #include "scene_editor_lens_acceptance.h"
 #include "scene_editor_pick_focus_acceptance.h"
@@ -529,6 +530,15 @@ int main(int argc, char** argv) {
     if (argc == 5 && (!strcmp(argv[3], "--l5-input") || !strcmp(argv[3], "--l5-closeout"))) {
         if (!strcmp(argv[3], "--l5-input")) l5_input_ownership(&editor, argv[4]);
         else l5_closeout_acceptance(&editor, argv[4]);
+        DestroySceneEditor(&editor);
+        active_editor = NULL;
+        vk_shared_device_shutdown();
+        TTF_Quit();
+        SDL_Quit();
+        return 0;
+    }
+    if (argc == 4 && (!strcmp(argv[3], "--preview-range") || !strcmp(argv[3], "--preview-range-reopen"))) {
+        animation_preview_range_acceptance(&editor, argv[2], !strcmp(argv[3], "--preview-range-reopen"));
         DestroySceneEditor(&editor);
         active_editor = NULL;
         vk_shared_device_shutdown();

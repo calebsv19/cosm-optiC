@@ -832,6 +832,25 @@ ray_tracing/docs/render_review_sets/disney_v2_d218_denoise_on_off_visual_proof/
 
 ## Local animation motion preview
 
+In the native **Render** workspace, open **Preview range**. Set inclusive
+**In** and **Out** by typing whole frame numbers or using the playhead
+buttons. Set **Step** to the number of authored frames between samples.
+**Pin playhead** adds or removes that frame from the sample plan.
+**Ambient fill** supplies temporary RGB lighting for a spectral-only scene.
+Click **Plan** to read duration, rate, sample count and estimated frame
+storage before **Start**. Progress reports rendering, encoding and verification.
+**Open clip** opens the verified candidate, or the accepted clip when no
+candidate is present. **Accept** and **Discard** apply to the current
+candidate. Reopening the panel refreshes the saved review beside the scene.
+
+The editor and MCP use the same local planner and review owner as the CLI
+below. The saved scene must match the open document for planning, starting or
+accepting. Preview jobs leave the scene and the single-frame Render settings
+and results intact. They require Python 3.11+, FFmpeg with H.264 support,
+ffprobe, and the matching native headless helper. Preview retains its
+accepted and candidate media in a scene-specific `.optic-preview-*` directory.
+
+
 Use the local Direct Light preview to review framing, camera motion and moving
 objects from a saved authored timeline. It outputs a small MP4 and a JSON
 receipt for review. This mode samples sharp poses with one Direct Light pass.

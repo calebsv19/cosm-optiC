@@ -1,5 +1,6 @@
 #include "editor/scene_editor_shared_text.h"
 #include "scene_editor_focus_preview.h"
+#include "scene_editor_animation_preview.h"
 #include "editor/scene_editor_shared_ui.h"
 #include "editor/scene_editor_shared_fields.h"
 #include "editor/scene_editor_render_control.h"
@@ -28,12 +29,13 @@ static SceneEditorRenderOptions draft_options={.width=320,.height=200,.temporal_
 static SDL_Rect toggle,panel,fields[PANEL_FIELD_COUNT],shutter_mode,shutter_alignment,shutter_save,shutter_rigid,mode,deposition,photons,exposure,gather,sampling,start,cancel,results_button,close_button;
 static char panel_job_id[64];
 static char input[48],rows[PANEL_FIELD_COUNT][96],status[512],feedback[256],result_summary[128];
-bool SceneEditorRenderPanelDraftActive(void) {return field>=0;}
+bool SceneEditorRenderPanelDraftActive(void) {return field>=0 || SceneEditorPreviewPanelDraft();}
 bool SceneEditorRenderPanelResultVerified(void) {
     return result_verified && result_revision == SceneEditorDocumentRevision();
 }
 static bool hit(SDL_Rect r,int x,int y) {return r.w>0 && x>=r.x && y>=r.y && x<r.x+r.w && y<r.y+r.h;}
 void SceneEditorRenderPanelReleaseFocus(void) {
+    SceneEditorPreviewPanelReleaseFocus();
     if (field < 0) return;
     field = -1;
     scene_editor_shared_field_end(input);
@@ -41,6 +43,7 @@ void SceneEditorRenderPanelReleaseFocus(void) {
 }
 void SceneEditorRenderPanelReset(void) {
     SceneEditorRenderPanelReleaseFocus();
+    SceneEditorPreviewPanelClose();
     open = lens_open = false;
     SceneEditorFocusPreviewClose();
     last_thin_lens = (RuntimeSpectralCameraLens){5, .030};
@@ -50,7 +53,7 @@ void SceneEditorRenderPanelReset(void) {
 }
 bool SceneEditorRenderPanelControl(const char* name,SDL_Rect* out) {
     if(!name || !out) return false;
-    if (SceneEditorFocusPreviewControl(name, out)) return true;
+    if (SceneEditorFocusPreviewControl(name, out) || SceneEditorPreviewPanelControl(name, out)) return true;
     if (!strcmp(name,"lens_pick")) *out=lens_pick;
     else if (!strcmp(name,"lens_preview")) *out=lens_preview;
     else if (!strcmp(name,"panel")) *out=panel;
@@ -173,6 +176,15 @@ static void read_final_result(void) {
 
 bool SceneEditorRenderPanelEvent(SDL_Event* e) {
     if(!e) return false;
+    if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_LEFT) {
+        SDL_Rect button;
+        if (SceneEditorPreviewPanelControl("preview_toggle", &button) && hit(button, e->button.x, e->button.y)) {
+            SceneEditorRenderPanelReleaseFocus();
+            SceneEditorFocusPreviewClose();
+            open = lens_open = false;
+        }
+    }
+    if (SceneEditorPreviewPanelEvent(e)) return true;
     if (open && lens_open && SceneEditorFocusPreviewEvent(e, &draft_options, last_thin_lens))
         return true;
     if((field>=0) && scene_editor_shared_field_event(input,sizeof(input),e))return true;
@@ -224,7 +236,7 @@ bool SceneEditorRenderPanelEvent(SDL_Event* e) {
     if(e->type!=SDL_MOUSEBUTTONDOWN || e->button.button!=SDL_BUTTON_LEFT) return false;
     int x=e->button.x,y=e->button.y;
     if (field >= 0 && !hit(fields[field], x, y)) SceneEditorRenderPanelReleaseFocus();
-    if(hit(toggle,x,y)) {SceneEditorRenderPanelReleaseFocus();SceneEditorFocusPreviewClose();lens_open=false;open=!open;if(open) {draft_options=SceneEditorRenderOptionsGet();if(draft_options.shutter.mode!=EDITOR_SHUTTER_OFF)shutter_for_v3();TimelineSample sample;if(SceneEditorTimelineCurrentSample(&sample)) draft_options.frame=(int)sample.absolute_frame;}return true;}
+    if(hit(toggle,x,y)) {SceneEditorPreviewPanelClose();SceneEditorRenderPanelReleaseFocus();SceneEditorFocusPreviewClose();lens_open=false;open=!open;if(open) {draft_options=SceneEditorRenderOptionsGet();if(draft_options.shutter.mode!=EDITOR_SHUTTER_OFF)shutter_for_v3();TimelineSample sample;if(SceneEditorTimelineCurrentSample(&sample)) draft_options.frame=(int)sample.absolute_frame;}return true;}
     if(!open) return false;
     if(hit(close_button,x,y)) {SceneEditorRenderPanelReleaseFocus();SceneEditorFocusPreviewClose();open=lens_open=false;return true;}
     if(hit(cancel,x,y)) {SceneEditorRenderPanelReleaseFocus();SceneEditorRenderCancel(SceneEditorRenderLatestId(),feedback,sizeof(feedback));return true;}
@@ -379,10 +391,13 @@ void SceneEditorRenderPanelDraw(SDL_Renderer* r) {
     memset(fields,0,sizeof(fields));
     lens_pick=lens_preview=lens_tab=lens_back=lens_mode=lens_default=lens_apply=(SDL_Rect){0};
     shutter_mode=shutter_alignment=shutter_save=shutter_rigid=sampling=gather=exposure=photons=deposition=mode=start=cancel=results_button=close_button=toggle=panel=(SDL_Rect){0};SceneEditorPaneLayout layout;
-    if(!r || !SceneEditorGetPaneLayout(&layout) || (SceneEditorWorkspaceProfileGet()!=SCENE_WORKSPACE_RENDER && !SceneEditorRenderActive())) return;
+    if (!r || !SceneEditorGetPaneLayout(&layout)) return;
+    const bool render_workspace = SceneEditorWorkspaceProfileGet() == SCENE_WORKSPACE_RENDER;
+    SceneEditorPreviewPanelDraw(r, render_workspace ? layout.viewport_rect : (SDL_Rect){0});
+    if (!render_workspace && !SceneEditorRenderActive()) return;
     const char* current=SceneEditorRenderLatestFinalId();
     if(strcmp(current,panel_job_id)) {snprintf(panel_job_id,sizeof(panel_job_id),"%s",current);SceneEditorRenderPanelReleaseFocus();SceneEditorFocusPreviewClose();lens_open=false;draft_options=SceneEditorRenderOptionsGet();if(draft_options.shutter.mode!=EDITOR_SHUTTER_OFF)shutter_for_v3();result_summary[0]=0;result_verified=false;if(SceneEditorRenderActive()) open=true;}
-    toggle=(SDL_Rect){layout.viewport_rect.x+8,layout.viewport_rect.y+8,132,28};SceneEditorSharedUiPanelButton(r,6,128,toggle,"Render frame",open,true);if(!open) return;
+    toggle=(SDL_Rect){layout.viewport_rect.x+8,layout.viewport_rect.y+8,132,28};SceneEditorSharedUiPanelButton(r,6,128,toggle,"Render frame",open && !SceneEditorPreviewPanelOpen(),true);if(!open || (render_workspace && SceneEditorPreviewPanelOpen())) return;
     bool shutter=draft_options.shutter.mode!=EDITOR_SHUTTER_OFF;
     bool held=draft_options.shutter.mode==EDITOR_SHUTTER_HELD_WORLD;
     int extra=shutter || draft_options.deposition ? 64 : 0;

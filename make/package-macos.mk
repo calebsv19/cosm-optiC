@@ -72,6 +72,7 @@ package-desktop: $(SMOOTH_MESH_RUNTIME_COMPILE_TOOL_BIN)
 	@cp "tools/scene_atmosphere_assets.py" "$(PACKAGE_TOOLS_DIR)/scene_atmosphere_assets.py"
 	@cp "tools/vf3d_initial_state_preset_tool.py" "$(PACKAGE_TOOLS_DIR)/vf3d_initial_state_preset_tool.py"
 	@cp "tools/scene_editor_mcp.py" "$(PACKAGE_TOOLS_DIR)/scene_editor_mcp.py"
+	@for helper in $(PACKAGE_ANIMATION_PREVIEW_HELPERS); do cp "tools/$$helper" "$(PACKAGE_TOOLS_DIR)/$$helper" || exit 1; done
 	@for helper in optical_comparison_mcp.py optical_comparison_artifacts.py optical_comparison_recovery.py optical_comparison_renderer_transition.py; do cp "tools/$$helper" "$(PACKAGE_TOOLS_DIR)/$$helper"; done
 	@cp "tools/scene_editor_mcp_catalog.py" "$(PACKAGE_TOOLS_DIR)/scene_editor_mcp_catalog.py"
 	@cp "tools/scene_editor_mcp_reload.py" "$(PACKAGE_TOOLS_DIR)/scene_editor_mcp_reload.py"
@@ -125,6 +126,7 @@ package-desktop-smoke: package-desktop
 	@test -f "$(PACKAGE_TOOLS_DIR)/vf3d_initial_state_preset_tool.py" || (echo "Missing bundled atmosphere preset generator"; exit 1)
 	@for helper in optical_comparison_mcp.py optical_comparison_artifacts.py optical_comparison_recovery.py optical_comparison_renderer_transition.py; do test -f "$(PACKAGE_TOOLS_DIR)/$$helper" || exit 1; done
 	@test -f "$(PACKAGE_TOOLS_DIR)/scene_editor_mcp.py" || (echo "Missing bundled scene MCP bridge"; exit 1)
+	@for helper in $(PACKAGE_ANIMATION_PREVIEW_HELPERS); do test -f "$(PACKAGE_TOOLS_DIR)/$$helper" || exit 1; done
 	@test -f "$(PACKAGE_TOOLS_DIR)/scene_editor_mcp_catalog.py" || (echo "Missing bundled scene MCP catalog"; exit 1)
 	@test -f "$(PACKAGE_TOOLS_DIR)/scene_editor_mcp_reload.py" || (echo "Missing bundled scene MCP reload adapter"; exit 1)
 	@test -f "$(PACKAGE_TOOLS_DIR)/scene_editor_mcp_compat.py" || (echo "Missing bundled scene MCP compatibility adapter"; exit 1)

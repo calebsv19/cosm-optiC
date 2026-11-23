@@ -1,3 +1,4 @@
+#include "scene_editor_animation_preview.h"
 #include "scene_editor_retained_material_save.h"
 #include "editor/scene_editor_runtime_scene_persistence.h"
 #include "editor/scene_editor_atmosphere_preview.h"
@@ -489,6 +490,8 @@ bool SceneEditorDocumentOpenActive(char* diagnostics, size_t diagnostics_size) {
 }
 
 void SceneEditorDocumentClose(void) {
+    SceneEditorPreviewReset();
+    SceneEditorPreviewPanelClose();
     SceneEditorRetainedMaterialBaseline(NULL);
     SceneEditorAtmospherePreviewReset();
     SceneEditorAtmospherePreviewSetEnabled(false);

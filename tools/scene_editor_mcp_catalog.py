@@ -179,11 +179,26 @@ METHODS['render_shutter_start_override']=('render.shutter_start_override','Rende
 METHODS['render_profile_read']=('render.profile_read','Read the saved ordinary V3 profile or its pinned default without rendering or changing the scene.',{})
 METHODS['render_profile_set']=('render.profile_set','Replace the ordinary V3 optical profile through the shared Undo/Redo and Save owner. Opaque surface_path_v1 and explicit legacy_direct_v1 are supported; validation and source ownership are shared with native rendering.',{'profile':{'type':'object'}})
 
+_preview_frame = {'type':'integer','minimum':0,'maximum':1000000000}
+_preview_job = {'job_id':{'type':'string','minLength':32,'maxLength':32}}
+METHODS['preview_plan']=('preview.plan','Plan an inclusive Direct Light range on the saved scene. Poll preview_status for the plan ID and timing.',{
+    'first':_preview_frame,'last':_preview_frame,'step':{'type':'integer','minimum':1},
+    'pins':{'type':'array','items':_preview_frame},'width':{'type':'integer','minimum':16,'maximum':2048},
+    'height':{'type':'integer','minimum':16,'maximum':2048},
+    'ambient':{'description':'RGB ambient fill strength from 0 to 1, or null to inherit scene lighting.','minimum':0,'maximum':1}})
+METHODS['preview_start']=('preview.start','Start the current exact preview plan. Poll preview_status for progress, the operation ID and verified results.',{'plan_id':{'type':'string','minLength':64,'maxLength':64}})
+METHODS['preview_status']=('preview.status','Read current plan timing, progress and accepted or candidate video and receipt paths.',{})
+METHODS['preview_results']=('preview.results','Verify and read a retained preview by job ID. Poll preview_status for the result.',_preview_job)
+METHODS['preview_refresh']=('preview.refresh','Refresh verified results from disk and finish pending preview cleanup after reopening.',{})
+METHODS['preview_cancel']=('preview.cancel','Request cancellation of the active preview render by operation ID.',{'operation_id':{'type':'integer','minimum':1}})
+METHODS['preview_accept']=('preview.accept','Accept a verified candidate by job ID and retire the prior accepted preview.',_preview_job)
+METHODS['preview_discard']=('preview.discard','Discard the current verified candidate by job ID.',_preview_job)
+
 def tool_list():
     result=[]
     for name,(method,description,fields) in METHODS.items():
         properties=dict(fields)
-        if method not in ('sequence.event_planner_read','sequence.event_pick','sequence.event_candidates','sequence.read','sequence.read_section','mesh.read','mesh.import_status','motion_plan.read','follower_orientation.read','path.list','path.read','animation.read','animation.track_read','scene.read','scene.connect','material.list','material.read','material.response_read','object.list','object.read','camera.read','lighting.read','render.read','render.profile_read','render.shutter_read','render.status','render.results'):properties['expected_revision']={'type':'integer','minimum':0}
+        if method not in ('preview.status','sequence.event_planner_read','sequence.event_pick','sequence.event_candidates','sequence.read','sequence.read_section','mesh.read','mesh.import_status','motion_plan.read','follower_orientation.read','path.list','path.read','animation.read','animation.track_read','scene.read','scene.connect','material.list','material.read','material.response_read','object.list','object.read','camera.read','lighting.read','render.read','render.profile_read','render.shutter_read','render.status','render.results'):properties['expected_revision']={'type':'integer','minimum':0}
         result.append({'name':name,'description':description,'inputSchema':{
             'type':'object','properties':properties,'required':list(properties),'additionalProperties':False}})
     return result

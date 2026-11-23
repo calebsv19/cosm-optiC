@@ -1,5 +1,6 @@
 #include "editor/scene_editor_shared_ui.h"
 #include "scene_editor_rigid_panel.h"
+#include "scene_editor_animation_preview.h"
 #include "editor/scene_editor_scene_commands.h"
 #include "editor/scene_editor_render_control.h"
 #include "editor/scene_editor_atmosphere_panel.h"
@@ -61,6 +62,7 @@ static void scene_editor_session_runtime_prepare_frame(SceneEditor* editor) {
     SceneEditorAtmospherePanelBeginFrame();
     (void)SceneEditorAgentControlPoll();
     SceneEditorRenderPoll();
+    SceneEditorPreviewPoll();
     if(!SceneEditorRenderActive()) SceneEditorAtmospherePreviewTick();
     static unsigned long long preview_revision;
     unsigned long long revision=SceneEditorDocumentRevision();

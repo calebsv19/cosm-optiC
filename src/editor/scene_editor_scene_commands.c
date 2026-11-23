@@ -1,4 +1,5 @@
 #define _XOPEN_SOURCE 700
+#include "scene_editor_animation_preview.h"
 #include "editor/scene_editor_scene_commands.h"
 #include "editor/scene_editor_save_as_assets.h"
 #include "editor/scene_editor_document.h"
@@ -45,7 +46,7 @@ static bool publish(const char* path,const char* bytes,bool* directory_synced,ch
 }
 bool SceneEditorSceneCommand(const char* operation,const char* path,unsigned long long revision,char* message,size_t size) {
     if(!SceneEditorDocumentIsOpen() || revision!=SceneEditorDocumentRevision()) return refuse(message,size,"Read the current scene revision before switching.");
-    if(SceneEditorCommandInteractionActive()) return refuse(message,size,"Finish or cancel the active editor operation first.");
+    if(SceneEditorCommandInteractionActive() || SceneEditorPreviewBusy()) return refuse(message,size,"Finish or cancel the active editor operation first.");
     bool opening=!strcmp(operation,"open"),creating=!strcmp(operation,"create"),saving=!strcmp(operation,"save_as");
     if(!opening && !creating && !saving) return refuse(message,size,"Unknown scene lifecycle command.");
     if(!saving && SceneEditorDocumentIsDirty()) return refuse(message,size,"Save the current scene before opening or creating another scene.");

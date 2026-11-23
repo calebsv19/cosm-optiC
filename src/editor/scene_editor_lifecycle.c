@@ -1,4 +1,5 @@
 #include "editor/scene_editor_shared_ui.h"
+#include "scene_editor_animation_preview.h"
 #include "editor/scene_editor_lifecycle.h"
 #include "editor/scene_editor_session_runtime.h"
 #include "editor/scene_editor_chrome_actions.h"
@@ -20,7 +21,7 @@ void SceneEditorLifecycleReset(void) { pending=false; error[0]=0; }
 bool SceneEditorLifecycleClosePending(void) { return pending; }
 void SceneEditorLifecycleRequestClose(SceneEditor* editor, const char* requested_reason) {
     if (!editor || pending) return;
-    if (SceneEditorTransformPanelInteractionActive() ||
+    if (SceneEditorPreviewBusy() || SceneEditorTransformPanelInteractionActive() ||
         MaterialEditorAuthoredTextureBindingPickerActive() ||
         RayTracingDeepRenderDesktopHost_HasActiveWork()) {
         SceneEditorChromeShellSetActionFeedback("Finish or cancel the active edit, import or render before closing",4000);

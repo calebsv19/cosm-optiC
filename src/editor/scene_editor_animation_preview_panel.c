@@ -1,0 +1,281 @@
+#include "scene_editor_animation_preview.h"
+#include "editor/scene_editor_document.h"
+#include "editor/scene_editor_shared_fields.h"
+#include "editor/scene_editor_shared_text.h"
+#include "editor/scene_editor_shared_ui.h"
+#include "editor/scene_editor_timeline.h"
+#include "scene_editor_timeline_commands.h"
+#include "animation/timeline_clock.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum { TOGGLE, IN, OUT, STEP, SET_IN, SET_OUT, PIN, AMBIENT, PLAN, START, CANCEL,
+       OPEN, ACCEPT, DISCARD, CONTROLS, PIN_CAPACITY = 32 };
+static const char *const controls[] = {"preview_toggle", "preview_in", "preview_out", "preview_step",
+    "preview_set_in", "preview_set_out", "preview_pin", "preview_ambient", "preview_plan",
+    "preview_start", "preview_cancel", "preview_open", "preview_accept", "preview_discard"};
+
+static struct {
+    bool open, initialized, ambient;
+    int focus;
+    int64_t span[3], pins[PIN_CAPACITY];
+    size_t count;
+    SDL_Rect box, buttons[CONTROLS];
+    char input[24], fields[3][48], summary[128], detail[128], feedback[512], status[512];
+} ui = {.focus = -1};
+
+static json_object *get(json_object *o, const char *key) { return json_object_object_get(o, key); }
+static const char *word(json_object *o, const char *key) {
+    const char *text = json_object_get_string(get(o, key));
+    return text ? text : "";
+}
+static bool hit(SDL_Rect r, int x, int y) { return SDL_PointInRect(&(SDL_Point){x, y}, &r); }
+
+bool SceneEditorPreviewPanelDraft(void) { return ui.focus >= 0; }
+bool SceneEditorPreviewPanelOpen(void) { return ui.open; }
+
+void SceneEditorPreviewPanelReleaseFocus(void) {
+    if (ui.focus < 0) return;
+    ui.focus = -1;
+    scene_editor_shared_field_end(ui.input);
+    SDL_StopTextInput();
+}
+
+void SceneEditorPreviewPanelClose(void) {
+    SceneEditorPreviewPanelReleaseFocus();
+    memset(&ui, 0, sizeof(ui));
+    ui.focus = -1;
+}
+
+bool SceneEditorPreviewPanelControl(const char *name, SDL_Rect *out) {
+    for (int i = 0; i < CONTROLS; ++i) {
+        if (!strcmp(name, controls[i]) && ui.buttons[i].w > 0) {
+            *out = ui.buttons[i];
+            return true;
+        }
+    }
+    return false;
+}
+
+static void initialize_span(void) {
+    if (ui.initialized) return;
+    const TimelineDocument *doc = SceneEditorTimelineDocumentView(NULL);
+    if (doc) {
+        ui.span[0] = doc->range.start_frame < 0 ? 0 : doc->range.start_frame;
+        if (TimelineRangeEndFrame(doc->range, &ui.span[1]) != TIMELINE_STATUS_OK)
+            ui.span[1] = ui.span[0];
+    }
+    ui.span[2] = 3;
+    ui.initialized = true;
+}
+
+static void set_from_playhead(int control) {
+    TimelineSample sample;
+    if (!SceneEditorTimelineCurrentSample(&sample) || sample.absolute_frame < 0) {
+        snprintf(ui.feedback, sizeof(ui.feedback), "Select a nonnegative authored frame.");
+        return;
+    }
+    if (control != PIN) ui.span[control - SET_IN] = sample.absolute_frame;
+    else {
+        size_t i = 0;
+        while (i < ui.count && ui.pins[i] != sample.absolute_frame) i++;
+        if (i < ui.count) ui.pins[i] = ui.pins[--ui.count];
+        else if (ui.count < PIN_CAPACITY) ui.pins[ui.count++] = sample.absolute_frame;
+        else snprintf(ui.feedback, sizeof(ui.feedback), "Remove an event pin before adding another.");
+    }
+}
+
+static json_object *settings(void) {
+    json_object *params = json_object_new_object(), *pins = json_object_new_array();
+    json_object_object_add(params, "first", json_object_new_int64(ui.span[0]));
+    json_object_object_add(params, "last", json_object_new_int64(ui.span[1]));
+    json_object_object_add(params, "step", json_object_new_int64(ui.span[2]));
+    json_object_object_add(params, "width", json_object_new_int(256));
+    json_object_object_add(params, "height", json_object_new_int(144));
+    json_object_object_add(params, "ambient", ui.ambient ? json_object_new_double(.65) : NULL);
+    for (size_t i = 0; i < ui.count; ++i) json_object_array_add(pins, json_object_new_int64(ui.pins[i]));
+    json_object_object_add(params, "pins", pins);
+    return params;
+}
+
+static bool matches(json_object *plan) {
+    if (!plan ||
+        json_object_get_int64(get(plan, "first")) != ui.span[0] ||
+        json_object_get_int64(get(plan, "last")) != ui.span[1] ||
+        json_object_get_int64(get(plan, "step")) != ui.span[2] ||
+        json_object_get_int(get(plan, "width")) != 256 ||
+        json_object_get_int(get(plan, "height")) != 144 ||
+        (ui.ambient ? json_object_get_double(get(plan, "ambient")) != .65 : get(plan, "ambient") != NULL))
+        return false;
+    json_object *pins = get(plan, "pins");
+    if (json_object_array_length(pins) != ui.count) return false;
+    for (size_t i = 0; i < ui.count; ++i) {
+        size_t j = 0;
+        while (j < ui.count && json_object_get_int64(json_object_array_get_idx(pins, j)) != ui.pins[i])
+            j++;
+        if (j == ui.count) return false;
+    }
+    return true;
+}
+
+static void do_action(int control) {
+    json_object *reply = SceneEditorPreviewRead();
+    json_object *plan = get(reply, "plan"), *review = get(reply, "review");
+    json_object *candidate = get(review, "candidate"), *accepted = get(review, "accepted");
+    json_object *params = control == PLAN ? settings() : json_object_new_object();
+    const char *action = NULL;
+    if (control == PLAN) action = "plan";
+    else if (control == START && matches(plan)) {
+        action = "start";
+        json_object_object_add(params, "plan_id", json_object_new_string(word(plan, "plan_id")));
+    } else if (control == CANCEL) {
+        action = "cancel";
+        json_object_object_add(params, "operation_id", json_object_get(get(reply, "operation_id")));
+    } else if (control == OPEN || control == ACCEPT || control == DISCARD) {
+        action = control == OPEN ? "open" : control == ACCEPT ? "accept" : "discard";
+        const char *job = word(candidate ? candidate : control == OPEN ? accepted : NULL, "job_id");
+        json_object_object_add(params, "job_id", json_object_new_string(job));
+    }
+    if (action) SceneEditorPreviewCommand(action, params, ui.feedback, sizeof(ui.feedback));
+    json_object_put(params);
+    json_object_put(reply);
+}
+
+static bool input(SDL_Event *event) {
+    if (ui.focus < 0) return false;
+    if (scene_editor_shared_field_event(ui.input, sizeof(ui.input), event)) return true;
+    if (event->type == SDL_TEXTINPUT) {
+        if (strspn(event->text.text, "0123456789") == strlen(event->text.text) &&
+            strlen(ui.input) + strlen(event->text.text) < sizeof(ui.input))
+            strcat(ui.input, event->text.text);
+        return true;
+    }
+    if (event->type != SDL_KEYDOWN) return false;
+    if (event->key.keysym.sym == SDLK_RETURN || event->key.keysym.sym == SDLK_KP_ENTER) {
+        char *end;
+        long long value = strtoll(ui.input, &end, 10);
+        if (*ui.input && !*end && value >= (ui.focus == 2) && value <= 1000000000)
+            ui.span[ui.focus] = value;
+        else snprintf(ui.feedback, sizeof(ui.feedback), "Enter a valid whole frame or step.");
+        SceneEditorPreviewPanelReleaseFocus();
+    } else if (event->key.keysym.sym == SDLK_ESCAPE) SceneEditorPreviewPanelReleaseFocus();
+    else if (event->key.keysym.sym == SDLK_BACKSPACE && *ui.input) ui.input[strlen(ui.input)-1] = 0;
+    return true;
+}
+
+bool SceneEditorPreviewPanelEvent(SDL_Event *event) {
+    if (!event) return false;
+    if (ui.open && input(event)) return true;
+    if (event->type != SDL_MOUSEBUTTONDOWN || event->button.button != SDL_BUTTON_LEFT) return false;
+    int x = event->button.x, y = event->button.y;
+    SceneEditorPreviewPanelReleaseFocus();
+    if (hit(ui.buttons[TOGGLE], x, y)) {
+        ui.open = !ui.open;
+        if (ui.open) {
+            initialize_span();
+            if (!SceneEditorPreviewBusy())
+                SceneEditorPreviewCommand("refresh", NULL, ui.feedback, sizeof(ui.feedback));
+        }
+        return true;
+    }
+    if (!ui.open || !hit(ui.box, x, y)) return false;
+    for (int i = IN; i < CONTROLS; ++i) {
+        if (!hit(ui.buttons[i], x, y)) continue;
+        if (SceneEditorPreviewBusy() && i != CANCEL) return true;
+        ui.feedback[0] = 0;
+        if (i >= IN && i <= STEP) {
+            ui.focus = i - IN;
+            snprintf(ui.input, sizeof(ui.input), "%" PRId64, ui.span[ui.focus]);
+            SDL_StartTextInput();
+            scene_editor_shared_field_begin(ui.input, sizeof(ui.input), 1);
+        } else if (i >= SET_IN && i <= PIN) set_from_playhead(i);
+        else if (i == AMBIENT) ui.ambient = !ui.ambient;
+        else do_action(i);
+        return true;
+    }
+    return true;
+}
+
+static double seconds(json_object *ratio) {
+    int denominator = json_object_get_int(get(ratio, "denominator"));
+    return denominator > 0 ? json_object_get_double(get(ratio, "numerator")) / denominator : 0;
+}
+
+void SceneEditorPreviewPanelDraw(SDL_Renderer *r, SDL_Rect viewport) {
+    memset(ui.buttons, 0, sizeof(ui.buttons));
+    ui.box = (SDL_Rect){0};
+    if (viewport.w < 268) return;
+    ui.buttons[TOGGLE] = (SDL_Rect){viewport.x + 148, viewport.y + 8, 116, 28};
+    SceneEditorSharedUiPanelButton(r, 11, 1, ui.buttons[TOGGLE], "Preview range", ui.open, true);
+    if (!ui.open) return;
+    int width = SDL_min(viewport.w - 16, 360);
+    ui.box = (SDL_Rect){viewport.x + 8, viewport.y + 42, width, 226};
+    SDL_SetRenderDrawColor(r, 30, 34, 43, 255);
+    SDL_RenderFillRect(r, &ui.box);
+    int cell = (width - 24) / 3;
+    json_object *reply = SceneEditorPreviewRead();
+    json_object *plan = get(reply, "plan"), *review = get(reply, "review");
+    json_object *candidate = get(review, "candidate"), *accepted = get(review, "accepted");
+    bool busy = SceneEditorPreviewBusy();
+    static const char *const labels[] = {"", "", "", "", "In from playhead", "Out from playhead",
+        "Pin playhead", "Ambient fill", "Plan", "Start", "Cancel", "Open clip", "Accept", "Discard"};
+    for (int i = IN; i < CONTROLS; ++i) {
+        int grid = i - IN;
+        ui.buttons[i] = (SDL_Rect){ui.box.x + 6 + (grid % 3) * (cell + 6),
+                                   ui.box.y + 6 + (grid / 3) * 32, cell, 28};
+        const char *text = labels[i];
+        if (i <= STEP) {
+            const char *name = i == IN ? "In" : i == OUT ? "Out" : "Step";
+            if (ui.focus == grid) snprintf(ui.fields[grid], sizeof(ui.fields[grid]), "%s: %s", name, ui.input);
+            else snprintf(ui.fields[grid], sizeof(ui.fields[grid]), "%s: %" PRId64, name, ui.span[grid]);
+            text = ui.fields[grid];
+        }
+        bool enabled = !busy && (i != START || matches(plan)) &&
+            (i != ACCEPT || (candidate && !SceneEditorDocumentIsDirty() && !json_object_get_boolean(get(candidate, "stale")))) &&
+            (i != DISCARD || candidate) && (i != OPEN || candidate || accepted);
+        if (i == CANCEL) enabled = busy && !strcmp(word(reply, "action"), "render") &&
+            strcmp(word(reply, "state"), "canceling");
+        SceneEditorSharedUiPanelButton(r, 11, 10 + (unsigned)i, ui.buttons[i], text,
+                                      (i == AMBIENT && ui.ambient) || (i <= STEP && ui.focus == grid), enabled);
+        if (!enabled) ui.buttons[i] = (SDL_Rect){0};
+    }
+    if (matches(plan)) {
+        snprintf(ui.summary, sizeof(ui.summary), "%.3f s  •  %.3f fps  •  %d renders",
+                 seconds(get(plan, "duration_s")), seconds(get(plan, "rate")),
+                 json_object_get_int(get(plan, "render_count")));
+        snprintf(ui.detail, sizeof(ui.detail), "256 × 144  •  %zu pins  •  %.2f MB estimated frames",
+                 ui.count, json_object_get_double(get(plan, "estimated_frame_bytes")) / 1000000.0);
+    } else {
+        snprintf(ui.summary, sizeof(ui.summary), "Plan the range to see its duration and cadence.");
+        snprintf(ui.detail, sizeof(ui.detail), "%zu event pins  •  Direct Light", ui.count);
+    }
+    json_object *progress = get(reply, "progress");
+    if (busy && progress && strcmp(word(reply, "state"), "canceling"))
+        snprintf(ui.status, sizeof(ui.status), "Preview %s  %d/%d", word(progress, "phase"),
+                 json_object_get_int(get(progress, "completed")), json_object_get_int(get(progress, "total")));
+    else if (*word(reply, "diagnostic"))
+        snprintf(ui.status, sizeof(ui.status), "%s", word(reply, "diagnostic"));
+    else if (busy) snprintf(ui.status, sizeof(ui.status), "Preview %s…", word(reply, "state"));
+    else if (*ui.feedback && (!strstr(ui.feedback, " started.")))
+        snprintf(ui.status, sizeof(ui.status), "%s", ui.feedback);
+    else if (candidate || accepted)
+        snprintf(ui.status, sizeof(ui.status), "%s  •  %.0f KB kept",
+                 candidate ? "Candidate ready" : "Accepted clip",
+                 json_object_get_double(get(candidate ? candidate : accepted, "bytes")) / 1000);
+    else ui.status[0] = 0;
+    SDL_Color color = {225, 230, 240, 255};
+    scene_editor_shared_label_at(r, ui.summary, ui.box.x+8, ui.box.y+170, color, 12);
+    scene_editor_shared_label_at(r, ui.detail, ui.box.x+8, ui.box.y+188, color, 12);
+    SDL_Rect clip = ui.box, old;
+    bool clipped = SDL_RenderIsClipEnabled(r);
+    SDL_RenderGetClipRect(r, &old);
+    if (!clipped || SDL_IntersectRect(&old, &ui.box, &clip)) {
+        SDL_RenderSetClipRect(r, &clip);
+        scene_editor_shared_label_at(r, ui.status, ui.box.x+8, ui.box.y+206, color, 12);
+        SDL_RenderSetClipRect(r, clipped ? &old : NULL);
+    }
+    json_object_put(reply);
+}
