@@ -830,6 +830,64 @@ The current D2.18 denoise ablation review set is:
 ray_tracing/docs/render_review_sets/disney_v2_d218_denoise_on_off_visual_proof/
 ```
 
+## Local animation motion preview
+
+Use the local Direct Light preview to review framing, camera motion and moving
+objects from a saved authored timeline. It outputs a small MP4 and a JSON
+receipt for review. This mode samples sharp poses with one Direct Light pass.
+Use the Lens and Physical shutter still routes for depth of field and optical
+motion blur.
+
+Build `ray-tracing-render-headless` and point `--cli` to the resulting native
+binary. The review tool uses Python 3.11+, FFmpeg and ffprobe. Use a fresh review
+directory with an existing parent.
+
+```sh
+python3 -B tools/animation_preview.py plan --scene scene.json \
+  --first 1 --last 47 --step 3 --pin 24 > preview-plan.json
+python3 -B tools/animation_preview.py render --plan preview-plan.json \
+  --cli /path/to/ray_tracing_render_headless --review shot-preview
+python3 -B tools/animation_preview.py status --review shot-preview
+python3 -B tools/animation_preview.py accept --review shot-preview --job CANDIDATE_ID
+```
+
+`plan` reports exact rational playback rate and duration, rendered sample count,
+estimated native frame bytes and the frame map. In and Out are inclusive
+absolute authored frame addresses. The image for frame `f` starts at
+`(f - In) / fps` in the clip. The planner adds the last frame, explicit event
+pins, and both sides of any cut inside the range. Each sample holds for its
+declared number of playback frames. The encoder emits every playback slot at
+the authored rate and the verifier checks the full decode and exact timestamps.
+
+The default is 256 × 144, a three-frame sample step and H.264 with `libx264`.
+Set even `--width` and `--height` to match the intended aspect.
+`--ambient 0.65` can supply temporary RGB ambient fill for a spectral-only
+scene. The optional `--encoder mpeg4` is an explicit format choice. Encoder
+admission runs before rendering. The first version supports nonnegative authored frame addresses, inline
+primitives and self-contained authored motion, including authored camera rigs and shot
+edits. External assets and recorded simulation attachments use their own
+delivery paths.
+
+Review directories keep one accepted result and one current candidate. After a
+successful render, each result contains `preview.mp4` and `preview.json`. The
+receipt binds the original saved scene hash, exact plan, selected native frame
+hashes, renderer/configuration identity and verified video. Native frames,
+encoder staging, snapshots and defaults are removed before publication. A new
+verified candidate replaces the previous candidate. Accept replaces the prior
+accepted result. Discard uses the same explicit job-ID guard.
+
+```sh
+python3 -B tools/animation_preview.py discard --review shot-preview --job CANDIDATE_ID
+```
+
+The owner serializes writers and commits the review pointer before retiring
+a replaced result. With no active writer, `status` also finishes interrupted
+cleanup. A scene change marks the clip stale and acceptance requires a fresh
+plan. A rendering or encoding failure leaves the previous review available.
+Status reports retained bytes, and mutations report bytes retired from working
+storage or superseded results. These commands affect only the selected preview
+review directory.
+
 ## Request Schema
 
 The request root must declare:
