@@ -6,6 +6,8 @@ illuminates other objects through V3's surface path. It keeps its ordinary
 opaque reflective material. A native light authored in the scene can coexist
 with the patch.
 
+For a mapped burn grid or a resolved ember, see [thermal snapshots](spectral_thermal_snapshots.md).
+
 ## Saved profile
 
 Place this profile at `extensions.ray_tracing.spectral_transport_v1` in a

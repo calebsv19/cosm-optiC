@@ -23,7 +23,7 @@ typedef struct {
 typedef struct {
     Vec3 direction;
     double distance, pdf, weight, selection_pdf, stratum_pdf;
-    bool valid, delta, thermal;
+    bool valid, delta, thermal, ember;
     int source_index;
 } SourceSample;
 typedef struct {
@@ -48,7 +48,8 @@ struct RuntimeSpectralSurfacePath {
     int mapping[SPECTRAL_PATH_MATERIALS], source_count, native_source_indices[32];
     int emission_primitive;
     RuntimePlane3D emission_plane;
-    double emission_area_m2;
+    double emission_area_m2, growth_burn_area_m2;
+    bool plane_emits, ember_emits;
     double native_normalization;
     int glass_primitive;
     bool volume_caustics;
@@ -58,7 +59,13 @@ struct RuntimeSpectralSurfacePath {
 };
 bool spectral_path_prepare_sources(RuntimeSpectralSurfacePath *, char *, size_t);
 double spectral_path_thermal_pdf(const RuntimeSpectralSurfacePath *, Vec3, double);
-double spectral_path_thermal_radiance(const RuntimeSpectralSurfacePath *, double);
+double spectral_path_thermal_radiance(const RuntimeSpectralSurfacePath *, Vec3, double);
+bool spectral_growth_prepare(RuntimeSpectralSurfacePath *, char *, size_t);
+double spectral_growth_reflectance(const RuntimeSpectralSurfacePath *, Vec3);
+double spectral_ember_intersection(const RuntimeSpectralSurfacePath *, Ray3D, double);
+double spectral_ember_pdf(const RuntimeSpectralSurfacePath *, Vec3, Vec3, double);
+double spectral_ember_radiance(const RuntimeSpectralSurfacePath *, double);
+SourceSample spectral_ember_sample(const RuntimeSpectralSurfacePath *, Vec3, double, PathRandom *);
 const char *spectral_path_source_id(const RuntimeSpectralSurfacePath *, const SourceSample *);
 typedef struct { double ballistic, scattered, distance, conditional_pdf; } SpectralMediumSplit;
 SpectralMediumSplit spectral_medium_split(double sigma_a,double sigma_s,double length,double u);

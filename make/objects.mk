@@ -221,6 +221,7 @@ NATIVE3D_AUDIT_DEPS = \
 	$(BUILD_DIR)/render/runtime_spectral_diffuse.o \
 	$(BUILD_DIR)/render/runtime_spectral_surface_path.o \
 	$(BUILD_DIR)/render/runtime_spectral_surface_path_source.o \
+	$(BUILD_DIR)/render/runtime_spectral_thermal_snapshots.o \
 	$(BUILD_DIR)/render/runtime_spectral_surface_path_sampling.o \
 	$(BUILD_DIR)/render/runtime_spectral_surface_path_audit.o \
 	$(BUILD_DIR)/render/runtime_spectral_surface_path_trace.o \
@@ -708,6 +709,7 @@ TEST_DEPS := \
 	$(BUILD_DIR)/render/runtime_spectral_diffuse.o \
 	$(BUILD_DIR)/render/runtime_spectral_surface_path.o \
 	$(BUILD_DIR)/render/runtime_spectral_surface_path_source.o \
+	$(BUILD_DIR)/render/runtime_spectral_thermal_snapshots.o \
 	$(BUILD_DIR)/render/runtime_spectral_surface_path_sampling.o \
 	$(BUILD_DIR)/render/runtime_spectral_surface_path_audit.o \
 	$(BUILD_DIR)/render/runtime_spectral_surface_path_trace.o \

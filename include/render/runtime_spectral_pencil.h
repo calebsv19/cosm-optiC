@@ -135,6 +135,28 @@ typedef struct {
     char object_id[64];
     double temperature_k, emissivity;
 } RuntimeSpectralSurfaceEmission;
+enum { SPECTRAL_GROWTH_GRID_SIDE = 33 };
+typedef struct {
+    int64_t time_us;
+    char checkpoint_sha256[65];
+} RuntimeSpectralAcceptedSource;
+typedef struct {
+    double fuel, burn, char_fraction, ash, temperature_k;
+} RuntimeSpectralGrowthNode;
+typedef struct {
+    int width, height;
+    Vec3 origin_m;
+    double cell_size_m;
+    RuntimeSpectralAcceptedSource source;
+    RuntimeSpectralGrowthNode nodes[SPECTRAL_GROWTH_GRID_SIDE * SPECTRAL_GROWTH_GRID_SIDE];
+} RuntimeSpectralGrowthSurface;
+typedef struct {
+    char id[64];
+    Vec3 center_m;
+    double radius_m, temperature_k, emissivity;
+    RuntimeSpectralAcceptedSource source;
+    bool airborne, landed, authored_temperature;
+} RuntimeSpectralEmber;
 typedef struct {
     bool enabled, sky;
     int caustic_passes, caustic_photons_per_pass, caustic_seed, caustic_bands;
@@ -151,6 +173,8 @@ typedef struct {
     RuntimeSpectralKnot knots[32];
     RuntimeSpectralPathMaterial materials[SPECTRAL_PATH_MATERIALS];
     RuntimeSpectralSurfaceEmission emission;
+    RuntimeSpectralGrowthSurface growth;
+    RuntimeSpectralEmber ember;
     RuntimeSpectralPathProbeConfig probes[SPECTRAL_PATH_PROBES];
     bool medium;
     Vec3 medium_lo, medium_hi;
@@ -213,7 +237,8 @@ typedef struct {
     unsigned long long glass_reflections, glass_transmissions, glass_tir, replaced_source_hits;
     unsigned long long replaced_volume_source_hits;
     unsigned long long first_interface_splits;
-    double caustic_radius_m, surface_emission_area_m2;
+    double caustic_radius_m, surface_emission_area_m2, growth_burn_area_m2;
+    int thermal_sources;
     unsigned long long thermal_surface_hits;
     unsigned long long pixels;
     int source_count;

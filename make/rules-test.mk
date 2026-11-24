@@ -3637,6 +3637,10 @@ test-headless-spectral-native: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 test-headless-spectral-thermal-surface: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_spectral_thermal_surface.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN)) --output $(BUILD_DIR)/spectral-thermal-proof-$$(date +%s)-$$$$
 
+.PHONY: test-headless-spectral-thermal-snapshots
+test-headless-spectral-thermal-snapshots: $(RAY_TRACING_RENDER_HEADLESS_BIN)
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_spectral_thermal_snapshots.py --cli "$(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))" --output "$(BUILD_DIR)/spectral-thermal-snapshots-$$(date +%s)-$$$$"
+
 .PHONY: test-headless-spectral-thin-lens
 test-headless-spectral-thin-lens: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_spectral_thin_lens.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))

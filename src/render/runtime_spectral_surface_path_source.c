@@ -4,21 +4,33 @@
 #include <string.h>
 
 bool spectral_path_prepare_sources(RuntimeSpectralSurfacePath *state, char *diag, size_t size) {
-    const RuntimeSpectralSurfaceEmission *emission = &state->profile->surface_path.emission;
+    const RuntimeSpectralSurfacePathConfig *profile = &state->profile->surface_path;
+    const RuntimeSpectralSurfaceEmission *emission = &profile->emission;
+    const RuntimeSpectralEmber *ember = &profile->ember;
+    const bool thermal = emission->object_id[0] || ember->id[0];
     const RuntimeScene3D *scene = state->scene;
     state->emission_primitive = -1;
     if (state->profile->surface_path.native_sources) {
         for (int i = 0; i < scene->lightSet.lightCount; ++i) {
             const RuntimeLightSource3D *light = &scene->lightSet.lights[i];
             /* Opt-in thermal scenes use only the sources the author supplied. */
-            if (!light->enabled || (emission->object_id[0] &&
+            if (!light->enabled || (thermal &&
                 light->origin == RUNTIME_LIGHT_SOURCE_3D_ORIGIN_COMPAT_SCENE_LIGHT)) continue;
-            if (emission->object_id[0] && !strcmp(light->id, emission->object_id)) {
-                snprintf(diag, size, "surface_emission_v1: source ID %s is already used by a light",
-                         emission->object_id);
+            if ((emission->object_id[0] && !strcmp(light->id, emission->object_id)) ||
+                (ember->id[0] && !strcmp(light->id, ember->id))) {
+                snprintf(diag, size, "V3 thermal source ID %s is already used by a light", light->id);
                 return false;
             }
             state->native_source_indices[state->source_count++] = i;
+        }
+    }
+    state->ember_emits = ember->airborne && ember->emissivity > 0;
+    if (ember->id[0]) {
+        for (int i = 0; i < scene->primitiveCount; ++i) {
+            if (!strcmp(scene->primitives[i].source.objectId, ember->id)) {
+                snprintf(diag, size, "ember_sphere_v1: ID %s is already used by a scene object", ember->id);
+                return false;
+            }
         }
     }
     if (!emission->object_id[0]) return true;
@@ -43,25 +55,16 @@ bool spectral_path_prepare_sources(RuntimeSpectralSurfacePath *state, char *diag
         state->emission_plane = plane;
         state->emission_area_m2 = plane.width * plane.height * basis_area;
     }
-    if (state->emission_primitive >= 0) return true;
+    if (state->emission_primitive >= 0) return spectral_growth_prepare(state, diag, size);
     snprintf(diag, size, "surface_emission_v1: object %s was not found", emission->object_id);
     return false;
 }
 
-static bool thermal_active(const RuntimeSpectralSurfacePath *state) {
-    return state->emission_primitive >= 0 && state->profile->surface_path.emission.emissivity > 0;
-}
-
-double spectral_path_thermal_radiance(const RuntimeSpectralSurfacePath *state, double nm) {
-    const RuntimeSpectralSurfaceEmission *emission = &state->profile->surface_path.emission;
-    return emission->emissivity * RuntimeSpectral_PlanckRadiancePerNm(nm, emission->temperature_k);
-}
-
 double spectral_path_thermal_pdf(const RuntimeSpectralSurfacePath *state, Vec3 direction, double distance) {
     const double cosine = -vec3_dot(state->emission_plane.normal, direction);
-    if (!thermal_active(state) || !(cosine > 0) || !(distance > 1e-7)) return 0;
+    if (!state->plane_emits || !(cosine > 0) || !(distance > 1e-7)) return 0;
     const double area_pdf = 1 / state->emission_area_m2;
-    const double selection_pdf = 1.0 / (state->source_count + 1);
+    const double selection_pdf = 1.0 / (state->source_count + state->plane_emits + state->ember_emits);
     return selection_pdf * area_pdf * distance * distance / cosine;
 }
 
@@ -69,7 +72,7 @@ static SourceSample sample_thermal(const RuntimeSpectralSurfacePath *state, Vec3
                                    double nm, PathRandom *rng) {
     const RuntimePlane3D *plane = &state->emission_plane;
     SourceSample sample = {.source_index=-1, .thermal=true,
-        .selection_pdf=1.0 / (state->source_count + 1), .stratum_pdf=1};
+        .selection_pdf=1.0 / (state->source_count + state->plane_emits + state->ember_emits), .stratum_pdf=1};
     double u = spectral_path_random(rng), v = spectral_path_random(rng);
     Vec3 target = vec3_add(plane->origin,
         vec3_add(vec3_scale(plane->axisU, (u - .5) * plane->width),
@@ -79,15 +82,17 @@ static SourceSample sample_thermal(const RuntimeSpectralSurfacePath *state, Vec3
     if (!(sample.distance > 1e-7)) return sample;
     sample.direction = vec3_scale(to_target, 1 / sample.distance);
     sample.pdf = spectral_path_thermal_pdf(state, sample.direction, sample.distance);
-    sample.weight = spectral_path_thermal_radiance(state, nm);
+    sample.weight = spectral_path_thermal_radiance(state, target, nm);
     sample.valid = sample.pdf > 0 && sample.weight > 0;
     return sample;
 }
 
 const char *spectral_path_source_id(const RuntimeSpectralSurfacePath *state, const SourceSample *source) {
+    if (source->ember) return state->profile->surface_path.ember.id;
     if (source->thermal) return state->profile->surface_path.emission.object_id;
     if (source->source_index >= 0) return state->scene->lightSet.lights[source->source_index].id;
-    if (state->profile->surface_path.emission.object_id[0]) return "";
+    if (state->profile->surface_path.emission.object_id[0] || state->profile->surface_path.ember.id[0])
+        return "";
     return state->profile->surface_path.sky ? "sky" : "area";
 }
 
@@ -126,10 +131,14 @@ SourceSample spectral_path_sample_source(const RuntimeSpectralSurfacePath *conte
     const RuntimeSpectralSurfacePathConfig *p = &context->profile->surface_path;
     SourceSample s = {.weight=1, .source_index=-1,.selection_pdf=1,.stratum_pdf=1};
     if (p->native_sources) {
-        int choices = context->source_count + thermal_active(context);
+        int choices = context->source_count + context->plane_emits + context->ember_emits;
         if (!choices) return s;
         int index = (int)(spectral_path_random(rng) * choices);
-        if (index == context->source_count) return sample_thermal(context, at, nm, rng);
+        if (index >= context->source_count) {
+            if (index == context->source_count && context->plane_emits)
+                return sample_thermal(context, at, nm, rng);
+            return spectral_ember_sample(context, at, nm, rng);
+        }
         index = context->native_source_indices[index];
         const RuntimeLightSource3D *source = &context->scene->lightSet.lights[index];
         int count = RuntimeIncidentLight3D_SampleCount(source);

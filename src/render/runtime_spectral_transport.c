@@ -63,8 +63,8 @@ bool RuntimeSpectralTransport_Prepare(RuntimeNative3DPreparedFrame *frame,const 
     if(RuntimeSpectralTransport_Route(&saved)==RUNTIME_SPECTRAL_UNRESOLVED)
         RuntimeSpectralSurfacePath_Defaults(&saved);
     RuntimeSpectralTransportRoute selected=RuntimeSpectralTransport_Route(&saved);
-    if (!frame->scene.hasLight && !saved.surface_path.emission.object_id[0]) {
-        snprintf(diag,size,"V3: prepared scene requires a light or a surface_emission_v1 attachment");
+    if (!frame->scene.hasLight && !saved.surface_path.emission.object_id[0] && !saved.surface_path.ember.id[0]) {
+        snprintf(diag,size,"V3: prepared scene requires a light or a thermal emitter attachment");
         return false;
     }
     if(selected==RUNTIME_SPECTRAL_TWO_SURFACE_CALIBRATION || selected==RUNTIME_SPECTRAL_PENCIL_CALIBRATION) {

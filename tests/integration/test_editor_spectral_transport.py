@@ -34,7 +34,7 @@ def close(a, b):
         assert a == b, (a, b)
 
 
-def qualify(root, cli, harness, *, thermal=False):
+def qualify(root, cli, harness, *, thermal=False, thermal_snapshots=None):
     root.mkdir(parents=True)
     shutil.copytree(bench.REPO / 'config', root / 'config')
     (root / 'shaders').symlink_to(bench.REPO /
@@ -50,6 +50,18 @@ def qualify(root, cli, harness, *, thermal=False):
         p['max_depth'] = 2
         p.pop('light')
         p['surface_emission_v1'] = {'object_id': 'ceiling', 'temperature_k': 1800, 'emissivity': .22}
+    if thermal_snapshots:
+        p.update(max_depth=2)
+        p.pop('light')
+        for path in thermal_snapshots:
+            p.update(json.loads(path.read_text()))
+        grid = p['growth_surface_v1']
+        width = (grid['width'] - 1) * grid['cell_size_m']
+        height = (grid['height'] - 1) * grid['cell_size_m']
+        x, y, z = grid['origin_m']
+        scene['objects'].append(bench.plane(grid['object_id'], (x+width/2, y+height/2, z),
+            (1, 0, 0), (0, 1, 0), (0, 0, 1), width, height))
+        p['materials'].append(bench.material(grid['object_id'], .5))
     scene['extensions'] = {'ray_tracing': {'spectral_transport_v1': profile,
         'editor_render_integrator_v1': 'disney_v3_spectral'}}
     (root / 'scene.json').write_text(json.dumps(scene, indent=2))
@@ -83,6 +95,14 @@ def qualify(root, cli, harness, *, thermal=False):
         saved = json.loads((root/'scene.json').read_text())
         assert (saved['extensions']['ray_tracing']['spectral_transport_v1']['surface_path_v1']
                 ['surface_emission_v1']) == p['surface_emission_v1']
+    if thermal_snapshots:
+        assert job['enabled_lights'] == 2
+        assert [s['representation'] for s in report['sources']] == [
+            'growth_grid_thermal_surface', 'resolved_thermal_sphere']
+        saved = json.loads((root/'scene.json').read_text())
+        saved_path = saved['extensions']['ray_tracing']['spectral_transport_v1']['surface_path_v1']
+        for key in ('growth_surface_v1', 'ember_sphere_v1'):
+            assert saved_path[key] == p[key]
     verify(report, Path(job['image_path']))
     verify(summary['spectral_transport'], root/'headless-output/frames/frame_0000.bmp')
     native_export = report['linear_components']
@@ -107,6 +127,9 @@ if __name__ == '__main__':
     parser.add_argument('--cli', required=True, type=Path)
     parser.add_argument('--harness', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--thermal', action='store_true')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--thermal', action='store_true')
+    modes.add_argument('--thermal-snapshots', nargs=2, type=Path, metavar=('GROWTH_JSON', 'EMBER_JSON'))
     args = parser.parse_args()
-    qualify(args.output.resolve(), args.cli.resolve(), args.harness.resolve(), thermal=args.thermal)
+    qualify(args.output.resolve(), args.cli.resolve(), args.harness.resolve(),
+            thermal=args.thermal, thermal_snapshots=args.thermal_snapshots)

@@ -230,6 +230,8 @@ void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *st
     RuntimeSpectralSurfacePathReadout *s=&out->surface_path;
     s->source_count=state->profile->surface_path.native_sources?state->source_count:1;
     s->surface_emission_area_m2=state->emission_area_m2;
+    s->growth_burn_area_m2=state->growth_burn_area_m2;
+    s->thermal_sources=state->plane_emits + state->ember_emits;
     for(int i=0;i<s->source_count;++i) {
         const RuntimeLightSource3D *source=state->profile->surface_path.native_sources?
             &scene->lightSet.lights[state->native_source_indices[i]]:NULL;

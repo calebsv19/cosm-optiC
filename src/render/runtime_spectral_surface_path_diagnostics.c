@@ -130,17 +130,41 @@ static json_object *quality_json(const RuntimeSpectralPencil *profile) {
     return o;
 fail:json_object_put(o);return NULL;
 }
-static json_object *thermal_source_json(const RuntimeSpectralSurfaceEmission *emission, double area) {
+static json_object *thermal_source_json(const RuntimeSpectralSurfacePathConfig *p,
+                                        const RuntimeSpectralSurfacePathReadout *r) {
+    const RuntimeSpectralSurfaceEmission *emission=&p->emission;
+    const RuntimeSpectralGrowthSurface *grid=&p->growth;
     json_object *o=json_object_new_object();if(!o)return NULL;
     S(o,"id",emission->object_id);
-    S(o,"representation","gray_diffuse_thermal_surface");
-    S(o,"provenance","authored_uniform");
+    S(o,"representation",grid->width?"growth_grid_thermal_surface":"gray_diffuse_thermal_surface");
+    S(o,"provenance",grid->width?"authored_optical":"authored_uniform");
     S(o,"spectral_radiance_units","W m^-2 sr^-1 nm^-1");
     S(o,"sidedness","front");
-    N(o,"temperature_k",emission->temperature_k);
+    if (grid->width) {
+        I(o,"width",grid->width);I(o,"height",grid->height);
+        ADD(o,"origin_m",spectral_json_vec(grid->origin_m));N(o,"cell_size_m",grid->cell_size_m);
+        S(o,"sampling","node_centered_clipped_dual_area");
+        I(o,"source_time_us",grid->source.time_us);S(o,"checkpoint_sha256",grid->source.checkpoint_sha256);
+        N(o,"burn_area_m2",r->growth_burn_area_m2);
+    } else {
+        N(o,"temperature_k",emission->temperature_k);
+    }
     N(o,"emissivity",emission->emissivity);
-    N(o,"area_m2",area);
-    B(o,"sampled",emission->emissivity>0);
+    N(o,"area_m2",r->surface_emission_area_m2);
+    B(o,"sampled",emission->emissivity>0 && (!grid->width || r->growth_burn_area_m2>0));
+    return o;
+fail:json_object_put(o);return NULL;
+}
+static json_object *ember_source_json(const RuntimeSpectralEmber *ember) {
+    json_object *o=json_object_new_object();if(!o)return NULL;
+    S(o,"id",ember->id);S(o,"representation","resolved_thermal_sphere");
+    S(o,"spectral_radiance_units","W m^-2 sr^-1 nm^-1");
+    S(o,"provenance",ember->authored_temperature?"authored_optical":"particle_sim");
+    S(o,"lifecycle",ember->airborne?"airborne":ember->landed?"landed":"queued");
+    I(o,"source_time_us",ember->source.time_us);S(o,"checkpoint_sha256",ember->source.checkpoint_sha256);
+    ADD(o,"center_m",spectral_json_vec(ember->center_m));N(o,"radius_m",ember->radius_m);
+    N(o,"temperature_k",ember->temperature_k);N(o,"emissivity",ember->emissivity);
+    B(o,"sampled",ember->airborne && ember->emissivity>0);
     return o;
 fail:json_object_put(o);return NULL;
 }
@@ -161,8 +185,12 @@ static json_object *sources_json(const RuntimeSpectralPencil *profile,const Runt
     }
     const RuntimeSpectralSurfaceEmission *emission=&profile->surface_path.emission;
     if (emission->object_id[0]) {
-        double area=readout?readout->surface_path.surface_emission_area_m2:0;
-        json_object *o=thermal_source_json(emission,area);
+        if (!readout) goto fail;
+        json_object *o=thermal_source_json(&profile->surface_path,&readout->surface_path);
+        if (!o || json_object_array_add(a,o)!=0) {if(o)json_object_put(o);goto fail;}
+    }
+    if (profile->surface_path.ember.id[0]) {
+        json_object *o=ember_source_json(&profile->surface_path.ember);
         if (!o || json_object_array_add(a,o)!=0) {if(o)json_object_put(o);goto fail;}
     }
     return a;
@@ -316,7 +344,7 @@ json_object *RuntimeSpectralSurfacePath_JSON(const RuntimeSpectralPencil *p,cons
     S(o,"path_direction",mapped?"camera_to_light_and_forward_photons":"camera_to_light");
     S(o,"estimator",mapped?(c->medium?"camera_path_MIS_and_disjoint_surface_volume_caustics":
       "camera_path_MIS_and_disjoint_surface_caustics"):
-      c->emission.object_id[0]?"native_incident_NEE_and_thermal_surface_MIS":
+      (c->emission.object_id[0] || c->ember.id[0])?"native_incident_NEE_and_thermal_surface_MIS":
       c->native_sources?"native_incident_NEE_and_camera_continuation":"camera_path_light_BSDF_MIS");
     B(o,"ordinary_indirect",c->max_depth>1);B(o,"elastic_wavelengths",true);B(o,"photon_maps_used",mapped);
     if (glass) ADD(o,"smooth_glass",RuntimeSpectralSurfacePath_GlassReadoutJSON(p,readout));
