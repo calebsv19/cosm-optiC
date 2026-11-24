@@ -130,6 +130,20 @@ static json_object *quality_json(const RuntimeSpectralPencil *profile) {
     return o;
 fail:json_object_put(o);return NULL;
 }
+static json_object *thermal_source_json(const RuntimeSpectralSurfaceEmission *emission, double area) {
+    json_object *o=json_object_new_object();if(!o)return NULL;
+    S(o,"id",emission->object_id);
+    S(o,"representation","gray_diffuse_thermal_surface");
+    S(o,"provenance","authored_uniform");
+    S(o,"spectral_radiance_units","W m^-2 sr^-1 nm^-1");
+    S(o,"sidedness","front");
+    N(o,"temperature_k",emission->temperature_k);
+    N(o,"emissivity",emission->emissivity);
+    N(o,"area_m2",area);
+    B(o,"sampled",emission->emissivity>0);
+    return o;
+fail:json_object_put(o);return NULL;
+}
 static json_object *sources_json(const RuntimeSpectralPencil *profile,const RuntimeScene3D *scene,const RuntimeSpectralReadout *readout) {
     json_object *a=json_object_new_array();if(!a)return NULL;
     int count=profile->surface_path.native_sources ? (scene?RuntimeLightSet3D_EnabledCount(&scene->lightSet):readout?readout->surface_path.source_count:0):1;
@@ -144,6 +158,12 @@ static json_object *sources_json(const RuntimeSpectralPencil *profile,const Runt
            (profile->surface_path.native_sources && (!spectral_json_add(o,"radiometry_mode",json_object_new_string(radiometry==RUNTIME_LIGHT_RADIOMETRY_LAMBERTIAN_RADIANCE?"lambertian_radiance":"legacy_intensity")) ||
                   !spectral_json_add(o,"native_kind",json_object_new_int(kind)))) ||
            json_object_array_add(a,o)!=0) {json_object_put(o);goto fail;}
+    }
+    const RuntimeSpectralSurfaceEmission *emission=&profile->surface_path.emission;
+    if (emission->object_id[0]) {
+        double area=readout?readout->surface_path.surface_emission_area_m2:0;
+        json_object *o=thermal_source_json(emission,area);
+        if (!o || json_object_array_add(a,o)!=0) {if(o)json_object_put(o);goto fail;}
     }
     return a;
 fail:json_object_put(a);return NULL;
@@ -296,6 +316,7 @@ json_object *RuntimeSpectralSurfacePath_JSON(const RuntimeSpectralPencil *p,cons
     S(o,"path_direction",mapped?"camera_to_light_and_forward_photons":"camera_to_light");
     S(o,"estimator",mapped?(c->medium?"camera_path_MIS_and_disjoint_surface_volume_caustics":
       "camera_path_MIS_and_disjoint_surface_caustics"):
+      c->emission.object_id[0]?"native_incident_NEE_and_thermal_surface_MIS":
       c->native_sources?"native_incident_NEE_and_camera_continuation":"camera_path_light_BSDF_MIS");
     B(o,"ordinary_indirect",c->max_depth>1);B(o,"elastic_wavelengths",true);B(o,"photon_maps_used",mapped);
     if (glass) ADD(o,"smooth_glass",RuntimeSpectralSurfacePath_GlassReadoutJSON(p,readout));
@@ -312,6 +333,7 @@ json_object *RuntimeSpectralSurfacePath_JSON(const RuntimeSpectralPencil *p,cons
         ADD(o,"scattering_orders",orders_json(&readout->surface_path));
         ADD(o,"linear_components",export_json(p,&readout->surface_path));
         ADD(o,"termination",termination_json(&readout->surface_path));
+        if(c->emission.object_id[0]) I(o,"thermal_surface_hit_events",readout->surface_path.thermal_surface_hits);
         ADD(o,"nonscattered_indirect",spectral_nonscattered_json(c,&readout->surface_path));
         ADD(o,"volume_light_diagnostics",spectral_volume_diagnostics_json(&readout->surface_path));
         ADD(o,"path_trace",trace_json(p,&readout->surface_path,detailed));

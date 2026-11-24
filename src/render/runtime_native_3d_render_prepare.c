@@ -453,7 +453,8 @@ static bool runtime_native_3d_render_build_live_scene(RuntimeScene3D* scene,
                                                       int frame_index,
                                                       double live_light_x,
                                                       double live_light_y,
-                                                      const RayEvaluatedSceneSnapshot *snapshot) {
+                                                      const RayEvaluatedSceneSnapshot *snapshot,
+                                                      bool deferred_spectral_lighting) {
     RuntimeNative3DPreparedSceneCacheStats* stats =
         runtime_native_3d_prepared_scene_dataflow_stats();
     if (!scene) return false;
@@ -475,7 +476,7 @@ static bool runtime_native_3d_render_build_live_scene(RuntimeScene3D* scene,
     if (((scene->primitiveCount > 0 &&
           scene->triangleMesh.triangleCount > 0) ||
          scene->curveInstanceCount > 0) &&
-        scene->hasLight &&
+        (scene->hasLight || deferred_spectral_lighting) &&
         scene->hasCamera) {
         if (stats->dataflowStatsEnabled) {
             stats->lastPrepareValid = true;
@@ -1198,6 +1199,7 @@ static bool runtime_native_3d_prepare_frame_internal(
     void* mutation_user_data, const RuntimeSpectralPencil *profile) {
     RuntimeNative3DPreparedFrame frame = {0};
     struct timespec caustic_prep_started_at = {0};
+    const bool spectral = animSettings.integratorMode3D == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL;
 
     runtime_native_3d_prepare_frame_set_diag("ok");
     if (!out_frame || width <= 0 || height <= 0) return false;
@@ -1213,7 +1215,7 @@ static bool runtime_native_3d_prepare_frame_internal(
                                                    normalized_t,
                                                    frame_index,
                                                    live_light_x,
-                                                   live_light_y, evaluated_scene)) {
+                                                   live_light_y, evaluated_scene, spectral)) {
         runtime_native_3d_prepare_frame_set_diagf(
             "build_live_scene failed: primitive_count=%d triangle_count=%d has_light=%s has_camera=%s builder=%s",
             frame.scene.primitiveCount,
@@ -1236,7 +1238,7 @@ static bool runtime_native_3d_prepare_frame_internal(
         }
     }
     if (evaluated_scene &&
-        !RuntimeEvaluatedScene3DApply(&frame.scene, evaluated_scene)) {
+        !RuntimeEvaluatedScene3DApplyWithDeferredLighting(&frame.scene, evaluated_scene, spectral)) {
         runtime_native_3d_prepare_frame_set_diag(
             "evaluated scene application failed");
         RuntimeScene3D_Free(&frame.scene);
@@ -1357,7 +1359,7 @@ static bool runtime_native_3d_prepare_frame_internal(
     *out_frame = frame;
     out_frame->traceScene = &out_frame->scene;
     runtime_native_3d_prepare_bind_scene_for_frame(&out_frame->scene, true);
-    if (animSettings.integratorMode3D == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL) {
+    if (spectral) {
         char diag[256]="V3 transport preparation failed";
         bool ok=RuntimeSpectralTransport_Prepare(out_frame,profile,
             animSettings.sceneSource==SCENE_SOURCE_RUNTIME_SCENE?animSettings.runtimeScenePath:NULL,

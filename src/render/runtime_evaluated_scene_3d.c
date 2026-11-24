@@ -37,9 +37,10 @@ static void runtime_evaluated_scene_refresh_enabled_count(
     set->enabledCount = enabled_count;
 }
 
-bool RuntimeEvaluatedScene3DApply(
+bool RuntimeEvaluatedScene3DApplyWithDeferredLighting(
     RuntimeScene3D* copied_scene,
-    const RayEvaluatedSceneSnapshot* snapshot) {
+    const RayEvaluatedSceneSnapshot* snapshot,
+    bool defer_lighting) {
     RuntimeLightSource3D* light = NULL;
     const RuntimeLightSource3D* first_enabled = NULL;
     if (!copied_scene || !snapshot ||
@@ -50,9 +51,11 @@ bool RuntimeEvaluatedScene3DApply(
     light = runtime_evaluated_scene_find_light(&copied_scene->lightSet,
                                                &snapshot->light,
                                                snapshot->source);
-    if (!light) return false;
-    light->position = runtime_evaluated_scene_vec3(snapshot->light.position);
-    if (snapshot->source == RAY_EVALUATED_SCENE_SOURCE_AUTHORED_TIMELINE) {
+    if (!light && (!defer_lighting ||
+        snapshot->source != RAY_EVALUATED_SCENE_SOURCE_LEGACY_PREVIEW_FALLBACK ||
+        RuntimeLightSet3D_EnabledCount(&copied_scene->lightSet)>0)) return false;
+    if (light) light->position = runtime_evaluated_scene_vec3(snapshot->light.position);
+    if (light && snapshot->source == RAY_EVALUATED_SCENE_SOURCE_AUTHORED_TIMELINE) {
         light->enabled = snapshot->light.enabled;
         light->kind = (RuntimeLightSource3DKind)snapshot->light.kind;
         light->origin = (RuntimeLightSource3DOrigin)snapshot->light.origin;
@@ -78,13 +81,14 @@ bool RuntimeEvaluatedScene3DApply(
     if (!first_enabled && copied_scene->lightSet.lightCount > 0) {
         first_enabled = &copied_scene->lightSet.lights[0];
     }
-    if (!first_enabled) return false;
-    copied_scene->light.position = first_enabled->position;
-    copied_scene->light.radius = first_enabled->radius;
-    copied_scene->light.intensity = first_enabled->intensity;
-    copied_scene->light.falloffDistance = first_enabled->falloffDistance;
-    copied_scene->light.falloffMode = first_enabled->falloffMode;
-    copied_scene->hasLight = first_enabled->enabled;
+    if (first_enabled) {
+        copied_scene->light.position = first_enabled->position;
+        copied_scene->light.radius = first_enabled->radius;
+        copied_scene->light.intensity = first_enabled->intensity;
+        copied_scene->light.falloffDistance = first_enabled->falloffDistance;
+        copied_scene->light.falloffMode = first_enabled->falloffMode;
+    }
+    copied_scene->hasLight = first_enabled && first_enabled->enabled;
 
     copied_scene->camera.position =
         runtime_evaluated_scene_vec3(snapshot->camera.position);
@@ -97,5 +101,11 @@ bool RuntimeEvaluatedScene3DApply(
     copied_scene->camera.zoom = snapshot->camera.zoom;
     copied_scene->camera.fovYDegrees = snapshot->camera.fov_y_degrees;
     copied_scene->hasCamera = snapshot->camera.valid;
-    return copied_scene->hasLight && copied_scene->hasCamera;
+    return (copied_scene->hasLight || defer_lighting) && copied_scene->hasCamera;
+}
+
+bool RuntimeEvaluatedScene3DApply(
+    RuntimeScene3D* copied_scene,
+    const RayEvaluatedSceneSnapshot* snapshot) {
+    return RuntimeEvaluatedScene3DApplyWithDeferredLighting(copied_scene, snapshot, false);
 }

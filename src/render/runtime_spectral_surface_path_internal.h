@@ -23,7 +23,7 @@ typedef struct {
 typedef struct {
     Vec3 direction;
     double distance, pdf, weight, selection_pdf, stratum_pdf;
-    bool valid, delta;
+    bool valid, delta, thermal;
     int source_index;
 } SourceSample;
 typedef struct {
@@ -45,7 +45,10 @@ struct RuntimeSpectralSurfacePath {
     const RuntimeSpectralPencil *profile;
     const RuntimeScene3D *scene;
     RuntimeSpectralProfile *spectrum;
-    int mapping[SPECTRAL_PATH_MATERIALS], source_count;
+    int mapping[SPECTRAL_PATH_MATERIALS], source_count, native_source_indices[32];
+    int emission_primitive;
+    RuntimePlane3D emission_plane;
+    double emission_area_m2;
     double native_normalization;
     int glass_primitive;
     bool volume_caustics;
@@ -53,6 +56,10 @@ struct RuntimeSpectralSurfacePath {
     RuntimeSpectralSurfaceMap *caustic_map;
     RuntimeSpectralMapStats caustic_stats;
 };
+bool spectral_path_prepare_sources(RuntimeSpectralSurfacePath *, char *, size_t);
+double spectral_path_thermal_pdf(const RuntimeSpectralSurfacePath *, Vec3, double);
+double spectral_path_thermal_radiance(const RuntimeSpectralSurfacePath *, double);
+const char *spectral_path_source_id(const RuntimeSpectralSurfacePath *, const SourceSample *);
 typedef struct { double ballistic, scattered, distance, conditional_pdf; } SpectralMediumSplit;
 SpectralMediumSplit spectral_medium_split(double sigma_a,double sigma_s,double length,double u);
 void spectral_nonscattered_add(PathSignal *,double,int,int,bool,int,int);

@@ -110,7 +110,7 @@ static bool surface_path_parse(json_object *s, int width, int height,
         strcmp(json_object_get_string(quality), "surface_path_v1") ||
         json_object_get_string_len(quality) != (int)sizeof("surface_path_v1") - 1)) return false;
     if (!ONLY(s, "surface_path_v1", "exposure", "display_transform", "quality_profile") ||
-        !ONLY(q, "samples", "max_depth", "seed", "light", "materials", "probes", "medium", "output_component", "path_trace", "caustics", "linear_components", "camera_sampler", "sample_audit", "medium_sampling", "continuation_roulette", "volume_direction_sampling", "camera_lens") ||
+        !ONLY(q, "samples", "max_depth", "seed", "light", "materials", "probes", "medium", "output_component", "path_trace", "caustics", "linear_components", "camera_sampler", "sample_audit", "medium_sampling", "continuation_roulette", "volume_direction_sampling", "camera_lens", "surface_emission_v1") ||
         !surface_lens_parse(q, p) ||
         !surface_volume_direction_choice(q,p) ||
         !surface_sampling_choice(q,"continuation_roulette","throughput","fog_survival",&p->fog_survival) ||
@@ -280,6 +280,15 @@ static bool surface_path_parse(json_object *s, int width, int height,
     }
     if (!surface_caustics_parse(q, out) || (p->output_component >= 4 && !out->glass_id[0]) ||
         (p->output_component == 6 && !p->medium)) return false;
+    json_object *emission = NULL;
+    if (json_object_object_get_ex(q, "surface_emission_v1", &emission) &&
+        (!p->native_sources || p->medium || out->glass_id[0] ||
+         !ONLY(emission, "object_id", "temperature_k", "emissivity") ||
+         !object_id(emission, "object_id", p->emission.object_id) ||
+         !number(json_object_object_get(emission, "temperature_k"), 250, 4000,
+                 &p->emission.temperature_k) ||
+         !number(json_object_object_get(emission, "emissivity"), 0, 1,
+                 &p->emission.emissivity))) return false;
     p->enabled = true;
     return true;
 }

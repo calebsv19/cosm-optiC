@@ -2,6 +2,15 @@
 #include <math.h>
 #include <string.h>
 
+/* SI Planck constants expressed for a vacuum wavelength supplied in nm.
+ * Return W / (m^2 sr nm). The lamp helper below retains its own normalization. */
+double RuntimeSpectral_PlanckRadiancePerNm(double vacuum_nm, double temperature_k) {
+    const double h = 6.62607015e-34, c = 299792458.0, k = 1.380649e-23;
+    const double wavelength_m = vacuum_nm * 1e-9;
+    return 1e-9 * (2 * h * c * c) /
+        (pow(wavelength_m, 5) * expm1(h * c / (wavelength_m * k * temperature_k)));
+}
+
 /* Request parser validates the bounded model before this one-time preparation. */
 bool RuntimeSpectralLamp_PrepareModel(RuntimeSpectralLamp *lamp, double watts, double temperature,
                                       int peaks, const double center[4], const double sigma[4],

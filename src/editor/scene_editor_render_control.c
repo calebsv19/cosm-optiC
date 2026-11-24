@@ -401,6 +401,8 @@ bool SceneEditorRenderStart(const char* id,const SceneEditorRenderOptions* o,uns
         render.adaptiveGather=spectral->stats.adaptive_scattered;
         render.expandedDeposits=spectral->stats.expanded_deposits;
         render.enabled_lights=spectral->profile.surface_path.enabled?render.transport.readout.surface_path.source_count:spectral->profile.map.source_count;
+        if (spectral->profile.surface_path.emission.object_id[0] &&
+            spectral->profile.surface_path.emission.emissivity > 0) ++render.enabled_lights;
         for (int i=0;i<spectral->stats.band_count;++i) render.scatterEvents+=spectral->stats.bands[i].collisions;
         snprintf(render.volumeFrameSHA,sizeof(render.volumeFrameSHA),"%s",spectral->stats.volume_frame_sha);
         render.volume_enabled=render.volume_attached=spectral->profile.surface_path.enabled?spectral->profile.surface_path.medium:spectral->profile.volume.kind!=SPECTRAL_VOLUME_NONE;

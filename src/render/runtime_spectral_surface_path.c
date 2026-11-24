@@ -218,19 +218,21 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
     if(!state) {snprintf(diag,size,"surface_path_v1: cannot allocate frame transport");return NULL;}
     state->profile=profile;state->scene=scene;
     if(!supported(profile,scene,state->mapping,&state->glass_primitive,diag,size)) {free(state);return NULL;}
-    state->source_count=RuntimeLightSet3D_EnabledCount(&scene->lightSet);
+    if(!spectral_path_prepare_sources(state,diag,size)) {free(state);return NULL;}
     state->spectrum=RuntimeSpectral_Prepare(p->knots,p->knot_count,p->lines,p->line_count);
     if(!state->spectrum) {snprintf(diag,size,"surface_path_v1: invalid spectrum or unrepresentable CDF mass");free(state);return NULL;}
     if (!setup_caustics(state,diag,size)) {RuntimeSpectralSurfacePath_Free(state);return NULL;}
     for(int i=380;i<780;++i)state->native_normalization+=RuntimeSpectral_CIE1931(i+.5).y;
     return state;
 }
-void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *state,RuntimeSpectralReadout *out) {
+void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *state,
+    const RuntimeScene3D *scene,RuntimeSpectralReadout *out) {
     RuntimeSpectralSurfacePathReadout *s=&out->surface_path;
     s->source_count=state->profile->surface_path.native_sources?state->source_count:1;
+    s->surface_emission_area_m2=state->emission_area_m2;
     for(int i=0;i<s->source_count;++i) {
         const RuntimeLightSource3D *source=state->profile->surface_path.native_sources?
-            RuntimeLightSet3D_GetEnabled(&state->scene->lightSet,i):NULL;
+            &scene->lightSet.lights[state->native_source_indices[i]]:NULL;
         snprintf(s->sources[i].id,sizeof(s->sources[i].id),"%s",source?source->id:state->profile->surface_path.sky?"sky":"area");
         s->sources[i].kind=source?source->kind:-1;s->sources[i].radiometry=source?source->radiometryMode:-1;
     }
@@ -360,7 +362,7 @@ bool RuntimeSpectralSurfacePath_Render(RuntimeSpectralSurfacePath *state,
      * borrowed scene before either metadata or traversal reads it. */
     state->scene=frame->traceScene?frame->traceScene:&frame->scene;
     out->surface_path=(RuntimeSpectralSurfacePathReadout){0};
-    RuntimeSpectralSurfacePath_GetMetadata(state,out);
+    RuntimeSpectralSurfacePath_GetMetadata(state,state->scene,out);
     if(state->component_path[0]) {
         state->component_writer=spectral_components_begin(state->component_path,frame->width,frame->height);
         if(!state->component_writer) {snprintf(diag,size,"surface_path_v1: cannot open linear component output");return false;}
@@ -390,7 +392,7 @@ bool RuntimeSpectralSurfacePath_Run(const RuntimeSpectralPencil *profile,
     const RuntimeScene3D *scene=frame->traceScene?frame->traceScene:&frame->scene;
     RuntimeSpectralSurfacePath *state=RuntimeSpectralSurfacePath_Create(profile,scene,frame->width,frame->height,diag,size);
     if(!state)return false;
-    RuntimeSpectralSurfacePath_GetMetadata(state,out);
+    RuntimeSpectralSurfacePath_GetMetadata(state,state->scene,out);
     bool ok=!frame->physicalAtmosphere && (!pixels || RuntimeSpectralSurfacePath_Render(state,frame,pixels,out,NULL,NULL,NULL,diag,size));
     if(frame->physicalAtmosphere)snprintf(diag,size,"surface_path_v1: physical atmosphere is not qualified");
     RuntimeSpectralSurfacePath_Free(state);return ok;

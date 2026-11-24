@@ -98,7 +98,11 @@ exterior fog box. Its ordinary V3 render builds the surface caustic map by
 default and reports the first-scatter volume contribution, map ownership and
 subsequent matte bounce separately. See the [smooth glass profile](spectral_surface_path.md#smooth-glass-and-surface-caustics).
 
-Other transmission models, emissive materials, microdetail normals, curves,
+Ordinary opaque vacuum scenes can opt into one [gray thermal plane](spectral_thermal_surface.md)
+bound to a saved object ID. The plane emits on front-facing hits and can
+illuminate other surfaces through the same V3 path.
+
+Other transmission models, legacy emissive materials, microdetail normals, curves,
 generic volumes/atmosphere, unsupported emitter adapters, nested media,
 checkpoint/resume and temporal accumulation refuse admission. Ordinary native
 sources support point/sphere-proxy and rectangular incident sampling. Explicit

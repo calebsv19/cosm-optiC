@@ -74,8 +74,12 @@ static void v3_transport_acceptance(SceneEditor *editor,bool reopen) {
     assert(json_object_get_double(json_object_array_get_idx(authoring_t1_member(components,"total"),1))>0);
     assert(animSettings.integratorMode3D==before.integratorMode3D && animSettings.deepRenderMode==before.deepRenderMode);
     json_object_object_add(expected,"v3-final",job);
+    bool thermal=json_object_object_get_ex(authoring_t1_member(original,"surface_path_v1"),
+                                           "surface_emission_v1",NULL);
+    /* Keep one strip within the UI polling budget in a debug thermal render. */
     SceneEditorRenderOptions options={.width=64,.height=48,.temporal_frames=1,
-        .integrator=RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL,.spectral_camera_samples=8192};
+        .integrator=RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL,
+        .spectral_camera_samples=thermal?2048:8192};
     assert(SceneEditorRenderStart("v3-cancel",&options,SceneEditorDocumentRevision(),message,sizeof(message)));
     /* Cancellation after at least one committed strip proves in-flight polling. */
     bool progress=false;

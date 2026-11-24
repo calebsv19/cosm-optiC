@@ -132,6 +132,10 @@ typedef struct {
     int x, y;
 } RuntimeSpectralPathProbeConfig;
 typedef struct {
+    char object_id[64];
+    double temperature_k, emissivity;
+} RuntimeSpectralSurfaceEmission;
+typedef struct {
     bool enabled, sky;
     int caustic_passes, caustic_photons_per_pass, caustic_seed, caustic_bands;
     double caustic_absorption;
@@ -146,6 +150,7 @@ typedef struct {
     RuntimeSpectralLine lines[16];
     RuntimeSpectralKnot knots[32];
     RuntimeSpectralPathMaterial materials[SPECTRAL_PATH_MATERIALS];
+    RuntimeSpectralSurfaceEmission emission;
     RuntimeSpectralPathProbeConfig probes[SPECTRAL_PATH_PROBES];
     bool medium;
     Vec3 medium_lo, medium_hi;
@@ -208,7 +213,8 @@ typedef struct {
     unsigned long long glass_reflections, glass_transmissions, glass_tir, replaced_source_hits;
     unsigned long long replaced_volume_source_hits;
     unsigned long long first_interface_splits;
-    double caustic_radius_m;
+    double caustic_radius_m, surface_emission_area_m2;
+    unsigned long long thermal_surface_hits;
     unsigned long long pixels;
     int source_count;
     struct {char id[64];int kind,radiometry;} sources[32];
@@ -303,6 +309,7 @@ typedef struct {
     RuntimeSpectralPathReadout camera[RUNTIME_SPECTRAL_PENCIL_MAX_LINES];
     double ior[RUNTIME_SPECTRAL_PENCIL_MAX_LINES];
 } RuntimeSpectralReadout;
+double RuntimeSpectral_PlanckRadiancePerNm(double vacuum_nm, double temperature_k);
 bool RuntimeSpectralLamp_PrepareModel(RuntimeSpectralLamp *lamp, double watts, double temperature,
                                       int peaks, const double center[4], const double sigma[4],
                                       const double weight[4]);

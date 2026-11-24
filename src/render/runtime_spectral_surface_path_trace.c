@@ -282,7 +282,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             int blocked=-1;
             double shadow_minimum=context->glass_primitive>=0 ? boundary_epsilon(position) : 1e-7;
             bool visible=source_visible(scene,position,&light,shadow_minimum,&blocked);
-            const char *light_id=light.source_index>=0 ? RuntimeLightSet3D_GetEnabled(&scene->lightSet,light.source_index)->id : p->sky?"sky":"area";
+            const char *light_id=spectral_path_source_id(context,&light);
             RuntimeSpectralPathEvent *e=spectral_path_event(trace,"light_sample",light_id,visible?"visible":light.valid?"occluded":"zero_source",position,light.direction,nm,beta,beta,depth,volume_events);
             if(e) {
                 e->integrated_light=light.delta;e->distant_source=!isfinite(light.distance);
@@ -355,6 +355,23 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             const char *id=scene->primitives[hit.primitiveIndex].source.objectId;
             Vec3 normal=HitInfo3D_BoundaryNormal(&hit),view=vec3_scale(ray.direction,-1);
             bool front=vec3_dot(normal,view)>0;
+            if (front && hit.primitiveIndex==context->emission_primitive && p->emission.emissivity>0) {
+                double pdf=spectral_path_thermal_pdf(context,ray.direction,hit.t);
+                double weight=event==0 || delta_tail ? 1 : mis_weight(previous_pdf,pdf);
+                double radiance=spectral_path_thermal_radiance(context,nm);
+                double value=beta*radiance*weight;
+                spectral_nonscattered_add(&signal,value,previous_depth,volume_events,after_diffuse,gr,gt);
+                add_signal(&signal,value,previous_depth,volume_events);
+                ++stats->thermal_surface_hits;
+                RuntimeSpectralPathEvent *emitted=spectral_path_event(trace,"surface_emission",id,
+                    "thermal_surface_hit",hit.position,ray.direction,nm,beta,beta,depth,volume_events);
+                if (emitted) {
+                    emitted->bsdf_pdf=previous_pdf;emitted->light_pdf=pdf;emitted->mis_weight=weight;
+                    emitted->source_weight=radiance;emitted->contribution=value;
+                    snprintf(emitted->component,sizeof(emitted->component),"%s",
+                             previous_depth?"surface_indirect":"direct");
+                }
+            }
             if(!front) {
                 if(!material.two_sided) {
                     ++stats->absorbed;++stats->backface;
@@ -409,7 +426,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             SourceSample light=spectral_path_sample_source(context,position,nm,rng);
             int blocked=-1;
             bool visible=source_visible(scene,position,&light,1e-7,&blocked);
-            const char *light_id=light.source_index>=0 ? RuntimeLightSet3D_GetEnabled(&scene->lightSet,light.source_index)->id : p->sky?"sky":"area";
+            const char *light_id=spectral_path_source_id(context,&light);
             RuntimeSpectralPathEvent *e=spectral_path_event(trace,"light_sample",light_id,visible?"visible":light.valid?"occluded":"zero_source",position,light.direction,nm,beta,beta,depth,volume_events);
             if(e) {
                 e->normal=normal;

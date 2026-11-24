@@ -34,7 +34,7 @@ def close(a, b):
         assert a == b, (a, b)
 
 
-def qualify(root, cli, harness):
+def qualify(root, cli, harness, *, thermal=False):
     root.mkdir(parents=True)
     shutil.copytree(bench.REPO / 'config', root / 'config')
     (root / 'shaders').symlink_to(bench.REPO /
@@ -46,6 +46,10 @@ def qualify(root, cli, harness):
     p = profile['surface_path_v1']
     p.update(samples=16, max_depth=4, probes=[], path_trace={'x': 16, 'y': 12, 'sample': 0})
     p['materials'] = p['materials'][:6]
+    if thermal:
+        p['max_depth'] = 2
+        p.pop('light')
+        p['surface_emission_v1'] = {'object_id': 'ceiling', 'temperature_k': 1800, 'emissivity': .22}
     scene['extensions'] = {'ray_tracing': {'spectral_transport_v1': profile,
         'editor_render_integrator_v1': 'disney_v3_spectral'}}
     (root / 'scene.json').write_text(json.dumps(scene, indent=2))
@@ -72,6 +76,13 @@ def qualify(root, cli, harness):
     a, b = bmp_rgba(Path(job['image_path'])), bmp_rgba(root / 'headless-output/frames/frame_0000.bmp')
     assert a == b
     assert report['film_components_xyz']['surface_indirect'][1] > 0
+    if thermal:
+        assert job['enabled_lights'] == 1
+        assert [source['id'] for source in report['sources']] == ['ceiling']
+        assert report['sources'][0]['representation'] == 'gray_diffuse_thermal_surface'
+        saved = json.loads((root/'scene.json').read_text())
+        assert (saved['extensions']['ray_tracing']['spectral_transport_v1']['surface_path_v1']
+                ['surface_emission_v1']) == p['surface_emission_v1']
     verify(report, Path(job['image_path']))
     verify(summary['spectral_transport'], root/'headless-output/frames/frame_0000.bmp')
     native_export = report['linear_components']
@@ -96,5 +107,6 @@ if __name__ == '__main__':
     parser.add_argument('--cli', required=True, type=Path)
     parser.add_argument('--harness', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--thermal', action='store_true')
     args = parser.parse_args()
-    qualify(args.output.resolve(), args.cli.resolve(), args.harness.resolve())
+    qualify(args.output.resolve(), args.cli.resolve(), args.harness.resolve(), thermal=args.thermal)
