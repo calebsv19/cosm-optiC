@@ -82,3 +82,74 @@ static void animation_preview_range_acceptance(SceneEditor *editor, const char *
     assert(SceneEditorDocumentRevision() == revision && !SceneEditorDocumentIsDirty() && !*SceneEditorRenderLatestFinalId());
     fprintf(stderr, "Preview Range compact UI and shared MCP, cancel, accept, discard, final isolation: PASS\n");
 }
+
+static void animation_optical_preview_acceptance(SceneEditor *editor, const char *scene, bool reopen) {
+    SceneEditorWorkspaceProfileSelect(editor, SCENE_WORKSPACE_RENDER);
+    SDL_SetWindowSize(editor->window, 1024, 640);
+    for (int i = 0; i < 3; ++i) { SDL_Delay(40); SceneEditorSessionRuntimeRender(editor); }
+    unsigned long long revision = SceneEditorDocumentRevision();
+    render_mcp_control(editor, "preview_toggle");
+    json_object *status = wait_animation_preview(editor, "completed");
+    if (reopen) {
+        json_object *review = json_object_object_get(status, "review");
+        assert(json_object_object_get(review, "accepted"));
+        json_object_put(status);
+        render_mcp_control(editor, "preview_optics");
+        status = wait_animation_preview(editor, "completed");
+        json_object *optical = json_object_object_get(status, "optical_review");
+        assert(json_object_object_get(optical, "accepted") && !json_object_object_get(optical, "candidate"));
+        SDL_Rect rect;
+        assert(SceneEditorRenderPanelControl("preview_open", &rect));
+        json_object_put(status);
+        fprintf(stderr, "Optical preview separate accepted reviews on native reopen: PASS\n");
+        return;
+    }
+    json_object_put(status);
+    assert(SceneEditorTimelineSeek(10));
+    render_mcp_control(editor, "preview_set_in");
+    assert(SceneEditorTimelineSeek(38));
+    render_mcp_control(editor, "preview_set_out");
+    for (int frame = 12; frame <= 36; frame += 12) {
+        assert(SceneEditorTimelineSeek(frame));
+        render_mcp_control(editor, "preview_pin");
+    }
+    render_mcp_control(editor, "preview_plan");
+    json_object_put(wait_animation_preview(editor, "completed"));
+    render_mcp_control(editor, "preview_start");
+    status = wait_animation_preview(editor, "completed");
+    json_object *motion = json_object_object_get(json_object_object_get(status, "review"), "candidate");
+    assert(motion && json_object_to_file("optical-preview-motion.json", motion) == 0);
+    json_object_put(status);
+    render_mcp_control(editor, "preview_accept");
+    json_object_put(wait_animation_preview(editor, "completed"));
+    render_mcp_control(editor, "preview_optics");
+    json_object_put(wait_animation_preview(editor, "completed"));
+    render_mcp_control(editor, "preview_start");
+    status = wait_animation_preview(editor, "completed");
+    json_object *candidate = json_object_object_get(json_object_object_get(status, "optical_review"), "candidate");
+    assert(candidate && json_object_array_length(json_object_object_get(candidate, "frames")) == 3);
+    assert(json_object_to_file("optical-preview-ui.json", candidate) == 0);
+    json_object_put(status);
+    capture(editor, "optical-preview-compact.ppm");
+    render_mcp_control(editor, "preview_accept");
+    json_object_put(wait_animation_preview(editor, "completed"));
+
+    const char *script = getenv("OPTIC_PREVIEW_MCP_TEST");
+    assert(script);
+    char *const args[] = {"python3", "-B", (char *)script, (char *)scene, "--optics", NULL};
+    pid_t child;
+    assert(!posix_spawnp(&child, "python3", NULL, NULL, args, environ));
+    int result = 0;
+    bool finished = false;
+    Uint64 deadline = SDL_GetTicks64() + 90000;
+    while (SDL_GetTicks64() < deadline) {
+        SceneEditorAgentControlPoll();
+        SceneEditorSessionRuntimeRender(editor);
+        if (waitpid(child, &result, WNOHANG) == child) { finished = true; break; }
+        SDL_Delay(10);
+    }
+    if (!finished) { kill(child, SIGTERM); waitpid(child, &result, 0); }
+    assert(finished && WIFEXITED(result) && WEXITSTATUS(result) == 0);
+    assert(SceneEditorDocumentRevision() == revision && !SceneEditorDocumentIsDirty() && !*SceneEditorRenderLatestFinalId());
+    fprintf(stderr, "Optical preview compact UI, matched pins, separate acceptance and MCP refinement: PASS\n");
+}

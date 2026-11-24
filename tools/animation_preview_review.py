@@ -15,10 +15,10 @@ SCHEMA = "optic_animation_preview_review_v1"
 SLOTS = ("accepted", "candidate", "working", "retiring")
 
 
-def read_state(root):
+def read_state(root, schema=SCHEMA):
     state = read_json(root / "review.json")
     require(type(state) is dict and set(state) == {"schema", *SLOTS} and
-            state["schema"] == SCHEMA, "invalid preview review")
+            state["schema"] == schema, "invalid preview review or different review kind")
     ids = [state[slot] for slot in SLOTS if state[slot] is not None]
     require(all(type(job) is str and re.fullmatch(r"[0-9a-f]{32}", job) for job in ids) and
             len(ids) == len(set(ids)), "invalid preview job identity")
@@ -87,7 +87,7 @@ def change(root, state, **slots):
 
 
 @contextmanager
-def review_lock(root, *, create=False):
+def review_lock(root, *, create=False, schema=SCHEMA):
     require(not root.is_symlink(), "preview review root is a symlink")
     created = False
     if create:
@@ -113,8 +113,8 @@ def review_lock(root, *, create=False):
         except BlockingIOError as exc:
             raise ValueError("preview review has an active writer") from exc
         if created:
-            write_state(root, {"schema": SCHEMA, **dict.fromkeys(SLOTS)})
-        state, reclaimed = recover(root, read_state(root))
+            write_state(root, {"schema": schema, **dict.fromkeys(SLOTS)})
+        state, reclaimed = recover(root, read_state(root, schema))
         yield state, reclaimed, fd
     finally:
         os.close(fd)

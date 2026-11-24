@@ -194,6 +194,23 @@ METHODS['preview_cancel']=('preview.cancel','Request cancellation of the active 
 METHODS['preview_accept']=('preview.accept','Accept a verified candidate by job ID and retire the prior accepted preview.',_preview_job)
 METHODS['preview_discard']=('preview.discard','Discard the current verified candidate by job ID.',_preview_job)
 
+_preview_optical_settings = {
+    'frame':{'type':'integer','minimum':-1,'maximum':1000000000},
+    'mode':{'enum':['off','physical','both']},
+    'quality':{'enum':['quick','fine']},
+    'duration':{'type':'string','maxLength':45},
+    'alignment':{'enum':['saved','center','open']},
+    'crop':{'type':'array','items':{'type':'integer','minimum':0},'minItems':4,'maxItems':4},
+}
+METHODS['preview_optics_start']=('preview.optics_start','Render selected marked frames using the saved lens. A frame of -1 selects all marks. Empty duration inherits the saved shutter. Poll preview_status.',{
+    'plan_id':{'type':'string','minLength':64,'maxLength':64},
+    'options':{'type':'object','properties':_preview_optical_settings,
+               'required':['frame','mode','quality','duration','alignment'],'additionalProperties':False}})
+METHODS['preview_optics_results']=('preview.optics_results','Verify a retained optical comparison by job ID. Poll preview_status.',_preview_job)
+METHODS['preview_optics_refresh']=('preview.optics_refresh','Refresh the separate saved optical review and recover pending cleanup.',{})
+METHODS['preview_optics_accept']=('preview.optics_accept','Accept a verified optical comparison independently of the motion clip.',_preview_job)
+METHODS['preview_optics_discard']=('preview.optics_discard','Discard an optical candidate without changing the motion clip.',_preview_job)
+
 def tool_list():
     result=[]
     for name,(method,description,fields) in METHODS.items():

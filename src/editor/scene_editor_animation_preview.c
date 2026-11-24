@@ -27,10 +27,10 @@ static struct {
     PreviewAction action;
     unsigned long long operation, plan_revision, requested_revision;
     uint64_t next_progress;
-    bool cancel_pending;
+    bool cancel_pending, optics;
     char work[PATH_MAX], diagnostic[512], plan_id[65], open_job[33];
     const char *state;
-    json_object *plan, *review, *progress, *result;
+    json_object *plan, *review, *optics_review, *progress, *result;
 } preview;
 
 static json_object *get(json_object *object, const char *key) {
@@ -95,7 +95,7 @@ static int spawn_helper(char *script, char *request, const char *output, const c
     return error;
 }
 
-static bool launch(PreviewAction action, json_object *request, char *message, size_t size) {
+static bool launch(PreviewAction action, bool optics, json_object *request, char *message, size_t size) {
     char script[PATH_MAX], input[PATH_MAX], output[PATH_MAX], error_path[PATH_MAX];
     if (!helper_path(script))
         return fail(message, size, "Preview helper is missing from this optiC build.");
@@ -118,6 +118,7 @@ static bool launch(PreviewAction action, json_object *request, char *message, si
         return false;
     }
     preview.action = action;
+    preview.optics = optics;
     preview.requested_revision = SceneEditorDocumentRevision();
     preview.operation++;
     preview.cancel_pending = false;
@@ -159,8 +160,10 @@ bool SceneEditorPreviewCommand(const char *name, json_object *params, char *mess
     if (preview.child) return fail(message, size, "A preview operation is already running.");
     if (!SceneEditorDocumentIsOpen()) return fail(message, size, "Open a saved authored scene.");
 
+    bool optics = !strncmp(name, "optics_", 7);
+    if (optics) name += 7;
     PreviewAction action;
-    if (!strcmp(name, "plan")) action = PREVIEW_PLAN;
+    if (!strcmp(name, "plan") && !optics) action = PREVIEW_PLAN;
     else if (!strcmp(name, "start")) action = PREVIEW_RENDER;
     else if (!strcmp(name, "accept")) action = PREVIEW_ACCEPT;
     else if (!strcmp(name, "discard")) action = PREVIEW_DISCARD;
@@ -191,15 +194,17 @@ bool SceneEditorPreviewCommand(const char *name, json_object *params, char *mess
 
     json_object *request = json_object_new_object();
     json_object_object_add(request, "action", json_object_new_string(actions[action]));
+    json_object_object_add(request, "optics", json_object_new_boolean(optics));
     json_object_object_add(request, "scene", json_object_new_string(SceneEditorDocumentPath()));
     json_object_object_add(request, "scene_sha256", json_object_new_string(sha));
     if (action == PREVIEW_PLAN) json_object_object_add(request, "settings", json_object_get(params));
     if (action == PREVIEW_RENDER) {
         json_object_object_add(request, "plan", json_object_get(preview.plan));
         json_object_object_add(request, "renderer", json_object_new_string(renderer));
+        if (optics) json_object_object_add(request, "options", json_object_get(get(params, "options")));
     }
     if (*job) json_object_object_add(request, "job_id", json_object_new_string(job));
-    bool started = launch(action, request, message, size);
+    bool started = launch(action, optics, request, message, size);
     if (started && action == PREVIEW_PLAN) {
         json_object_put(preview.plan);
         preview.plan = NULL;
@@ -221,9 +226,9 @@ static json_object *read_stage(const char *file, off_t limit) {
 static bool open_result(void) {
     const char *slots[] = {"candidate", "accepted"};
     for (size_t i = 0; i < sizeof(slots) / sizeof(slots[0]); ++i) {
-        json_object *result = get(preview.review, slots[i]);
+        json_object *result = get(preview.optics ? preview.optics_review : preview.review, slots[i]);
         if (strcmp(word(result, "job_id"), preview.open_job)) continue;
-        const char *path = word(result, "video");
+        const char *path = word(result, preview.optics ? "image" : "video");
         if (path[0] != '/' || strlen(path) >= PATH_MAX) return false;
         static const char hex[] = "0123456789ABCDEF";
         char url[3 * PATH_MAX + 8] = "file://";
@@ -281,8 +286,9 @@ void SceneEditorPreviewPoll(void) {
         preview.plan_revision = preview.requested_revision;
         snprintf(preview.plan_id, sizeof(preview.plan_id), "%s", word(output, "plan_id"));
     } else {
-        json_object_put(preview.review);
-        preview.review = json_object_get(get(output, "review"));
+        json_object **review = preview.optics ? &preview.optics_review : &preview.review;
+        json_object_put(*review);
+        *review = json_object_get(get(output, "review"));
         preview.result = json_object_get(get(output, "result"));
         if (preview.action == PREVIEW_OPEN && !open_result())
             snprintf(preview.diagnostic, sizeof(preview.diagnostic), "The verified clip could not be opened.");
@@ -303,6 +309,8 @@ json_object *SceneEditorPreviewRead(void) {
     json_object_object_add(reply, "operation_id", json_object_new_uint64(preview.operation));
     json_object_object_add(reply, "diagnostic", json_object_new_string(preview.diagnostic));
     json_object_object_add(reply, "review", json_object_get(preview.review));
+    json_object_object_add(reply, "optical_review", json_object_get(preview.optics_review));
+    json_object_object_add(reply, "optical_operation", json_object_new_boolean(preview.optics));
     json_object_object_add(reply, "result", json_object_get(preview.result));
     json_object_object_add(reply, "progress", json_object_get(preview.progress));
     if (current_plan()) {
@@ -326,6 +334,7 @@ void SceneEditorPreviewReset(void) {
     remove_stage();
     json_object_put(preview.plan);
     json_object_put(preview.review);
+    json_object_put(preview.optics_review);
     json_object_put(preview.progress);
     json_object_put(preview.result);
     unsigned long long operation = preview.operation;

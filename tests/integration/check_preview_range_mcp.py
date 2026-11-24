@@ -49,6 +49,45 @@ with subprocess.Popen([sys.executable, "-B", str(repo / "tools/scene_editor_mcp.
     revision = call("scene_read")["revision"]
     saved = scene.read_bytes()
     options = call("render_read")["render"]
+    if "--optics" in sys.argv:
+        motion = json.loads((scene.parent / "optical-preview-motion.json").read_text())
+        optical = json.loads((scene.parent / "optical-preview-ui.json").read_text())
+        status = preview("status")
+        assert status["review"]["accepted"]["job_id"] == motion["job_id"]
+        assert status["optical_review"]["accepted"]["job_id"] == optical["job_id"]
+        assert status["plan"]["pins"] == [12, 24, 36]
+        settings = dict(frame=24, mode="both", quality="fine", duration="", alignment="saved")
+        started = preview("optics_start", plan_id=status["plan"]["plan_id"], options=settings)
+        assert started["optical_operation"]
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            progress = preview("status")["progress"] or {}
+            if progress.get("phase") == "rendering optical stills":
+                break
+            time.sleep(.02)
+        else:
+            raise TimeoutError("Optical still never began")
+        preview("cancel", operation_id=started["operation_id"])
+        canceled = wait("canceled")
+        assert canceled["optical_review"]["accepted"]["job_id"] == optical["job_id"]
+        assert canceled["optical_review"]["candidate"] is None
+        preview("optics_start", plan_id=status["plan"]["plan_id"], options=settings)
+        result = wait()["optical_review"]["candidate"]
+        receipt = json.loads(Path(result["receipt"]).read_text())
+        assert [row["quality"] for row in receipt["rows"]] == ["quick", "fine", "quick"]
+        assert [row["frame"] for row in receipt["rows"]] == [12, 24, 36]
+        preview("optics_results", job_id=result["job_id"])
+        assert wait()["result"] == result
+        preview("optics_accept", job_id=result["job_id"])
+        accepted = wait()
+        assert accepted["optical_review"]["accepted"]["job_id"] == result["job_id"]
+        assert accepted["review"]["accepted"]["job_id"] == motion["job_id"]
+        assert not Path(optical["image"]).exists()
+        assert call("render_read")["render"] == options
+        assert call("scene_read")["revision"] == revision and scene.read_bytes() == saved
+        print("Optical Preview MCP matched single-mark refinement and independent accept: PASS")
+        sys.exit(0)
+
     native = json.loads((scene.parent / "preview-ui-plan.json").read_text())
     ui_candidate = json.loads((scene.parent / "preview-ui-candidate.json").read_text())
     assert preview("status")["review"]["accepted"]["job_id"] == ui_candidate["job_id"]

@@ -907,6 +907,46 @@ Status reports retained bytes, and mutations report bytes retired from working
 storage or superseded results. These commands affect only the selected preview
 review directory.
 
+### Marked V3 optical checks
+
+Plan a motion range with one or more **Pin playhead** marks. Open
+**Optical checks** from the same panel. Choose **All marks** or seek to a
+pinned frame and select **At playhead**. Choose **Shutter Off**, **Physical**,
+or **Off + Physical**. Both modes use the saved V3 lens and focus track.
+An empty duration field uses the saved shutter duration (1/48 s on older
+scenes). Set a positive fraction such as `1/24` to override it for the preview.
+**Saved align**, **Center align** and **Open align** select exposure alignment.
+
+**Quick** uses 24 spp for Off and 12 × 2 for Physical. **Fine** uses 96 spp
+for Off and 24 × 4 for Physical. The resolution and aspect come from the
+motion plan. A single-mark rerender can replace that row in a compatible
+comparison, keeping the other rows at their verified original quality.
+Compatibility includes the same motion plan, crop, shutter, modes,
+renderer and runtime configuration.
+
+Use **Open sheet** for the verified PNG. Rows follow ascending authored frame
+order. In a paired sheet Off is on the left and Physical is on the right.
+The native panel lists the retained frame order. The headless and MCP inputs
+also support the same explicit pixel crop for every column and row.
+
+```sh
+python3 -B tools/animation_preview_optics.py render --plan preview-plan.json \
+  --cli /path/to/ray_tracing_render_headless --review optical-preview \
+  --mode both --quality quick --duration 1/24
+python3 -B tools/animation_preview_optics.py render --plan preview-plan.json \
+  --cli /path/to/ray_tracing_render_headless --review optical-preview \
+  --mode both --quality fine --duration 1/24 --frame 24
+python3 -B tools/animation_preview_optics.py accept --review optical-preview --job CANDIDATE_ID
+```
+
+Optical acceptance has its own accepted result and candidate. The review
+retains `comparison.png` and `preview.json` with the exact plan, effective
+samples, lens and exposure timing for each row. Native still images,
+temporary scene copies and verified linear films retire after the
+comparison verifies. Physical preflights each selected frame. The error
+identifies the frame if the shutter interval crosses a cut, extends past the
+authored coverage or fails another native exposure check.
+
 ## Request Schema
 
 The request root must declare:

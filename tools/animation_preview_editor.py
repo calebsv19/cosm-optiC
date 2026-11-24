@@ -7,24 +7,27 @@ import subprocess
 import sys
 
 from animation_preview import PreviewCanceled, make_plan, render, review_action
+from animation_preview_optics import optics_action, render_optics
 from shutter_sequence import file_digest, json_bytes, read_json, require, value_digest
 
 
-def review_root(scene):
+def review_root(scene, optics=False):
     # The file name is stable across reopen and directory moves, and separates
     # different scene files sharing a directory.
-    return scene.parent / (".optic-preview-" + value_digest(scene.name)[:24])
+    name = ".optic-preview-optics-" if optics else ".optic-preview-"
+    return scene.parent / (name + value_digest(scene.name)[:24])
 
 
-def read_review(root):
+def read_review(root, optics):
     if not os.path.lexists(root):
         return {"accepted": None, "candidate": None}
-    return review_action(root, "status", None)
+    return (optics_action if optics else review_action)(root, "status", None)
 
 
 def handle(request, directory):
     scene = Path(request["scene"]).resolve(strict=True)
-    root = review_root(scene)
+    optics = request.get("optics", False)
+    root = review_root(scene, optics)
     action = request["action"]
 
     def check_scene():
@@ -41,7 +44,7 @@ def handle(request, directory):
         os.replace(stage, directory / "progress.json")
 
     if action in ("status", "results"):
-        review = read_review(root)
+        review = read_review(root, optics)
         if action == "status":
             return {"review": review}
         result = next((row for row in (review["candidate"], review["accepted"])
@@ -58,15 +61,18 @@ def handle(request, directory):
         plan = request["plan"]
         require(plan["scene"] == str(scene) and plan["scene_sha256"] == request["scene_sha256"],
                 "Preview plan belongs to an earlier saved scene.")
-        result = render(root, plan, Path(request["renderer"]), "libx264",
-                        progress=progress, cancel=cancel)
+        cli = Path(request["renderer"])
+        if optics:
+            result = render_optics(root, plan, cli, request["options"], progress=progress, cancel=cancel)
+        else:
+            result = render(root, plan, cli, "libx264", progress=progress, cancel=cancel)
     elif action in ("accept", "discard"):
         if action == "accept":
             check_scene()
-        result = review_action(root, action, request["job_id"])
+        result = (optics_action if optics else review_action)(root, action, request["job_id"])
     else:
         raise ValueError("Unknown editor preview action.")
-    return {"result": result, "review": read_review(root)}
+    return {"result": result, "review": read_review(root, optics)}
 
 
 if __name__ == "__main__":
@@ -75,6 +81,6 @@ if __name__ == "__main__":
         answer = handle(read_json(path), path.parent)
     except PreviewCanceled as exc:
         answer = {"canceled": True, "diagnostic": str(exc)}
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, ArithmeticError, subprocess.SubprocessError) as exc:
         answer = {"diagnostic": str(exc)}
     sys.stdout.buffer.write(json_bytes(answer))

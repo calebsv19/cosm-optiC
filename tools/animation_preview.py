@@ -12,7 +12,7 @@ import sys
 import time
 from uuid import uuid4
 
-from animation_preview_review import change, job_path, recover, review_lock, tree_bytes
+from animation_preview_review import SCHEMA as REVIEW_SCHEMA, change, job_path, recover, review_lock, tree_bytes
 from scene_workflow_bundle import references
 from scene_workflow_delivery import frame_manifest
 from sequence_encoder import encoding_args, preflight_encoder
@@ -302,8 +302,14 @@ def render(root, plan, cli, encoder_name, *, progress=lambda *_: None, cancel=la
     cancel()
     encoder = preflight_encoder(encoder=encoder_name)
     cancel()
-    with review_lock(root, create=True) as (state, reclaimed, lock_fd):
-        require(shutil.disk_usage(root).free >= plan["estimated_frame_bytes"],
+    def build(directory, lock_fd, _state):
+        build_clip(directory, plan, cli, encoder, lock_fd, progress, cancel)
+    return publish_preview(root, plan["estimated_frame_bytes"], build, retained_result, cancel)
+
+
+def publish_preview(root, estimated_bytes, build, reader, cancel, *, schema=REVIEW_SCHEMA):
+    with review_lock(root, create=True, schema=schema) as (state, reclaimed, lock_fd):
+        require(shutil.disk_usage(root).free >= estimated_bytes,
                 "available storage is smaller than the estimated native frames")
         job = uuid4().hex
         state = change(root, state, working=job)
@@ -311,8 +317,8 @@ def render(root, plan, cli, encoder_name, *, progress=lambda *_: None, cancel=la
         directory.mkdir(mode=0o700)
         sync_dir(root)
         try:
-            build_clip(directory, plan, cli, encoder, lock_fd, progress, cancel)
-            result = retained_result(root, job, fresh=True)
+            build(directory, lock_fd, state)
+            result = reader(root, job, fresh=True)
             cancel()
         except Exception:
             recover(root, state)
@@ -322,16 +328,16 @@ def render(root, plan, cli, encoder_name, *, progress=lambda *_: None, cancel=la
         return {**result, "retired_review_bytes": reclaimed + replaced}
 
 
-def review_action(root, action, job):
-    with review_lock(root) as (state, reclaimed, _):
+def review_action(root, action, job, *, reader=retained_result, schema=REVIEW_SCHEMA):
+    with review_lock(root, schema=schema) as (state, reclaimed, _):
         if action == "status":
-            return {**{slot: retained_result(root, state[slot]) for slot in ("accepted", "candidate")},
+            return {**{slot: reader(root, state[slot]) for slot in ("accepted", "candidate")},
                     "retired_review_bytes": reclaimed}
         if action == "accept" and job == state["accepted"]:
-            return {**retained_result(root, job, fresh=True), "retired_review_bytes": reclaimed}
+            return {**reader(root, job, fresh=True), "retired_review_bytes": reclaimed}
         require(job == state["candidate"], "expected the current candidate job ID")
         if action == "accept":
-            result = retained_result(root, job, fresh=True)
+            result = reader(root, job, fresh=True)
             updated = change(root, state, accepted=job, candidate=None, retiring=state["accepted"])
             _, replaced = recover(root, updated)
             return {**result, "retired_review_bytes": reclaimed + replaced}

@@ -537,6 +537,15 @@ int main(int argc, char** argv) {
         SDL_Quit();
         return 0;
     }
+    if (argc == 4 && (!strcmp(argv[3], "--preview-optics") || !strcmp(argv[3], "--preview-optics-reopen"))) {
+        animation_optical_preview_acceptance(&editor, argv[2], !strcmp(argv[3], "--preview-optics-reopen"));
+        DestroySceneEditor(&editor);
+        active_editor = NULL;
+        vk_shared_device_shutdown();
+        TTF_Quit();
+        SDL_Quit();
+        return 0;
+    }
     if (argc == 4 && (!strcmp(argv[3], "--preview-range") || !strcmp(argv[3], "--preview-range-reopen"))) {
         animation_preview_range_acceptance(&editor, argv[2], !strcmp(argv[3], "--preview-range-reopen"));
         DestroySceneEditor(&editor);

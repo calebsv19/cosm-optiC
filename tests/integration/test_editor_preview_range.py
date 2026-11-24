@@ -7,12 +7,13 @@ from pathlib import Path
 import subprocess
 
 from test_animation_preview import fixture, REPO
+from test_animation_preview_optics import optical_scene
 
 
-def run(binary, root):
+def run(binary, root, optics):
     root.mkdir()
     scene = root / "scene.json"
-    fixture(scene)
+    (optical_scene if optics else fixture)(scene)
     source = scene.read_bytes()
     saved_runtime = root / "data/runtime"
     saved_runtime.mkdir(parents=True)
@@ -24,18 +25,21 @@ def run(binary, root):
     env = dict(os.environ, RAY_TRACING_PROGRAM_ROOT=str(REPO),
                RAY_TRACING_ANIMATION_PREVIEW_HELPER=str(REPO / "tools/animation_preview_editor.py"),
                OPTIC_PREVIEW_MCP_TEST=str(REPO / "tests/integration/check_preview_range_mcp.py"))
-    for mode in ("preview-range", "preview-range-reopen"):
+    name = "preview-optics" if optics else "preview-range"
+    for mode in (name, name + "-reopen"):
         with (root / (mode + ".log")).open("w") as log:
             subprocess.run([str(binary), str(root), str(scene), "--" + mode], env=env,
                            stdout=log, stderr=subprocess.STDOUT, check=True, timeout=120)
     assert scene.read_bytes() == source
     reviews = list(root.glob(".optic-preview-*"))
-    assert len(reviews) == 1
-    state = json.loads((reviews[0] / "review.json").read_text())
-    assert not any(state[slot] for slot in ("candidate", "working", "retiring"))
-    accepted = reviews[0] / ("run-" + state["accepted"])
-    assert list(reviews[0].glob("run-*")) == [accepted]
-    assert {p.name for p in accepted.iterdir()} == {"preview.mp4", "preview.json"}
+    assert len(reviews) == (2 if optics else 1)
+    for review in reviews:
+        state = json.loads((review / "review.json").read_text())
+        assert not any(state[slot] for slot in ("candidate", "working", "retiring"))
+        accepted = review / ("run-" + state["accepted"])
+        assert list(review.glob("run-*")) == [accepted]
+        media = "comparison.png" if review.name.startswith(".optic-preview-optics-") else "preview.mp4"
+        assert {p.name for p in accepted.iterdir()} == {media, "preview.json"}
     assert not (root / ".optic-renders").exists()
     print("Preview Range native compact layout, MCP parity, reopen, saved/final isolation and preview retirement PASS")
 
@@ -44,5 +48,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--output-root", required=True, type=Path)
+    parser.add_argument("--optics", action="store_true")
     args = parser.parse_args()
-    run(args.binary.resolve(), args.output_root.resolve())
+    run(args.binary.resolve(), args.output_root.resolve(), args.optics)

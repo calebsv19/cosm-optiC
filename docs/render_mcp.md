@@ -121,3 +121,19 @@ holds the complete exact frame map.
 
 The [native and headless workflow](headless_agent_render_cli.md#local-animation-motion-preview)
 describes admission, frame timing and review storage.
+
+### Optical comparison
+
+Start an optical comparison with `preview_optics_start` and the current
+motion `plan_id`. Send `options` with a pinned `frame` or `-1` for all
+marks, `mode` (`off`, `physical`, or `both`), `quality` (`quick` or `fine`),
+`duration` (a fraction string or an empty string for the saved duration),
+and `alignment` (`saved`, `center`, or `open`). An optional `crop` is four
+integers in x, y, width, height order. Poll `preview_status` and use
+`preview_cancel` with the current operation ID during rendering.
+
+Read the separate `optical_review` in status. Use `preview_optics_results`
+for verified media and receipt paths, `preview_optics_refresh` to reload
+them, and `preview_optics_accept` or `preview_optics_discard` for the optical
+candidate by job ID. These commands use the current scene revision. Accepting
+an optical comparison preserves the motion review independently.
