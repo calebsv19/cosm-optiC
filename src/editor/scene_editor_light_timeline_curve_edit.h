@@ -1,6 +1,7 @@
 #ifndef RAY_TRACING_SCENE_EDITOR_LIGHT_TIMELINE_CURVE_EDIT_H
 #define RAY_TRACING_SCENE_EDITOR_LIGHT_TIMELINE_CURVE_EDIT_H
 
+#include "scene_editor_light_timeline_tracks.h"
 #include "scene_editor_light_timeline_view.h"
 
 typedef enum SceneEditorLightTimelineHandle {
@@ -80,6 +81,18 @@ TimelineStatus scene_editor_light_timeline_move_scalar_handle(
     double maximum,
     int x,
     int y,
+    TimelineTrack* out_track);
+
+TimelineStatus scene_editor_light_timeline_drag_key(
+    const SceneEditorLightTimelineView* view,
+    const RuntimeSceneLightTimelineDocument* document,
+    const TimelineTrack* track,
+    SceneEditorLightTimelineLane lane,
+    size_t key_index,
+    const SDL_Rect* graph,
+    int x,
+    int y,
+    double base_intensity,
     TimelineTrack* out_track);
 
 TimelineStatus scene_editor_light_timeline_constrain_adjacent_handles(

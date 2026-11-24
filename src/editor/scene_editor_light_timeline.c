@@ -664,76 +664,18 @@ static bool base_intensity_for_document(
     return isfinite(*out_intensity) && *out_intensity >= 0.0;
 }
 
-static void graph_to_key_values(const RuntimeSceneLightTimelineDocument* document,
-                                const TimelineTrack* track,
-                                const SDL_Rect* graph, int x, int y,
-                                int64_t* out_frame, double* out_value) {
-    double nx = scene_editor_light_timeline_view_normalized_at_x(
-        &g_light_timeline.view, graph, x);
-    double fallback = 1.0;
-    double minimum = 0.0;
-    double maximum = 1.0;
-    (void)base_intensity_for_document(document, &fallback);
-    scene_editor_light_timeline_lane_value_range(
-        g_light_timeline.lane, track, fallback, &minimum, &maximum);
-    if (out_frame) {
-        *out_frame = document->timeline.range.start_frame +
-            (int64_t)llround(nx * (double)(document->timeline.range.frame_count - 1u));
-    }
-    if (out_value) {
-        *out_value = scene_editor_light_timeline_lane_value_at_y(
-            graph, y, minimum, maximum);
-    }
-}
-
 static bool move_selected_key(int x, int y, const SDL_Rect* graph) {
     RuntimeSceneLightTimelineDocument document;
     TimelineTrack* current = NULL;
     TimelineTrack candidate;
-    int64_t frame = 0;
-    double value = 0.0;
+    double fallback = 1.0;
     int index = g_light_timeline.selected_key_index;
     if (!current_lane_document(&document, &current) || index < 0 ||
         (size_t)index >= current->key_count) return false;
-    graph_to_key_values(&document, current, graph, x, y, &frame, &value);
-    if (index == 0) {
-        frame = current->keys[0].frame;
-        if (g_light_timeline.lane ==
-            SCENE_EDITOR_LIGHT_TIMELINE_LANE_MOTION) {
-            value = current->keys[0].value.as.scalar;
-        }
-    } else if ((size_t)index + 1u == current->key_count) {
-        frame = current->keys[index].frame;
-        if (g_light_timeline.lane ==
-            SCENE_EDITOR_LIGHT_TIMELINE_LANE_MOTION) {
-            value = current->keys[index].value.as.scalar;
-        }
-    } else {
-        int64_t minimum_frame = current->keys[index - 1].frame + 1;
-        int64_t maximum_frame = current->keys[index + 1].frame - 1;
-        if (frame < minimum_frame) frame = minimum_frame;
-        if (frame > maximum_frame) frame = maximum_frame;
-        if (g_light_timeline.lane ==
-            SCENE_EDITOR_LIGHT_TIMELINE_LANE_MOTION) {
-            double minimum_progress =
-                current->keys[index - 1].value.as.scalar;
-            double maximum_progress =
-                current->keys[index + 1].value.as.scalar;
-            if (value < minimum_progress) value = minimum_progress;
-            if (value > maximum_progress) value = maximum_progress;
-            value = scene_editor_light_timeline_snap_progress_to_anchor(
-                &document, value,
-                graph->h > 0 ? 8.0 / (double)graph->h : 0.0,
-                NULL);
-            if (value < minimum_progress) value = minimum_progress;
-            if (value > maximum_progress) value = maximum_progress;
-        }
-    }
-    candidate = *current;
-    if (TimelineTrackMoveScalarKey(&candidate, (size_t)index, frame, value) !=
-        TIMELINE_STATUS_OK) return false;
-    if (scene_editor_light_timeline_constrain_adjacent_handles(
-            &document, &candidate, (size_t)index) !=
+    (void)base_intensity_for_document(&document, &fallback);
+    if (scene_editor_light_timeline_drag_key(
+            &g_light_timeline.view, &document, current, g_light_timeline.lane,
+            (size_t)index, graph, x, y, fallback, &candidate) !=
         TIMELINE_STATUS_OK) {
         return false;
     }
