@@ -40,9 +40,9 @@ plane and be distinct from enabled light IDs.
 
 A scene with this block uses its enabled authored native lights and the patch.
 The scene compatibility lamp is omitted for this profile, so an empty ordinary
-light list gives a patch-only scene. An attached patch supports opaque vacuum
-transport. Explicit spectral lamps, media and the glass/caustic profile are
-refused in combination with this block. An omitted block preserves the existing
+light list gives a patch-only scene. An attached patch supports opaque transport in vacuum or with a
+[thermal grid](spectral_thermal_volume.md). Explicit spectral lamps, the
+ordinary homogeneous medium and the glass/caustic profile are separate routes. An omitted block preserves the existing
 illumination policy.
 
 ## Optical meaning

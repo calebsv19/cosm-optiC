@@ -50,6 +50,8 @@ struct RuntimeSpectralSurfacePath {
     RuntimePlane3D emission_plane;
     double emission_area_m2, growth_burn_area_m2;
     bool plane_emits, ember_emits;
+    Vec3 thermal_light_center;
+    double thermal_light_radius;
     double native_normalization;
     int glass_primitive;
     bool volume_caustics;
@@ -57,6 +59,20 @@ struct RuntimeSpectralSurfacePath {
     RuntimeSpectralSurfaceMap *caustic_map;
     RuntimeSpectralMapStats caustic_stats;
 };
+typedef struct {
+    double transmittance, radiance, collision_t;
+    double absorption_per_m, scattering_per_m;
+} SpectralThermalSegment;
+SpectralThermalSegment spectral_thermal_segment(const RuntimeSpectralThermalVolume *,
+    Ray3D, double distance, double nm, bool emission, double optical_depth);
+typedef struct {
+    Vec3 direction;
+    double pdf, radiance;
+    const char *occluder;
+} SpectralThermalLight;
+void spectral_thermal_prepare_light(RuntimeSpectralSurfacePath *);
+SpectralThermalLight spectral_thermal_sample_light(const RuntimeSpectralSurfacePath *,
+    Vec3 at, double nm, PathRandom *);
 bool spectral_path_prepare_sources(RuntimeSpectralSurfacePath *, char *, size_t);
 double spectral_path_thermal_pdf(const RuntimeSpectralSurfacePath *, Vec3, double);
 double spectral_path_thermal_radiance(const RuntimeSpectralSurfacePath *, Vec3, double);

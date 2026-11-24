@@ -404,7 +404,9 @@ bool SceneEditorRenderStart(const char* id,const SceneEditorRenderOptions* o,uns
         render.enabled_lights+=render.transport.readout.surface_path.thermal_sources;
         for (int i=0;i<spectral->stats.band_count;++i) render.scatterEvents+=spectral->stats.bands[i].collisions;
         snprintf(render.volumeFrameSHA,sizeof(render.volumeFrameSHA),"%s",spectral->stats.volume_frame_sha);
-        render.volume_enabled=render.volume_attached=spectral->profile.surface_path.enabled?spectral->profile.surface_path.medium:spectral->profile.volume.kind!=SPECTRAL_VOLUME_NONE;
+        render.volume_enabled=render.volume_attached=spectral->profile.surface_path.enabled?
+            (spectral->profile.surface_path.medium || spectral->profile.surface_path.thermal_volume.id[0]):
+            spectral->profile.volume.kind!=SPECTRAL_VOLUME_NONE;
     }
     render.active=true;render.total_subpasses=render.unit.temporalFrames;strcpy(render.state,"rendering");if(!persist()) {RuntimeNative3DAsyncRenderJob_ShutdownCancelFirst(render.job);release();strcpy(render.state,"failed");return refuse(message,size,render.diagnostic);}return true;
 }

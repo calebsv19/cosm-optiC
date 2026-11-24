@@ -157,6 +157,19 @@ typedef struct {
     RuntimeSpectralAcceptedSource source;
     bool airborne, landed, authored_temperature;
 } RuntimeSpectralEmber;
+enum { SPECTRAL_THERMAL_VOLUME_SIDE = 16, SPECTRAL_THERMAL_VOLUME_CELLS = 4096 };
+typedef struct {
+    float absorption_per_m, scattering_per_m, emission_per_m, temperature_k;
+} RuntimeSpectralThermalCell;
+typedef struct {
+    char id[64];
+    Vec3 lower, upper;
+    int dimensions[3];
+    double g;
+    unsigned masked_cells, emitting_cells;
+    bool scatters;
+    RuntimeSpectralThermalCell cells[SPECTRAL_THERMAL_VOLUME_CELLS];
+} RuntimeSpectralThermalVolume;
 typedef struct {
     bool enabled, sky;
     int caustic_passes, caustic_photons_per_pass, caustic_seed, caustic_bands;
@@ -175,6 +188,7 @@ typedef struct {
     RuntimeSpectralSurfaceEmission emission;
     RuntimeSpectralGrowthSurface growth;
     RuntimeSpectralEmber ember;
+    RuntimeSpectralThermalVolume thermal_volume;
     RuntimeSpectralPathProbeConfig probes[SPECTRAL_PATH_PROBES];
     bool medium;
     Vec3 medium_lo, medium_hi;
@@ -240,6 +254,8 @@ typedef struct {
     double caustic_radius_m, surface_emission_area_m2, growth_burn_area_m2;
     int thermal_sources;
     unsigned long long thermal_surface_hits;
+    unsigned long long thermal_volume_segments, thermal_volume_scattering;
+    unsigned long long thermal_volume_light_samples, thermal_volume_light_contributions;
     unsigned long long pixels;
     int source_count;
     struct {char id[64];int kind,radiometry;} sources[32];

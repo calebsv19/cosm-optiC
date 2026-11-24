@@ -219,6 +219,7 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
     state->profile=profile;state->scene=scene;
     if(!supported(profile,scene,state->mapping,&state->glass_primitive,diag,size)) {free(state);return NULL;}
     if(!spectral_path_prepare_sources(state,diag,size)) {free(state);return NULL;}
+    spectral_thermal_prepare_light(state);
     state->spectrum=RuntimeSpectral_Prepare(p->knots,p->knot_count,p->lines,p->line_count);
     if(!state->spectrum) {snprintf(diag,size,"surface_path_v1: invalid spectrum or unrepresentable CDF mass");free(state);return NULL;}
     if (!setup_caustics(state,diag,size)) {RuntimeSpectralSurfacePath_Free(state);return NULL;}
@@ -231,7 +232,8 @@ void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *st
     s->source_count=state->profile->surface_path.native_sources?state->source_count:1;
     s->surface_emission_area_m2=state->emission_area_m2;
     s->growth_burn_area_m2=state->growth_burn_area_m2;
-    s->thermal_sources=state->plane_emits + state->ember_emits;
+    s->thermal_sources=state->plane_emits + state->ember_emits +
+        (state->profile->surface_path.thermal_volume.emitting_cells>0);
     for(int i=0;i<s->source_count;++i) {
         const RuntimeLightSource3D *source=state->profile->surface_path.native_sources?
             &scene->lightSet.lights[state->native_source_indices[i]]:NULL;

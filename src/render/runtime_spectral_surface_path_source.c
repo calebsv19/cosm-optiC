@@ -7,7 +7,8 @@ bool spectral_path_prepare_sources(RuntimeSpectralSurfacePath *state, char *diag
     const RuntimeSpectralSurfacePathConfig *profile = &state->profile->surface_path;
     const RuntimeSpectralSurfaceEmission *emission = &profile->emission;
     const RuntimeSpectralEmber *ember = &profile->ember;
-    const bool thermal = emission->object_id[0] || ember->id[0];
+    const char *volume_id = profile->thermal_volume.id;
+    const bool thermal = emission->object_id[0] || ember->id[0] || volume_id[0];
     const RuntimeScene3D *scene = state->scene;
     state->emission_primitive = -1;
     if (state->profile->surface_path.native_sources) {
@@ -17,7 +18,8 @@ bool spectral_path_prepare_sources(RuntimeSpectralSurfacePath *state, char *diag
             if (!light->enabled || (thermal &&
                 light->origin == RUNTIME_LIGHT_SOURCE_3D_ORIGIN_COMPAT_SCENE_LIGHT)) continue;
             if ((emission->object_id[0] && !strcmp(light->id, emission->object_id)) ||
-                (ember->id[0] && !strcmp(light->id, ember->id))) {
+                (ember->id[0] && !strcmp(light->id, ember->id)) ||
+                (volume_id[0] && !strcmp(light->id, volume_id))) {
                 snprintf(diag, size, "V3 thermal source ID %s is already used by a light", light->id);
                 return false;
             }
@@ -25,10 +27,11 @@ bool spectral_path_prepare_sources(RuntimeSpectralSurfacePath *state, char *diag
         }
     }
     state->ember_emits = ember->airborne && ember->emissivity > 0;
-    if (ember->id[0]) {
+    if (ember->id[0] || volume_id[0]) {
         for (int i = 0; i < scene->primitiveCount; ++i) {
-            if (!strcmp(scene->primitives[i].source.objectId, ember->id)) {
-                snprintf(diag, size, "ember_sphere_v1: ID %s is already used by a scene object", ember->id);
+            const char *id = scene->primitives[i].source.objectId;
+            if ((ember->id[0] && !strcmp(id, ember->id)) || (volume_id[0] && !strcmp(id, volume_id))) {
+                snprintf(diag, size, "V3 thermal source ID %s is already used by a scene object", id);
                 return false;
             }
         }
@@ -91,7 +94,8 @@ const char *spectral_path_source_id(const RuntimeSpectralSurfacePath *state, con
     if (source->ember) return state->profile->surface_path.ember.id;
     if (source->thermal) return state->profile->surface_path.emission.object_id;
     if (source->source_index >= 0) return state->scene->lightSet.lights[source->source_index].id;
-    if (state->profile->surface_path.emission.object_id[0] || state->profile->surface_path.ember.id[0])
+    if (state->profile->surface_path.emission.object_id[0] ||
+        state->profile->surface_path.ember.id[0] || state->profile->surface_path.thermal_volume.id[0])
         return "";
     return state->profile->surface_path.sky ? "sky" : "area";
 }

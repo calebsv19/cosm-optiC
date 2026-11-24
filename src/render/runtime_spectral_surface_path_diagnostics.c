@@ -193,6 +193,14 @@ static json_object *sources_json(const RuntimeSpectralPencil *profile,const Runt
         json_object *o=ember_source_json(&profile->surface_path.ember);
         if (!o || json_object_array_add(a,o)!=0) {if(o)json_object_put(o);goto fail;}
     }
+    const RuntimeSpectralThermalVolume *grid=&profile->surface_path.thermal_volume;
+    if (grid->emitting_cells) {
+        json_object *o=json_object_new_object();
+        if (!o || !spectral_json_add(o,"id",json_object_new_string(grid->id)) ||
+            !spectral_json_add(o,"representation",json_object_new_string("emissive_grid_angular_integral")) ||
+            !spectral_json_add(o,"provenance",json_object_new_string("authored_optical")) ||
+            json_object_array_add(a,o)!=0) {if(o)json_object_put(o);goto fail;}
+    }
     return a;
 fail:json_object_put(a);return NULL;
 }
@@ -344,13 +352,15 @@ json_object *RuntimeSpectralSurfacePath_JSON(const RuntimeSpectralPencil *p,cons
     S(o,"path_direction",mapped?"camera_to_light_and_forward_photons":"camera_to_light");
     S(o,"estimator",mapped?(c->medium?"camera_path_MIS_and_disjoint_surface_volume_caustics":
       "camera_path_MIS_and_disjoint_surface_caustics"):
+      c->thermal_volume.id[0]?"thermal_grid_segment_and_angular_light_sampling":
       (c->emission.object_id[0] || c->ember.id[0])?"native_incident_NEE_and_thermal_surface_MIS":
       c->native_sources?"native_incident_NEE_and_camera_continuation":"camera_path_light_BSDF_MIS");
     B(o,"ordinary_indirect",c->max_depth>1);B(o,"elastic_wavelengths",true);B(o,"photon_maps_used",mapped);
     if (glass) ADD(o,"smooth_glass",RuntimeSpectralSurfacePath_GlassReadoutJSON(p,readout));
     S(o,"material_representation",c->native_materials?"native_rgb_basis_approximation":"explicit_spectral_reflectance");
     S(o,"environment_policy",c->sky?"explicit_spectral_sky_cap":"no_implicit_environment_illumination");
-    S(o,"medium",c->medium?"homogeneous_HG_box":"vacuum");
+    S(o,"medium",c->thermal_volume.id[0]?"cell_centered_thermal_grid":
+      c->medium?"homogeneous_HG_box":"vacuum");
     S(o,"component_partition",glass?(c->medium?
       "camera direct/indirect and volume; volume_caustic_subset is included in volume; caustic and caustic_bounce are surface-map contributions":
       "camera direct/indirect; caustic:first matte on camera path; caustic_bounce:after a matte camera interaction"):
@@ -362,6 +372,22 @@ json_object *RuntimeSpectralSurfacePath_JSON(const RuntimeSpectralPencil *p,cons
         ADD(o,"linear_components",export_json(p,&readout->surface_path));
         ADD(o,"termination",termination_json(&readout->surface_path));
         if(c->emission.object_id[0]) I(o,"thermal_surface_hit_events",readout->surface_path.thermal_surface_hits);
+        if (c->thermal_volume.id[0]) {
+            const RuntimeSpectralThermalVolume *grid=&c->thermal_volume;
+            const RuntimeSpectralSurfacePathReadout *r=&readout->surface_path;
+            json_object *volume=json_object_new_object();
+            ADD(o,"thermal_volume",volume);
+            S(volume,"id",grid->id);S(volume,"temperature_provenance","authored_optical");
+            ADD(volume,"bounds_min_m",spectral_json_vec(grid->lower));
+            ADD(volume,"bounds_max_m",spectral_json_vec(grid->upper));
+            ADD(volume,"dimensions",spectral_json_vec(vec3(grid->dimensions[0],grid->dimensions[1],grid->dimensions[2])));
+            I(volume,"masked_cells",grid->masked_cells);I(volume,"emitting_cells",grid->emitting_cells);
+            N(volume,"anisotropy",grid->g);B(volume,"scattering_enabled",grid->scatters);
+            I(volume,"camera_or_delta_emission_events",r->thermal_volume_segments);
+            I(volume,"scattering_events",r->thermal_volume_scattering);
+            I(volume,"light_samples",r->thermal_volume_light_samples);
+            I(volume,"light_contributions",r->thermal_volume_light_contributions);
+        }
         ADD(o,"nonscattered_indirect",spectral_nonscattered_json(c,&readout->surface_path));
         ADD(o,"volume_light_diagnostics",spectral_volume_diagnostics_json(&readout->surface_path));
         ADD(o,"path_trace",trace_json(p,&readout->surface_path,detailed));

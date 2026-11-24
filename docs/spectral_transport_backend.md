@@ -102,6 +102,9 @@ Ordinary opaque vacuum scenes can opt into one [gray thermal plane](spectral_the
 bound to a saved object ID. The plane emits on front-facing hits and can
 illuminate other surfaces through the same V3 path.
 
+An opt-in [thermal volume](spectral_thermal_volume.md) adds piecewise cell emission,
+extinction, and scattering to the ordinary opaque path.
+
 Other transmission models, legacy emissive materials, microdetail normals, curves,
 generic volumes/atmosphere, unsupported emitter adapters, nested media,
 checkpoint/resume and temporal accumulation refuse admission. Ordinary native

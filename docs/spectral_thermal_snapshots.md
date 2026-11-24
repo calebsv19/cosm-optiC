@@ -86,8 +86,8 @@ source metadata and omit the airborne sphere from traversal. A landed
 particle representation with updated contact temperature is a later scope.
 
 The profile admits one plane emitter and one ember alongside enabled authored
-native lights. It uses the existing opaque vacuum route, with a fixed per-path
-source budget and no implicit compatibility lamp. The integrator handles
+native lights. It uses opaque V3 transport in vacuum or with a [thermal grid](spectral_thermal_volume.md),
+with a fixed per-path source budget and no implicit compatibility lamp. The integrator handles
 reflection, visibility and light/BSDF weighting through that route. The
 inline snapshot metadata and fields survive ordinary scene Save and reopen.
 The renderer validates structure and geometry. The producer projection below

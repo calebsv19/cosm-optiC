@@ -77,7 +77,8 @@ static void v3_transport_acceptance(SceneEditor *editor,bool reopen) {
     json_object *transport=authoring_t1_member(original,"surface_path_v1");
     bool thermal=json_object_object_get_ex(transport,"surface_emission_v1",NULL) ||
         json_object_object_get_ex(transport,"growth_surface_v1",NULL) ||
-        json_object_object_get_ex(transport,"ember_sphere_v1",NULL);
+        json_object_object_get_ex(transport,"ember_sphere_v1",NULL) ||
+        json_object_object_get_ex(transport,"thermal_volume_v1",NULL);
     /* Keep one strip within the UI polling budget in a debug thermal render. */
     SceneEditorRenderOptions options={.width=64,.height=48,.temporal_frames=1,
         .integrator=RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL,
