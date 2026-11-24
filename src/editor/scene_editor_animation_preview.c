@@ -86,10 +86,13 @@ static int spawn_helper(char *script, char *request, const char *output, const c
     if (!error) {
         error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
         if (!error) error = posix_spawnattr_setpgroup(&attr, 0);
+        /* PATH lookup can replay file actions before it finds Python on macOS.
+         * The private mkdtemp directory makes those log opens safe to repeat. */
+        const int log_flags = O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW;
         if (!error) error = posix_spawn_file_actions_addopen(&files, STDOUT_FILENO, output,
-                                                           O_WRONLY | O_CREAT | O_EXCL, 0600);
+                                                           log_flags, 0600);
         if (!error) error = posix_spawn_file_actions_addopen(&files, STDERR_FILENO, error_path,
-                                                           O_WRONLY | O_CREAT | O_EXCL, 0600);
+                                                           log_flags, 0600);
         char *const args[] = {"python3", "-B", script, request, NULL};
         if (!error) error = posix_spawnp(&preview.child, "python3", &files, &attr, args, environ);
         posix_spawnattr_destroy(&attr);

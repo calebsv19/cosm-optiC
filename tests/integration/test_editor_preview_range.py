@@ -22,7 +22,10 @@ def run(binary, root, optics):
         "inputRoot": str(REPO / "config"), "outputRoot": str(saved_runtime),
         "videoOutputRoot": str(root / "videos")}))
     (saved_runtime / "scene_config.json").write_text(json.dumps({"window": {"width": 1280, "height": 800}}))
+    launcher_tools = root / "launcher-tools"
+    launcher_tools.mkdir()
     env = dict(os.environ, RAY_TRACING_PROGRAM_ROOT=str(REPO),
+               PATH=str(launcher_tools) + os.pathsep + os.environ["PATH"],
                RAY_TRACING_ANIMATION_PREVIEW_HELPER=str(REPO / "tools/animation_preview_editor.py"),
                OPTIC_PREVIEW_MCP_TEST=str(REPO / "tests/integration/check_preview_range_mcp.py"))
     name = "preview-optics" if optics else "preview-range"
