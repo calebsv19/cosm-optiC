@@ -13,7 +13,7 @@ import sys
 
 from animation_preview import CONFIG, current_plan, retained_result
 from animation_preview_optics import REVIEW_SCHEMA as OPTICS_SCHEMA, optics_result
-from animation_preview_review import review_lock
+from animation_preview_review import change, review_lock
 from shutter_sequence import (
     CONFIG_FILES, MAX_FRAMES, SCHEMA as SHUTTER_SCHEDULE, config_inventory, copy_config,
     file_digest, freeze_template, json_bytes, load_seal, ratio, read_json, require, seal_sequence,
@@ -29,9 +29,20 @@ def defaults_inventory():
 
 
 @contextmanager
-def reviewed(motion, optics):
+def review_pair(motion, optics, *, read_only=True):
     require(motion != optics, "Select separate motion and optical reviews.")
-    with review_lock(motion) as (motion_state, _, _), review_lock(optics, schema=OPTICS_SCHEMA) as (optics_state, _, _):
+    with review_lock(motion, read_only=read_only) as (motion_state, _, _), \
+            review_lock(optics, schema=OPTICS_SCHEMA, read_only=read_only) as (optics_state, _, _):
+        yield ((motion, motion_state), (optics, optics_state))
+
+
+@contextmanager
+def reviewed(motion, optics, *, retain=None):
+    with review_pair(motion, optics, read_only=retain is None) as pair:
+        motion_state, optics_state = pair[0][1], pair[1][1]
+        if retain is not None:
+            require(all(str(retain) not in state["handoffs"] for _, state in pair),
+                    "This handoff path still has registered preview dependencies.")
         require(motion_state["accepted"] and optics_state["accepted"],
                 "Accept the motion clip and an optical comparison before preparing final output.")
         m = retained_result(motion, motion_state["accepted"])
@@ -42,6 +53,9 @@ def reviewed(motion, optics):
                 "Accepted optical checks use a different motion range or plan. Review the same plan again.")
         yield a, b, {"motion": {"job_id": m["job_id"], "receipt_sha256": file_digest(Path(m["receipt"]))},
                      "optics": {"job_id": o["job_id"], "receipt_sha256": file_digest(Path(o["receipt"]))}}
+        if retain is not None:
+            for root, state in pair:
+                change(root, state, handoffs={**state["handoffs"], str(retain): state["accepted"]})
 
 
 def shot_spans(document, first, last):
@@ -164,7 +178,7 @@ def request_files(draft, scene):
 def export(motion, optics, settings, output):
     require(not any(output.is_relative_to(root) for root in (motion, optics)),
             "Save the final handoff outside the disposable preview reviews.")
-    with reviewed(motion, optics) as (a, b, evidence):
+    with reviewed(motion, optics, retain=output) as (a, b, evidence):
         draft = describe(a, b, evidence, settings)
         require(draft["width"] is not None, "Set the final output dimensions explicitly.")
         requests = request_files(draft, read_json(Path(draft["scene"])))
@@ -189,6 +203,21 @@ def export(motion, optics, settings, output):
             raise
     return {"handoff": str(output / "handoff.json"), "sha256": file_digest(output / "handoff.json"),
             "draft": draft, "requests": list(requests)}
+
+
+def release(bundle):
+    packet = read_json(bundle / "handoff.json")
+    released = []
+    with review_pair(Path(packet["motion_review"]), Path(packet["optical_review"]), read_only=False) as pair:
+        for (root, state), kind in zip(pair, ("motion", "optics")):
+            references = state["handoffs"]
+            job = references.get(str(bundle))
+            if job is None:
+                continue
+            require(job == packet["draft"]["accepted"][kind]["job_id"], "Handoff dependency identity changed.")
+            change(root, state, handoffs={path: target for path, target in references.items() if path != str(bundle)})
+            released.append(job)
+    return {"handoff": str(bundle / "handoff.json"), "released_jobs": released}
 
 
 @contextmanager
@@ -257,7 +286,7 @@ def seal(bundle, output, cli):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
-    for action in ("check", "export", "verify", "frame", "seal"):
+    for action in ("check", "export", "verify", "frame", "seal", "release"):
         cmd = actions.add_parser(action)
         if action in ("check", "export"):
             cmd.add_argument("--motion-review", type=Path, required=True)
@@ -291,6 +320,8 @@ def main():
         elif a.action == "seal":
             require(not a.output.is_symlink(), "Seal root is a symlink.")
             result = seal(a.handoff.resolve(), a.output.resolve(), a.cli.resolve(strict=True))
+        elif a.action == "release":
+            result = release(a.handoff.resolve(strict=True))
         else:
             with checked(a.handoff.resolve()) as (draft, _requests):
                 result = draft

@@ -10,6 +10,7 @@ from animation_preview import PreviewCanceled, make_plan, render, review_action
 from animation_preview_optics import optics_action, render_optics
 from animation_preview_transition import render_transition, transition_action
 from animation_preview_handoff import bind
+from animation_preview_review import RETENTION_ACTIONS
 from shutter_sequence import file_digest, json_bytes, read_json, require, value_digest
 
 
@@ -23,7 +24,8 @@ def review_root(scene, kind="motion"):
 
 def read_review(root, review_action):
     if not os.path.lexists(root):
-        return {"accepted": None, "candidate": None}
+        return {"accepted": None, "candidate": None,
+                "inventory": {"jobs": [], "retained_bytes": 0, "untracked_entries": []}}
     return review_action(root, "status", None)
 
 
@@ -53,13 +55,20 @@ def handle(request, directory):
         check_scene()
         return {"result": result}
     if action in ("status", "results"):
-        review = read_review(root, review)
-        if action == "status":
-            return {"review": review}
-        result = next((row for row in (review["candidate"], review["accepted"])
-                       if row and row["job_id"] == request["job_id"]), None)
-        require(result is not None, "Preview job is not a retained result.")
-        return {"review": review, "result": result}
+        snapshot = read_review(root, review)
+        if action == "results":
+            return {"review": snapshot, "result": review(root, "results", request["job_id"])}
+        return {"review": snapshot}
+    if action == "storage":
+        operation = request["operation"]
+        require(operation in RETENTION_ACTIONS, "Unknown preview storage operation.")
+        if operation == "inventory" and not os.path.lexists(root):
+            return {"result": read_review(root, review)["inventory"]}
+        result = review(root, operation, request.get("job_id"))
+        # A dry run must not trigger working-directory recovery.
+        if operation in ("inventory", "prune-plan"):
+            return {"result": result}
+        return {"result": result, "review": read_review(root, review)}
     if action == "plan":
         check_scene()
         plan = make_plan(scene, **request["settings"])

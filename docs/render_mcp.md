@@ -119,6 +119,14 @@ candidate job ID. All commands except `preview_status` take the current
 results; the `result` field reports the latest operation result. The receipt
 holds the complete exact frame map.
 
+Use `preview_storage_inventory` with `kind` (`motion`, `optics`, or
+`transition`) and the current `expected_revision`. Use `preview_storage`
+with the same fields, the exact `job_id`, and an `operation` of `keep`,
+`unkeep`, `prune-plan`, or `prune`. Poll `preview_status`
+for the result. Inventory and prune planning leave the review untouched.
+Prune applies to the exact accepted or archived job after rechecking its
+guards. Open or verify an older retained result by passing its exact job ID.
+
 The [native and headless workflow](headless_agent_render_cli.md#local-animation-motion-preview)
 describes admission, frame timing and review storage.
 

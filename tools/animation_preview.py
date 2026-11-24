@@ -12,7 +12,10 @@ import sys
 import time
 from uuid import uuid4
 
-from animation_preview_review import SCHEMA as REVIEW_SCHEMA, change, job_path, recover, review_lock, tree_bytes
+from animation_preview_review import (
+    RETENTION_ACTIONS, SCHEMA as REVIEW_SCHEMA, change, inventory, job_path, manage_retention,
+    recover, replace_accepted, review_lock, tree_bytes,
+)
 from scene_workflow_bundle import references
 from scene_workflow_delivery import frame_manifest
 from sequence_encoder import encoding_args, preflight_encoder
@@ -336,18 +339,31 @@ def publish_preview(root, estimated_bytes, build, reader, cancel, *, schema=REVI
 
 
 def review_action(root, action, job, *, reader=retained_result, schema=REVIEW_SCHEMA):
-    with review_lock(root, schema=schema) as (state, reclaimed, _):
+    read_only = action in ("results", "inventory", "prune-plan")
+    with review_lock(root, schema=schema, read_only=read_only) as (state, reclaimed, _):
+        if action == "inventory":
+            return inventory(root, state)
+        if action in RETENTION_ACTIONS:
+            result = manage_retention(root, state, action, job)
+            if action == "prune":
+                result["recovered_bytes"] = reclaimed
+            return result
+        if action == "results":
+            require(job and job in (state["accepted"], state["candidate"], *state["archived"]),
+                    "expected a retained preview job ID")
+            return reader(root, job)
         if action == "status":
             return {**{slot: reader(root, state[slot]) for slot in ("accepted", "candidate")},
-                    "retired_review_bytes": reclaimed}
+                    "inventory": inventory(root, state), "retired_review_bytes": reclaimed}
         if action == "accept" and job == state["accepted"]:
             return {**reader(root, job, fresh=True), "retired_review_bytes": reclaimed}
         require(job == state["candidate"], "expected the current candidate job ID")
         if action == "accept":
             result = reader(root, job, fresh=True)
-            updated = change(root, state, accepted=job, candidate=None, retiring=state["accepted"])
+            updated = change(root, state, **replace_accepted(state, job))
             _, replaced = recover(root, updated)
             return {**result, "retired_review_bytes": reclaimed + replaced}
+        require(action == "discard", "unknown preview review action")
         updated = change(root, state, candidate=None, retiring=job)
         _, discarded = recover(root, updated)
         return {"discarded": job, "retired_review_bytes": reclaimed + discarded}
@@ -369,10 +385,10 @@ def main():
     start.add_argument("--plan", type=Path, required=True)
     start.add_argument("--cli", type=Path, required=True)
     start.add_argument("--encoder", choices=("libx264", "mpeg4"), default="libx264")
-    for action in ("render", "status", "accept", "discard"):
+    for action in ("render", "status", "accept", "discard", "results", *RETENTION_ACTIONS):
         command = start if action == "render" else actions.add_parser(action)
         command.add_argument("--review", type=Path, required=True)
-        if action in ("accept", "discard"):
+        if action not in ("render", "status", "inventory"):
             command.add_argument("--job", required=True)
     a = parser.parse_args()
     try:

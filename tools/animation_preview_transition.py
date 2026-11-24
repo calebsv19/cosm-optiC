@@ -10,7 +10,7 @@ import sys
 
 from animation_preview import current_plan, encode_preview_slots, make_plan, publish_preview, review_action
 from animation_preview_optics import MODES, capture_rows, optical_workspace, options_for, verified_optical_inputs
-from animation_preview_review import job_path, tree_bytes
+from animation_preview_review import RETENTION_ACTIONS, job_path, tree_bytes
 from sequence_encoder import preflight_encoder
 from shutter_sequence import file_digest, json_bytes, ratio, read_json, require, sync_dir, value_digest, write_new
 
@@ -112,7 +112,7 @@ def render_transition(root, plan, cli, options, *, progress=lambda *_: None, can
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
-    for action in ("render", "status", "accept", "discard"):
+    for action in ("render", "status", "accept", "discard", "results", *RETENTION_ACTIONS):
         command = actions.add_parser(action)
         command.add_argument("--review", type=Path, required=True)
         if action == "render":
@@ -127,7 +127,7 @@ def main():
             command.add_argument("--duration")
             command.add_argument("--alignment", choices=("saved", "center", "open"), default="saved")
             command.add_argument("--crop", nargs=4, type=int)
-        elif action != "status":
+        elif action not in ("status", "inventory"):
             command.add_argument("--job", required=True)
     args = parser.parse_args()
     try:

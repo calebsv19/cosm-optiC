@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from animation_preview import CONFIG, current_plan, publish_preview, render_process, review_action
-from animation_preview_review import job_path, tree_bytes
+from animation_preview_review import RETENTION_ACTIONS, job_path, tree_bytes
 from scene_workflow_delivery import frame_manifest
 from shutter_sequence import (
     config_inventory, copy_config, file_digest, json_bytes, ratio, rational, read_json,
@@ -329,7 +329,7 @@ def optics_action(root, action, job=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
-    for action in ("render", "status", "accept", "discard"):
+    for action in ("render", "status", "accept", "discard", "results", *RETENTION_ACTIONS):
         command = actions.add_parser(action)
         command.add_argument("--review", type=Path, required=True)
         if action == "render":
@@ -341,7 +341,7 @@ def main():
             command.add_argument("--duration")
             command.add_argument("--alignment", choices=("center", "open", "saved"), default="saved")
             command.add_argument("--crop", nargs=4, type=int)
-        elif action != "status":
+        elif action not in ("status", "inventory"):
             command.add_argument("--job", required=True)
     a = parser.parse_args()
     try:

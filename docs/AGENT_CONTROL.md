@@ -35,6 +35,12 @@ The Render workspace and MCP also share local single-frame start, progress,
 cancel and verified result controls. See [render MCP](render_mcp.md) for exclusive
 context, job identity, unsaved-scene capture and result integrity semantics.
 
+For animation review, start with [Preview Range](render_mcp.md#animation-preview-range).
+Use Direct Light for camera and object motion, matched V3 stills for lens and
+shutter checks, and a short V3 transition clip when timing needs playback.
+The [headless guide](headless_agent_render_cli.md#manage-preview-storage) covers
+what the app retains, how to keep a result across revisions, and how to prune it.
+
 The File menu and MCP share guarded Open, Create and Save As commands. See
 [scene lifecycle MCP](scene_lifecycle_mcp.md) for dirty-scene protection, new-file
 publication, attachment continuity and the contained cross-directory dependency-copy boundaries.

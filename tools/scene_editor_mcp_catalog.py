@@ -193,6 +193,12 @@ METHODS['preview_refresh']=('preview.refresh','Refresh verified results from dis
 METHODS['preview_cancel']=('preview.cancel','Request cancellation of the active preview render by operation ID.',{'operation_id':{'type':'integer','minimum':1}})
 METHODS['preview_accept']=('preview.accept','Accept a verified candidate by job ID and retire the prior accepted preview.',_preview_job)
 METHODS['preview_discard']=('preview.discard','Discard the current verified candidate by job ID.',_preview_job)
+METHODS['preview_storage_inventory']=('preview.storage_inventory','Inventory retained preview media and dependencies without changing the review. Poll preview_status for the result.',{
+    'kind':{'enum':['motion','optics','transition']}})
+METHODS['preview_storage']=('preview.storage','Manage an exact accepted preview job. Use prune-plan before prune. Poll preview_status for the result.',{
+    'kind':{'enum':['motion','optics','transition']},
+    'operation':{'enum':['keep','unkeep','prune-plan','prune']},
+    **_preview_job})
 
 _preview_optical_settings = {
     'frame':{'type':'integer','minimum':-1,'maximum':1000000000},

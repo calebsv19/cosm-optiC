@@ -139,6 +139,18 @@ with subprocess.Popen([sys.executable, "-B", str(repo / "tools/scene_editor_mcp.
     preview("discard", job_id=candidate["job_id"])
     assert wait()["review"]["candidate"] is None
     assert not movie.parent.exists()
+    kept_id = ui_candidate["job_id"]
+    preview("storage", kind="motion", operation="keep", job_id=kept_id)
+    assert wait()["result"]["kept"]
+    preview("storage", kind="motion", operation="prune-plan", job_id=kept_id)
+    assert not wait()["result"]["can_prune"]
+    preview("storage", kind="motion", operation="prune", job_id=kept_id)
+    assert "kept" in wait("failed")["diagnostic"]
+    preview("storage", kind="motion", operation="unkeep", job_id=kept_id)
+    assert not wait()["result"]["kept"]
+    preview("storage_inventory", kind="motion")
+    storage = wait()["result"]
+    assert storage["jobs"][0]["job_id"] == kept_id and storage["jobs"][0]["can_prune"]
     assert call("scene_read")["revision"] == revision
     assert scene.read_bytes() == saved
     assert call("render_read")["render"] == options

@@ -19,10 +19,10 @@
 extern char **environ;
 
 typedef enum { PREVIEW_IDLE, PREVIEW_PLAN, PREVIEW_RENDER, PREVIEW_ACCEPT, PREVIEW_DISCARD,
-               PREVIEW_STATUS, PREVIEW_RESULTS, PREVIEW_OPEN, PREVIEW_FINAL_CHECK } PreviewAction;
+               PREVIEW_STATUS, PREVIEW_RESULTS, PREVIEW_OPEN, PREVIEW_FINAL_CHECK, PREVIEW_STORAGE } PreviewAction;
 typedef enum { PREVIEW_MOTION, PREVIEW_OPTICS, PREVIEW_TRANSITION } PreviewKind;
 
-static const char *const actions[] = {"idle", "plan", "render", "accept", "discard", "status", "results", "status", "final_check"};
+static const char *const actions[] = {"idle", "plan", "render", "accept", "discard", "status", "results", "results", "final_check", "storage"};
 static const char *const kinds[] = {"motion", "optics", "transition"};
 static struct {
     pid_t child;
@@ -31,7 +31,7 @@ static struct {
     uint64_t next_progress;
     bool cancel_pending;
     PreviewKind kind;
-    char work[PATH_MAX], diagnostic[512], plan_id[65], open_job[33];
+    char work[PATH_MAX], diagnostic[512], plan_id[65];
     const char *state;
     json_object *plan, *review, *optics_review, *transition_review, *progress, *result;
 } preview;
@@ -175,6 +175,13 @@ bool SceneEditorPreviewCommand(const char *name, json_object *params, char *mess
     else if (!strcmp(name, "results")) action = PREVIEW_RESULTS;
     else if (!strcmp(name, "open")) action = PREVIEW_OPEN;
     else if (!strcmp(name, "final_check") && kind == PREVIEW_MOTION) action = PREVIEW_FINAL_CHECK;
+    else if ((!strcmp(name, "storage") || !strcmp(name, "storage_inventory")) && kind == PREVIEW_MOTION) {
+        const char *storage_kind = word(params, "kind");
+        if (!strcmp(storage_kind, "optics")) kind = PREVIEW_OPTICS;
+        else if (!strcmp(storage_kind, "transition")) kind = PREVIEW_TRANSITION;
+        else if (strcmp(storage_kind, "motion")) return fail(message, size, "Select a preview review kind.");
+        action = PREVIEW_STORAGE;
+    }
     else return fail(message, size, "Unknown preview action.");
 
     char sha[65] = "";
@@ -185,13 +192,18 @@ bool SceneEditorPreviewCommand(const char *name, json_object *params, char *mess
 
     char renderer[PATH_MAX];
     const char *job = word(params, "job_id");
+    const char *storage_op = !strcmp(name, "storage_inventory") ? "inventory" : word(params, "operation");
+    if (action == PREVIEW_STORAGE && strcmp(storage_op, "inventory") && strcmp(storage_op, "keep") &&
+        strcmp(storage_op, "unkeep") && strcmp(storage_op, "prune-plan") && strcmp(storage_op, "prune"))
+        return fail(message, size, "Select a preview storage operation.");
     if (action == PREVIEW_RENDER) {
         if (!current_plan() || strcmp(word(params, "plan_id"), preview.plan_id))
             return fail(message, size, "Plan the current range and supply its plan ID.");
         if (!SceneEditorShutterHelper(renderer, sizeof(renderer)))
             return fail(message, size, "Native headless renderer is missing from this optiC build.");
     }
-    if (action == PREVIEW_ACCEPT || action == PREVIEW_DISCARD || action == PREVIEW_RESULTS || action == PREVIEW_OPEN) {
+    if (action == PREVIEW_ACCEPT || action == PREVIEW_DISCARD || action == PREVIEW_RESULTS ||
+        action == PREVIEW_OPEN || (action == PREVIEW_STORAGE && strcmp(storage_op, "inventory"))) {
         if (strlen(job) != 32 || strspn(job, "0123456789abcdef") != 32)
             return fail(message, size, "Supply a preview result job ID.");
     }
@@ -211,6 +223,8 @@ bool SceneEditorPreviewCommand(const char *name, json_object *params, char *mess
     }
     if (action == PREVIEW_FINAL_CHECK)
         json_object_object_add(request, "options", json_object_get(get(params, "options")));
+    if (action == PREVIEW_STORAGE)
+        json_object_object_add(request, "operation", json_object_new_string(storage_op));
     if (*job) json_object_object_add(request, "job_id", json_object_new_string(job));
     bool started = launch(action, kind, request, message, size);
     if (started && action == PREVIEW_PLAN) {
@@ -218,7 +232,6 @@ bool SceneEditorPreviewCommand(const char *name, json_object *params, char *mess
         preview.plan = NULL;
         preview.plan_id[0] = 0;
     }
-    if (started && action == PREVIEW_OPEN) snprintf(preview.open_job, sizeof(preview.open_job), "%s", job);
     json_object_put(request);
     return started;
 }
@@ -238,28 +251,22 @@ static json_object **current_review(void) {
 }
 
 static bool open_result(void) {
-    const char *slots[] = {"candidate", "accepted"};
-    for (size_t i = 0; i < sizeof(slots) / sizeof(slots[0]); ++i) {
-        json_object *result = get(*current_review(), slots[i]);
-        if (strcmp(word(result, "job_id"), preview.open_job)) continue;
-        const char *path = word(result, preview.kind == PREVIEW_OPTICS ? "image" : "video");
-        if (path[0] != '/' || strlen(path) >= PATH_MAX) return false;
-        static const char hex[] = "0123456789ABCDEF";
-        char url[3 * PATH_MAX + 8] = "file://";
-        size_t at = 7;
-        for (const unsigned char *c = (const unsigned char *)path; *c; ++c) {
-            if (strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/", *c))
-                url[at++] = (char)*c;
-            else {
-                url[at++] = '%';
-                url[at++] = hex[*c >> 4];
-                url[at++] = hex[*c & 15];
-            }
+    const char *path = word(preview.result, preview.kind == PREVIEW_OPTICS ? "image" : "video");
+    if (path[0] != '/' || strlen(path) >= PATH_MAX) return false;
+    static const char hex[] = "0123456789ABCDEF";
+    char url[3 * PATH_MAX + 8] = "file://";
+    size_t at = 7;
+    for (const unsigned char *c = (const unsigned char *)path; *c; ++c) {
+        if (strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/", *c))
+            url[at++] = (char)*c;
+        else {
+            url[at++] = '%';
+            url[at++] = hex[*c >> 4];
+            url[at++] = hex[*c & 15];
         }
-        url[at] = 0;
-        return SDL_OpenURL(url) == 0;
     }
-    return false;
+    url[at] = 0;
+    return SDL_OpenURL(url) == 0;
 }
 
 static void read_helper_error(void) {
@@ -300,7 +307,7 @@ void SceneEditorPreviewPoll(void) {
         preview.plan_revision = preview.requested_revision;
         snprintf(preview.plan_id, sizeof(preview.plan_id), "%s", word(output, "plan_id"));
     } else {
-        if (preview.action != PREVIEW_FINAL_CHECK) {
+        if (get(output, "review")) {
             json_object **review = current_review();
             json_object_put(*review);
             *review = json_object_get(get(output, "review"));

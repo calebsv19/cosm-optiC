@@ -8,10 +8,11 @@ import subprocess
 
 from test_animation_preview_optics import optical_scene
 from animation_preview import make_plan, render, review_action
-from animation_preview_handoff import bind, checked, export, physical_schedules, request_for, seal
+from animation_preview_handoff import bind, checked, export, physical_schedules, release, request_for, seal
 from animation_preview_optics import render_optics, optics_action
 from animation_preview_transition import render_transition, transition_action
 from sequence_temporal_review import verify_video
+from shutter_sequence import load_seal
 from shutter_sequence import file_digest, json_bytes, ratio, read_json
 
 
@@ -57,6 +58,9 @@ def check(cli, root):
         reject(reason, lambda: bind(motion, optics, {**final, **settings}))
     draft_dir = root / "physical-draft"
     export(motion, optics, final, draft_dir)
+    protected = review_action(motion, "prune-plan", candidate["job_id"])
+    assert not protected["can_prune"] and protected["handoffs"] == [str(draft_dir)]
+    reject("final handoff dependency", lambda: review_action(motion, "prune", candidate["job_id"]))
     with checked(draft_dir) as (draft, files):
         assert draft == accepted
         spec = files["shutter-0001.json"]
@@ -109,6 +113,13 @@ def check(cli, root):
     replacement = render_optics(optics, plan, cli, {"frame": 12, "mode": "both", "duration": "1/24"})
     optics_action(optics, "accept", replacement["job_id"])
     reject("Accepted review or intended final plan changed", lambda: request_for(off, 14))
+    assert Path(stills["image"]).is_file()
+    assert len(release(off)["released_jobs"]) == len(release(draft_dir)["released_jobs"]) == 2
+    assert release(off)["released_jobs"] == []
+    assert optics_action(optics, "prune", stills["job_id"])["retired_review_bytes"] == stills["bytes"]
+    assert review_action(motion, "prune", candidate["job_id"])["retired_review_bytes"] == candidate["bytes"]
+    assert load_seal(seals / "shutter-0001", cli)["frame_count"] == 7
+    assert file_digest(draft_dir / "scene.json") == accepted["scene_sha256"]
     print("Reviewed final Off preflight and Physical seals, drift refusals, paired transition PTS and retirement PASS")
 
 

@@ -887,13 +887,15 @@ primitives and self-contained authored motion, including authored camera rigs an
 edits. External assets and recorded simulation attachments use their own
 delivery paths.
 
-Review directories keep one accepted result and one current candidate. After a
+Review directories keep one accepted result, one current candidate, and any
+older accepted results explicitly kept for comparison or held by a handoff. After a
 successful render, each result contains `preview.mp4` and `preview.json`. The
 receipt binds the original saved scene hash, exact plan, selected native frame
 hashes, renderer/configuration identity and verified video. Native frames,
 encoder staging, snapshots and defaults are removed before publication. A new
 verified candidate replaces the previous candidate. Accept replaces the prior
-accepted result. Discard uses the same explicit job-ID guard.
+accepted result and removes the prior one unless it has a keep or a handoff.
+Discard uses the same explicit job-ID guard.
 
 ```sh
 python3 -B tools/animation_preview.py discard --review shot-preview --job CANDIDATE_ID
@@ -906,6 +908,33 @@ plan. A rendering or encoding failure leaves the previous review available.
 Status reports retained bytes, and mutations report bytes retired from working
 storage or superseded results. These commands affect only the selected preview
 review directory.
+
+### Manage preview storage
+
+In **Render → Preview range**, select motion, optical checks, or transition.
+The storage row shows the size of the selected accepted result. Click the
+result label to cycle through older retained results. **Keep** preserves it
+across revisions. Use it before opening a clip that another app needs to keep
+playing. optiC cannot track when an external player closes. Use **Release keep**
+when finished, then **Plan prune** and **Confirm prune**. The confirmation
+reports the selected result's size and applies to that job only.
+
+The same commands are available on the motion, optics and transition helpers.
+For example, for a motion review:
+
+```sh
+python3 -B tools/animation_preview.py inventory --review shot-preview
+python3 -B tools/animation_preview.py keep --review shot-preview --job JOB_ID
+python3 -B tools/animation_preview.py unkeep --review shot-preview --job JOB_ID
+python3 -B tools/animation_preview.py prune-plan --review shot-preview --job JOB_ID
+python3 -B tools/animation_preview.py prune --review shot-preview --job JOB_ID
+```
+
+`inventory` and `prune-plan` are read-only. They show exact retained bytes,
+approval slot, keep state and handoff references. Prune rechecks those guards
+and reports actual bytes deleted. A live render or handoff check holds the
+review lock. Untracked directories and the saved scene, final render inputs,
+and older render output roots are outside the deletion scope.
 
 ### Marked V3 optical checks
 
@@ -1002,6 +1031,19 @@ Use the frozen handoff folder as the runtime program root for that request.
 Preparing, verifying or sealing a handoff creates no final image and submits
 no job. A changed scene, replaced accepted review or modified native request
 fails readback before the next preparation step.
+
+New handoff exports hold the two accepted job IDs. Replacing a review archives
+held media and requires a fresh handoff. Keep the draft at its export path
+until you explicitly release it:
+
+```sh
+python3 -B tools/animation_preview_handoff.py release --handoff final-draft
+```
+
+Release the draft when abandoning it, when Shutter Off requests have all been
+prepared, or when you have verified the standalone Physical seal. This releases
+preview retention without removing the draft or seal. Drafts exported by older
+builds can be covered by **Keep** on the referenced results before pruning.
 
 ## Request Schema
 

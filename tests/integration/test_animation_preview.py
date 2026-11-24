@@ -164,6 +164,12 @@ def check(tool, cli, temp):
     # Simulate interruption after publishing acceptance and before deleting old media.
     with review_lock(review) as (state, _, _):
         change(review, state, accepted=third["job_id"], candidate=None, retiring=first["job_id"])
+    tracked = (review / "review.json").read_bytes()
+    storage = action("inventory")
+    assert {row["slot"] for row in storage["jobs"]} == {"accepted", "retiring"}
+    assert action("prune-plan", third["job_id"])["bytes"] == third["bytes"]
+    assert (review / "review.json").read_bytes() == tracked
+    assert Path(first["video"]).is_file()
     reopened = action("status")
     assert reopened["accepted"]["job_id"] == third["job_id"]
     assert reopened["retired_review_bytes"] == first["bytes"]
@@ -183,6 +189,7 @@ def check(tool, cli, temp):
         reader = subprocess.Popen(["/bin/sleep", "30"], pass_fds=(fd,))
     try:
         action("status", error="active writer")
+        action("prune", third["job_id"], error="active writer")
         assert working.is_dir()
     finally:
         reader.terminate()
@@ -198,6 +205,21 @@ def check(tool, cli, temp):
     accepted = action("accept", replacement["job_id"])
     assert accepted["retired_review_bytes"] == third["bytes"]
     runs(replacement)
+    kept = replacement["job_id"]
+    action("keep", kept)
+    next_clip = start(plan(18, 19))
+    assert action("accept", next_clip["job_id"])["retired_review_bytes"] == 0
+    assert action("results", kept)["video"] == replacement["video"]
+    assert not action("prune-plan", kept)["can_prune"]
+    action("prune", kept, error="kept or has a final handoff")
+    action("unkeep", kept)
+    unknown = review / "untracked"
+    unknown.mkdir()
+    assert action("inventory")["untracked_entries"] == ["untracked"]
+    assert action("prune", kept)["retired_review_bytes"] == replacement["bytes"]
+    assert not Path(replacement["video"]).exists() and unknown.is_dir()
+    assert action("prune", next_clip["job_id"])["retired_review_bytes"] == next_clip["bytes"]
+    assert action("status")["accepted"] is None and unknown.is_dir()
     assert file_digest(scene) == scene_sha
     print("Animation preview passed exact rational timing, native poses, three generations, failed encode, staleness, restart cleanup, writer exclusion and discard.")
 

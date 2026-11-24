@@ -59,6 +59,17 @@ static void animation_preview_range_acceptance(SceneEditor *editor, const char *
     json_object_put(status);
     render_mcp_control(editor, "preview_accept");
     json_object_put(wait_animation_preview(editor, "completed"));
+    render_mcp_control(editor, "preview_keep_result");
+    status = wait_animation_preview(editor, "completed");
+    assert(json_object_get_boolean(json_object_object_get(json_object_object_get(status, "result"), "kept")));
+    json_object_put(status);
+    render_mcp_control(editor, "preview_keep_result");
+    json_object_put(wait_animation_preview(editor, "completed"));
+    render_mcp_control(editor, "preview_prune_result");
+    status = wait_animation_preview(editor, "completed");
+    assert(json_object_get_boolean(json_object_object_get(json_object_object_get(status, "result"), "prune_plan")));
+    assert(json_object_object_get(json_object_object_get(status, "review"), "accepted"));
+    json_object_put(status);
 
     const char *script = getenv("OPTIC_PREVIEW_MCP_TEST");
     assert(script);

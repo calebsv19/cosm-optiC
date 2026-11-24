@@ -15,22 +15,24 @@
 
 enum { TOGGLE, IN, OUT, STEP, SET_IN, SET_OUT, PIN, AMBIENT, PLAN, START, CANCEL,
        OPEN, ACCEPT, DISCARD, OPTICS, OPTICAL_SCOPE, OPTICAL_MODE, OPTICAL_QUALITY,
-       OPTICAL_DURATION, OPTICAL_ALIGNMENT, TRANSITION, FINAL_CHECK, CONTROLS, PIN_CAPACITY = 32 };
+       OPTICAL_DURATION, OPTICAL_ALIGNMENT, TRANSITION, FINAL_CHECK, STORED_RESULT, KEEP_RESULT,
+       PRUNE_RESULT, CONTROLS, PIN_CAPACITY = 32 };
 static const char *const controls[] = {"preview_toggle", "preview_in", "preview_out", "preview_step",
     "preview_set_in", "preview_set_out", "preview_pin", "preview_ambient", "preview_plan",
     "preview_start", "preview_cancel", "preview_open", "preview_accept", "preview_discard",
     "preview_optics", "preview_optical_scope", "preview_optical_mode", "preview_optical_quality",
-    "preview_optical_duration", "preview_optical_alignment", "preview_transition", "preview_final_check"};
+    "preview_optical_duration", "preview_optical_alignment", "preview_transition", "preview_final_check",
+    "preview_stored_result", "preview_keep_result", "preview_prune_result"};
 
 static struct {
     bool open, initialized, ambient, optics, transition, single, fine;
     unsigned mode, alignment;
     int focus;
     int64_t span[3], pins[PIN_CAPACITY];
-    size_t count;
+    size_t count, stored_index;
     SDL_Rect box, buttons[CONTROLS];
     char input[24], duration[24], duration_label[56], fields[3][48];
-    char summary[128], detail[128], feedback[512], status[512], row_labels[96];
+    char summary[128], detail[128], feedback[512], status[512], row_labels[96], storage_label[56];
 } ui = {.focus = -1};
 
 static json_object *get(json_object *o, const char *key) { return json_object_object_get(o, key); }
@@ -127,6 +129,62 @@ static bool matches(json_object *plan) {
     return true;
 }
 
+static const char *storage_kind(void) {
+    return ui.optics ? (ui.transition ? "transition" : "optics") : "motion";
+}
+
+static json_object *storage_review(json_object *reply) {
+    return get(reply, ui.optics ? (ui.transition ? "transition_review" : "optical_review") : "review");
+}
+
+static json_object *selected_result(json_object *review, size_t *count) {
+    json_object *jobs = get(get(review, "inventory"), "jobs");
+    json_object *selected = NULL, *first = NULL;
+    *count = 0;
+    if (!json_object_is_type(jobs, json_type_array)) return NULL;
+    for (size_t i = 0; i < json_object_array_length(jobs); ++i) {
+        json_object *row = json_object_array_get_idx(jobs, i);
+        const char *slot = word(row, "slot");
+        if (strcmp(slot, "accepted") && strcmp(slot, "archived")) continue;
+        if (!first) first = row;
+        if ((*count)++ == ui.stored_index) selected = row;
+    }
+    return selected ? selected : first;
+}
+
+static bool prune_confirmed(json_object *reply, json_object *row) {
+    json_object *plan = get(reply, "result");
+    return row && !strcmp(word(reply, "action"), "storage") &&
+        json_object_get_boolean(get(plan, "prune_plan")) && json_object_get_boolean(get(plan, "can_prune")) &&
+        !strcmp(word(plan, "job_id"), word(row, "job_id")) && json_object_get_boolean(get(row, "can_prune"));
+}
+
+static void storage_action(int control) {
+    json_object *reply = SceneEditorPreviewRead();
+    size_t count;
+    json_object *row = selected_result(storage_review(reply), &count);
+    if (row && control == STORED_RESULT) ui.stored_index = (ui.stored_index + 1) % count;
+    else if (row) {
+        const char *operation = control == KEEP_RESULT ?
+            (json_object_get_boolean(get(row, "kept")) ? "unkeep" : "keep") :
+            (prune_confirmed(reply, row) ? "prune" : "prune-plan");
+        json_object *params = json_object_new_object();
+        json_object_object_add(params, "kind", json_object_new_string(storage_kind()));
+        json_object_object_add(params, "operation", json_object_new_string(operation));
+        json_object_object_add(params, "job_id", json_object_new_string(word(row, "job_id")));
+        SceneEditorPreviewCommand("storage", params, ui.feedback, sizeof(ui.feedback));
+        json_object_put(params);
+    }
+    json_object_put(reply);
+}
+
+static const char *open_job(json_object *review, json_object *candidate, json_object *accepted) {
+    size_t count;
+    json_object *row = selected_result(review, &count);
+    if (!strcmp(word(row, "slot"), "archived")) return word(row, "job_id");
+    return word(candidate ? candidate : accepted, "job_id");
+}
+
 static void do_action(int control) {
     json_object *reply = SceneEditorPreviewRead();
     json_object *plan = get(reply, "plan"), *review = get(reply, "review");
@@ -142,7 +200,7 @@ static void do_action(int control) {
         json_object_object_add(params, "operation_id", json_object_get(get(reply, "operation_id")));
     } else if (control == OPEN || control == ACCEPT || control == DISCARD) {
         action = control == OPEN ? "open" : control == ACCEPT ? "accept" : "discard";
-        const char *job = word(candidate ? candidate : control == OPEN ? accepted : NULL, "job_id");
+        const char *job = control == OPEN ? open_job(review, candidate, accepted) : word(candidate, "job_id");
         json_object_object_add(params, "job_id", json_object_new_string(job));
     }
     if (action) SceneEditorPreviewCommand(action, params, ui.feedback, sizeof(ui.feedback));
@@ -209,7 +267,7 @@ static void optical_action(int control) {
         if (ui.transition)
             action = control == OPEN ? "transition_open" : control == ACCEPT ? "transition_accept" : "transition_discard";
         else action = control == OPEN ? "optics_open" : control == ACCEPT ? "optics_accept" : "optics_discard";
-        const char *job = word(candidate ? candidate : control == OPEN ? accepted : NULL, "job_id");
+        const char *job = control == OPEN ? open_job(review, candidate, accepted) : word(candidate, "job_id");
         json_object_object_add(params, "job_id", json_object_new_string(job));
     }
     if (action) SceneEditorPreviewCommand(action, params, ui.feedback, sizeof(ui.feedback));
@@ -219,6 +277,7 @@ static void optical_action(int control) {
 
 static void toggle_optics(void) {
     ui.optics = !ui.optics;
+    ui.stored_index = 0;
     if (ui.optics) SceneEditorPreviewCommand(ui.transition ? "transition_refresh" : "optics_refresh",
                                               NULL, ui.feedback, sizeof(ui.feedback));
 }
@@ -269,10 +328,12 @@ bool SceneEditorPreviewPanelEvent(SDL_Event *event) {
         if (!hit(ui.buttons[i], x, y)) continue;
         if (SceneEditorPreviewBusy() && i != CANCEL) return true;
         ui.feedback[0] = 0;
-        if (i == OPTICS) toggle_optics();
+        if (i >= STORED_RESULT) storage_action(i);
+        else if (i == OPTICS) toggle_optics();
         else if (ui.optics) {
             if (i == TRANSITION) {
                 ui.transition = !ui.transition;
+                ui.stored_index = 0;
                 SceneEditorPreviewCommand(ui.transition ? "transition_refresh" : "optics_refresh", NULL,
                                           ui.feedback, sizeof(ui.feedback));
             } else if (i == OPTICAL_SCOPE) ui.single = !ui.single;
@@ -324,6 +385,43 @@ static void optical_rows(json_object *result) {
                          PRId64, json_object_get_int64(json_object_array_get_idx(frames, i)));
 }
 
+static void draw_storage(SDL_Renderer *r, int cell, int y, json_object *reply) {
+    json_object *review = storage_review(reply);
+    size_t count;
+    json_object *row = selected_result(review, &count);
+    bool busy = SceneEditorPreviewBusy(), confirmed = prune_confirmed(reply, row);
+    const char *slot = word(row, "slot");
+    const bool kept = json_object_get_boolean(get(row, "kept"));
+    const bool can_prune = json_object_get_boolean(get(row, "can_prune"));
+    snprintf(ui.storage_label, sizeof(ui.storage_label), "%s %.0f KB",
+             row ? (!strcmp(slot, "archived") ? "Older" : "Accepted") : "Retained",
+             json_object_get_double(row ? get(row, "bytes") : get(get(review, "inventory"), "retained_bytes")) / 1000);
+    const char *const labels[] = {ui.storage_label, kept ? "Release keep" : "Keep",
+        confirmed ? "Confirm prune" : can_prune ? "Plan prune" : row && !kept ? "Final handoff" : "Prune"};
+    const bool enabled[] = {!busy && count > 1, !busy && row, !busy && can_prune};
+    for (int i = 0; i < 3; ++i) {
+        const int id = STORED_RESULT + i;
+        ui.buttons[id] = (SDL_Rect){ui.box.x + 6 + i * (cell + 6), ui.box.y + y, cell, 28};
+        SceneEditorSharedUiPanelButton(r, 11, 100 + (unsigned)i, ui.buttons[id], labels[i], false, enabled[i]);
+        if (!enabled[i]) ui.buttons[id] = (SDL_Rect){0};
+    }
+}
+
+static bool describe_prune(json_object *reply) {
+    if (strcmp(word(reply, "action"), "storage")) return false;
+    json_object *result = get(reply, "result");
+    if (get(result, "pruned"))
+        snprintf(ui.status, sizeof(ui.status), "Pruned preview  •  %.1f KB removed",
+                 json_object_get_double(get(result, "retired_review_bytes")) / 1000);
+    else {
+        size_t count;
+        if (!prune_confirmed(reply, selected_result(storage_review(reply), &count))) return false;
+        snprintf(ui.status, sizeof(ui.status), "Confirm to remove this preview  •  %.1f KB",
+                 json_object_get_double(get(result, "bytes")) / 1000);
+    }
+    return true;
+}
+
 static void draw_optics(SDL_Renderer *r, int cell) {
     json_object *reply = SceneEditorPreviewRead(), *plan = get(reply, "plan");
     json_object *review = get(reply, ui.transition ? "transition_review" : "optical_review");
@@ -357,7 +455,7 @@ static void draw_optics(SDL_Renderer *r, int cell) {
             !strcmp(word(reply, "action"), "render") && strcmp(word(reply, "state"), "canceling");
         else if (id == ACCEPT) enabled = enabled && candidate && !SceneEditorDocumentIsDirty() &&
             !json_object_get_boolean(get(candidate, "stale"));
-        else if (id == OPEN) enabled = enabled && (candidate || accepted);
+        else if (id == OPEN) enabled = enabled && *open_job(review, candidate, accepted);
         else if (id == DISCARD) enabled = enabled && candidate;
         SceneEditorSharedUiPanelButton(r, 11, 70 + (unsigned)id, ui.buttons[id], labels[i],
                                       id == OPTICAL_DURATION && ui.focus == 3, enabled);
@@ -388,6 +486,7 @@ static void draw_optics(SDL_Renderer *r, int cell) {
     else if (busy) snprintf(ui.status, sizeof(ui.status), "Preview %s…", word(reply, "state"));
     else if (*ui.feedback && !strstr(ui.feedback, " started."))
         snprintf(ui.status, sizeof(ui.status), "%s", ui.feedback);
+    else if (describe_prune(reply)) { /* Uses the exact storage receipt. */ }
     else if (candidate || accepted)
         snprintf(ui.status, sizeof(ui.status), "%s  •  %.0f KB kept",
                  candidate ? "Comparison ready" : "Accepted comparison",
@@ -396,6 +495,7 @@ static void draw_optics(SDL_Renderer *r, int cell) {
     SDL_Color color = {225, 230, 240, 255};
     scene_editor_shared_label_at(r, ui.summary, ui.box.x+8, ui.box.y+171, color, 12);
     scene_editor_shared_label_at(r, ui.row_labels, ui.box.x+8, ui.box.y+191, color, 12);
+    draw_storage(r, cell, 234, reply);
     SDL_Rect clip = ui.box, old;
     bool clipped = SDL_RenderIsClipEnabled(r);
     SDL_RenderGetClipRect(r, &old);
@@ -415,7 +515,7 @@ void SceneEditorPreviewPanelDraw(SDL_Renderer *r, SDL_Rect viewport) {
     SceneEditorSharedUiPanelButton(r, 11, 1, ui.buttons[TOGGLE], "Preview range", ui.open, true);
     if (!ui.open) return;
     int width = SDL_min(viewport.w - 16, 360);
-    ui.box = (SDL_Rect){viewport.x + 8, viewport.y + 42, width, ui.optics ? 237 : 226};
+    ui.box = (SDL_Rect){viewport.x + 8, viewport.y + 42, width, ui.optics ? 270 : 266};
     SDL_SetRenderDrawColor(r, 30, 34, 43, 255);
     SDL_RenderFillRect(r, &ui.box);
     int cell = (width - 24) / 3;
@@ -439,7 +539,7 @@ void SceneEditorPreviewPanelDraw(SDL_Renderer *r, SDL_Rect viewport) {
         }
         bool enabled = !busy && (i != START || matches(plan)) &&
             (i != ACCEPT || (candidate && !SceneEditorDocumentIsDirty() && !json_object_get_boolean(get(candidate, "stale")))) &&
-            (i != DISCARD || candidate) && (i != OPEN || candidate || accepted);
+            (i != DISCARD || candidate) && (i != OPEN || *open_job(review, candidate, accepted));
         if (i == CANCEL) enabled = busy && !strcmp(word(reply, "action"), "render") &&
             strcmp(word(reply, "state"), "canceling");
         SceneEditorSharedUiPanelButton(r, 11, 10 + (unsigned)i, ui.buttons[i], text,
@@ -465,6 +565,7 @@ void SceneEditorPreviewPanelDraw(SDL_Renderer *r, SDL_Rect viewport) {
     else if (busy) snprintf(ui.status, sizeof(ui.status), "Preview %s…", word(reply, "state"));
     else if (*ui.feedback && (!strstr(ui.feedback, " started.")))
         snprintf(ui.status, sizeof(ui.status), "%s", ui.feedback);
+    else if (describe_prune(reply)) { /* Uses the exact storage receipt. */ }
     else if (candidate || accepted)
         snprintf(ui.status, sizeof(ui.status), "%s  •  %.0f KB kept",
                  candidate ? "Candidate ready" : "Accepted clip",
@@ -473,6 +574,7 @@ void SceneEditorPreviewPanelDraw(SDL_Renderer *r, SDL_Rect viewport) {
     SDL_Color color = {225, 230, 240, 255};
     scene_editor_shared_label_at(r, ui.summary, ui.box.x+8, ui.box.y+170, color, 12);
     scene_editor_shared_label_at(r, ui.detail, ui.box.x+8, ui.box.y+188, color, 12);
+    draw_storage(r, cell, 230, reply);
     SDL_Rect clip = ui.box, old;
     bool clipped = SDL_RenderIsClipEnabled(r);
     SDL_RenderGetClipRect(r, &old);
