@@ -83,9 +83,23 @@ with subprocess.Popen([sys.executable, "-B", str(repo / "tools/scene_editor_mcp.
         assert accepted["optical_review"]["accepted"]["job_id"] == result["job_id"]
         assert accepted["review"]["accepted"]["job_id"] == motion["job_id"]
         assert not Path(optical["image"]).exists()
+        clip = json.loads((scene.parent / "transition-preview-ui.json").read_text())
+        preview("transition_results", job_id=clip["job_id"])
+        assert wait()["result"] == clip
+        assert (clip["first"], clip["last"], clip["frame_count"]) == (22, 26, 5)
+        preview("final_check", options={"mode":"physical", "width":512, "height":288,
+                                         "strata":24, "spp":4, "duration":"1/24"})
+        assert "duration differs" in wait("failed")["diagnostic"]
+        preview("final_check", options={"mode":"physical", "width":512, "height":288,
+                                         "strata":24, "spp":4, "duration":"1/48"})
+        final = wait()["result"]
+        assert final["first"] == 10 and final["last"] == 38
+        assert final["accepted"]["motion"]["job_id"] == motion["job_id"]
+        assert final["accepted"]["optics"]["job_id"] == result["job_id"]
+        assert final["shots"][0]["camera_id"] == "camera/main"
         assert call("render_read")["render"] == options
         assert call("scene_read")["revision"] == revision and scene.read_bytes() == saved
-        print("Optical Preview MCP matched single-mark refinement and independent accept: PASS")
+        print("Optical Preview MCP refinement, transition readback, final plan and drift refusal: PASS")
         sys.exit(0)
 
     native = json.loads((scene.parent / "preview-ui-plan.json").read_text())

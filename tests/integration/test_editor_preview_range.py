@@ -32,13 +32,17 @@ def run(binary, root, optics):
                            stdout=log, stderr=subprocess.STDOUT, check=True, timeout=120)
     assert scene.read_bytes() == source
     reviews = list(root.glob(".optic-preview-*"))
-    assert len(reviews) == (2 if optics else 1)
+    assert len(reviews) == (3 if optics else 1)
     for review in reviews:
         state = json.loads((review / "review.json").read_text())
         assert not any(state[slot] for slot in ("candidate", "working", "retiring"))
         accepted = review / ("run-" + state["accepted"])
         assert list(review.glob("run-*")) == [accepted]
-        media = "comparison.png" if review.name.startswith(".optic-preview-optics-") else "preview.mp4"
+        media = "preview.mp4"
+        if review.name.startswith(".optic-preview-optics-"):
+            media = "comparison.png"
+        elif review.name.startswith(".optic-preview-transition-"):
+            media = "transition.mp4"
         assert {p.name for p in accepted.iterdir()} == {media, "preview.json"}
     assert not (root / ".optic-renders").exists()
     print("Preview Range native compact layout, MCP parity, reopen, saved/final isolation and preview retirement PASS")

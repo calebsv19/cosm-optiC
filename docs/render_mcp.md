@@ -137,3 +137,19 @@ for verified media and receipt paths, `preview_optics_refresh` to reload
 them, and `preview_optics_accept` or `preview_optics_discard` for the optical
 candidate by job ID. These commands use the current scene revision. Accepting
 an optical comparison preserves the motion review independently.
+
+### Transition and final plan readback
+
+`preview_transition_start` uses the same motion `plan_id` and optical controls.
+The options use `mark`, `before`, `after` and `step` for clip timing. The mark
+must be pinned. Poll `preview_status` for progress and the independent
+`transition_review`. The matching `preview_transition_results`,
+`preview_transition_refresh`, `preview_transition_accept` and
+`preview_transition_discard` target that review.
+
+`preview_final_check` reads the accepted motion and optical reviews. Supply
+`options.mode` as `off` or `physical`. Optional expected bounds, width and
+height, duration and alignment are checked against the reviews. Final quality
+budgets can be supplied for readback as `off_spp` or `strata` and `spp`.
+Poll `preview_status` for the plan or mismatch diagnostic. Use the headless
+handoff export and native seal commands to prepare a durable packet.

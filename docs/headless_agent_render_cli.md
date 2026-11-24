@@ -947,6 +947,62 @@ comparison verifies. Physical preflights each selected frame. The error
 identifies the frame if the shutter interval crosses a cut, extends past the
 authored coverage or fails another native exposure check.
 
+### Transition clips and final handoff
+
+In **Optical checks**, choose **Transition clip** and seek to a pinned frame.
+The desktop clip takes up to two frames on either side within the planned
+range. The optical mode, quality, duration and alignment controls apply to
+the clip. In a paired clip Off is on the left and Physical is on the right.
+The CLI can change the extent and sample step. Sparse samples hold on the
+authored playback grid. The marked frame and endpoints remain sampled.
+
+```sh
+python3 -B tools/animation_preview_transition.py render --plan preview-plan.json \
+  --cli /path/to/ray_tracing_render_headless --review transition-preview \
+  --mark 24 --before 4 --after 4 --step 2 --duration 1/24
+python3 -B tools/animation_preview_transition.py accept --review transition-preview --job CANDIDATE_ID
+```
+
+Transition review keeps a verified MP4 and receipt under its own accepted and
+candidate slots. It retires native images, linear films and encoding staging
+after verifying the video. In, Out, exact rational duration and the source
+frame map are recorded. Physical preflights the sampled apertures before
+rendering. A refused frame is reported at its original authored address.
+
+**Check final plan** reads the accepted motion and optical reviews. Select
+Off or Physical in the optical controls to check that mode. The combined
+comparison uses the saved shutter mode for this check. The readback binds the
+exact accepted range and rational frame rate, the camera and shot edit, lens
+and focus track, aspect and reviewed shutter duration and alignment. It
+reports which marked frames have optical evidence. The CLI can additionally
+check an intended range, resolution and shutter settings, then export a
+frozen scene, configuration and exact native request definitions.
+
+```sh
+python3 -B tools/animation_preview_handoff.py export \
+  --motion-review shot-preview --optical-review optical-preview \
+  --mode physical --width 640 --height 360 --strata 24 --spp 4 --output final-draft
+python3 -B tools/animation_preview_handoff.py verify --handoff final-draft
+python3 -B tools/animation_preview_handoff.py seal --handoff final-draft \
+  --cli /path/to/ray_tracing_render_headless --output final-seals
+```
+
+Physical export supplies native schedules split at shot boundaries and at
+the existing shutter sequence capacity. The `seal` step reruns the accepted
+review checks and uses native preflight for every final aperture. An exposure
+crossing a cut or outside the source coverage blocks sealing. The seals
+carry the handoff digest and can enter the existing
+[foreground worker delivery workflow](v3_physical_shutter.md#portable-worker-delivery).
+
+For Shutter Off, export with `--mode off` and explicit dimensions. The saved
+V3 profile supplies the sample budget unless `--off-spp` is provided.
+`animation_preview_handoff.py frame --handoff final-draft --frame 24` emits a
+verified ordinary V3 still request with the exact authored camera and frame.
+Use the frozen handoff folder as the runtime program root for that request.
+Preparing, verifying or sealing a handoff creates no final image and submits
+no job. A changed scene, replaced accepted review or modified native request
+fails readback before the next preparation step.
+
 ## Request Schema
 
 The request root must declare:

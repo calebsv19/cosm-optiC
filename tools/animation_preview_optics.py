@@ -24,7 +24,7 @@ QUALITY = {"quick": (24, 12, 2), "fine": (96, 24, 4)}
 MODES = {"off": ("off",), "physical": ("physical",), "both": ("off", "physical")}
 
 
-def options_for(plan, options):
+def options_for(plan, options, *, selected_frames=None):
     plan = current_plan(plan)
     require(type(options) is dict and set(options) <=
             {"frame", "mode", "quality", "duration", "alignment", "crop"}, "invalid optical preview settings")
@@ -64,7 +64,7 @@ def options_for(plan, options):
             "Optical comparison crop is outside the planned image.")
     rig = ray["authoring"].get("camera_rig")
     require("physical" not in MODES[mode] or rig, "Physical checks require a saved authored camera rig.")
-    frames = pins if frame == -1 else [frame]
+    frames = selected_frames if selected_frames is not None else pins if frame == -1 else [frame]
     cameras = {}
     if rig:
         origin = rig["range"]["start_frame"]
@@ -184,7 +184,7 @@ def previous_rows(directory, state, family, renderer, configs):
     return None, []
 
 
-def build(directory, state, lock, plan, frames, profile, cameras, family, quality, cli, ffmpeg, ffprobe, progress, cancel):
+def optical_workspace(directory, plan, cli):
     work = directory / "work"
     work.mkdir()
     (work / "tmp").mkdir()
@@ -193,6 +193,17 @@ def build(directory, state, lock, plan, frames, profile, cameras, family, qualit
     require(file_digest(scene) == plan["scene_sha256"], "Scene changed during optical snapshot.")
     copy_config(CONFIG, work / "config")
     configs, renderer = config_inventory(work), file_digest(cli)
+    return work, configs, renderer
+
+
+def verified_optical_inputs(work, plan, cli, configs, renderer):
+    current_plan(plan)
+    require(file_digest(work / "scene.json") == plan["scene_sha256"] and file_digest(cli) == renderer and
+            config_inventory(work) == configs, "Optical render inputs changed.")
+
+
+def capture_rows(work, plan, frames, profile, cameras, family, quality, cli,
+                 renderer, ffmpeg, progress, cancel, lock):
     modes = MODES[family["mode"]]
     off_spp, strata, spp = QUALITY[quality]
     witnesses = {}
@@ -228,6 +239,16 @@ def build(directory, state, lock, plan, frames, profile, cameras, family, qualit
         png(ffmpeg, images, graph, row, lock, cancel)
         rows[frame] = row, {"frame": frame, "camera_id": cameras.get(frame), "quality": quality, **evidence}
 
+    return rows
+
+
+def build(directory, state, lock, plan, frames, profile, cameras, family, quality, cli, ffmpeg, ffprobe, progress, cancel):
+    work, configs, renderer = optical_workspace(directory, plan, cli)
+    rows = capture_rows(work, plan, frames, profile, cameras, family, quality, cli,
+                        renderer, ffmpeg, progress, cancel, lock)
+    modes = MODES[family["mode"]]
+    _, _, width, height = family["crop"]
+    total = len(frames) * len(modes)
     # A higher-quality single-mark rerender replaces its row while keeping
     # compatible verified rows at their original sampling budgets.
     if len(frames) < len(plan["pins"]):
@@ -239,7 +260,7 @@ def build(directory, state, lock, plan, frames, profile, cameras, family, qualit
             row = work / f"row-{frame}.png"
             png(ffmpeg, [sheet], f"crop={width * len(modes)}:{height}:0:{height * index}:exact=1", row, lock, cancel)
             rows[frame] = row, old
-    progress("verifying comparison", done, total)
+    progress("verifying comparison", total, total)
     ordered = [rows[f] for f in sorted(rows)]
     destination = directory / "comparison.png"
     png(ffmpeg, [p for p, _ in ordered], f"vstack=inputs={len(ordered)}" if len(ordered) > 1 else None,
@@ -252,9 +273,7 @@ def build(directory, state, lock, plan, frames, profile, cameras, family, qualit
             "Published optical comparison dimensions differ.")
     run([ffmpeg, "-v", "error", "-nostdin", "-xerror", "-i", str(destination), "-f", "null", "-"],
         lock, cancel, "Optical comparison decode")
-    current_plan(plan)
-    require(file_digest(scene) == plan["scene_sha256"] and file_digest(cli) == renderer and
-            config_inventory(work) == configs, "Optical render inputs changed.")
+    verified_optical_inputs(work, plan, cli, configs, renderer)
     with destination.open("rb") as stream_file:
         os.fsync(stream_file.fileno())
     receipt = {"schema": RESULT, "job_id": directory.name.removeprefix("run-"),

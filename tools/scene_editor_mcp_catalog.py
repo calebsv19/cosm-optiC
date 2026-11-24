@@ -211,6 +211,27 @@ METHODS['preview_optics_refresh']=('preview.optics_refresh','Refresh the separat
 METHODS['preview_optics_accept']=('preview.optics_accept','Accept a verified optical comparison independently of the motion clip.',_preview_job)
 METHODS['preview_optics_discard']=('preview.optics_discard','Discard an optical candidate without changing the motion clip.',_preview_job)
 
+_preview_clip_settings = {
+    **{key:value for key,value in _preview_optical_settings.items() if key != 'frame'},
+    'mark':_preview_frame, 'before':_preview_frame, 'after':_preview_frame, 'step':{'type':'integer','minimum':1},
+}
+METHODS['preview_transition_start']=('preview.transition_start','Render a short V3 clip around a marked frame. The extent is clipped to the planned range. Poll preview_status.',{
+    'plan_id':{'type':'string','minLength':64,'maxLength':64},
+    'options':{'type':'object','properties':_preview_clip_settings,
+               'required':['mark','before','after','step','mode','quality','duration','alignment'],'additionalProperties':False}})
+METHODS['preview_transition_results']=('preview.transition_results','Verify a retained transition clip by job ID. Poll preview_status.',_preview_job)
+METHODS['preview_transition_refresh']=('preview.transition_refresh','Refresh the separate saved transition review.',{})
+METHODS['preview_transition_accept']=('preview.transition_accept','Accept a verified transition clip independently.',_preview_job)
+METHODS['preview_transition_discard']=('preview.transition_discard','Discard a transition candidate without changing the other reviews.',_preview_job)
+METHODS['preview_final_check']=('preview.final_check','Check the two accepted reviews against final V3 intent. Poll preview_status for the readback.',{
+    'options':{'type':'object','properties':{
+        'mode':{'enum':['off','physical']},'first':_preview_frame,'last':_preview_frame,
+        'width':{'type':'integer','minimum':16},'height':{'type':'integer','minimum':16},
+        'off_spp':{'type':'integer','minimum':1,'maximum':8192},
+        'strata':{'type':'integer','minimum':1,'maximum':128}, 'spp':{'type':'integer','minimum':1,'maximum':8192},
+        'duration':{'type':'string','maxLength':45},'alignment':{'enum':['center','open']}},
+        'required':['mode'],'additionalProperties':False}})
+
 def tool_list():
     result=[]
     for name,(method,description,fields) in METHODS.items():

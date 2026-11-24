@@ -207,6 +207,28 @@ def native_frame(cli, workspace, plan, frame, lock_fd, cancel=None):
                                        "camera": summary["evaluated_camera"]}
 
 
+def encode_preview_slots(stage, movie, rate, count, dimensions, encoder, len_frames,
+                         lock_fd, progress, cancel, *, extension):
+    cancel()
+    progress("encoding", len_frames, len_frames)
+    encode = render_process([
+        encoder["ffmpeg"], "-v", "error", "-nostdin", "-n", "-framerate", str(rate),
+        "-start_number", "0", "-i", str(stage / f"slot_%010d.{extension}"),
+        "-frames:v", str(count), *encoding_args(encoder["encoder"]),
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-video_track_timescale",
+        str(rate.numerator), "-movie_timescale", str(rate.numerator), str(movie),
+    ], lock_fd, cancel=cancel, text=True, errors="replace")
+    cancel()
+    require(encode.returncode == 0, f"preview encode failed: {encode.stderr.strip()[-1000:]}")
+    progress("verifying", len_frames, len_frames)
+    stream = verify_video(movie, rate, count, encoder["ffmpeg"], encoder["ffprobe"],
+                          TIMEOUT, pass_fds=(lock_fd,))
+    require((stream["width"], stream["height"], stream["codec_name"]) ==
+            (*dimensions, encoder["codec"]),
+            "video dimensions or codec differ from the preview plan")
+    return stream
+
+
 def build_clip(root, plan, cli, encoder, lock_fd, progress, cancel):
     workspace = root / "work"
     workspace.mkdir()
@@ -231,25 +253,10 @@ def build_clip(root, plan, cli, encoder, lock_fd, progress, cancel):
             # files retain their absolute authored addresses.
             (stage / f"slot_{i:010d}.bmp").symlink_to(source)
         slot += row["hold_frames"]
-    rate = ratio(plan["rate"])
     movie = root / "preview.mp4"
-    cancel()
-    progress("encoding", len(receipts), len(receipts))
-    encode = render_process([
-        encoder["ffmpeg"], "-v", "error", "-nostdin", "-n", "-framerate", str(rate),
-        "-start_number", "0", "-i", str(stage / "slot_%010d.bmp"),
-        "-frames:v", str(plan["frame_count"]), *encoding_args(encoder["encoder"]),
-        "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-video_track_timescale",
-        str(rate.numerator), "-movie_timescale", str(rate.numerator), str(movie),
-    ], lock_fd, cancel=cancel, text=True, errors="replace")
-    cancel()
-    require(encode.returncode == 0, f"preview encode failed: {encode.stderr.strip()[-1000:]}")
-    progress("verifying", len(receipts), len(receipts))
-    stream = verify_video(movie, rate, plan["frame_count"], encoder["ffmpeg"], encoder["ffprobe"],
-                          TIMEOUT, pass_fds=(lock_fd,))
-    require((stream["width"], stream["height"], stream["codec_name"]) ==
-            (plan["width"], plan["height"], encoder["codec"]),
-            "video dimensions or codec differ from the preview plan")
+    stream = encode_preview_slots(stage, movie, ratio(plan["rate"]), plan["frame_count"],
+                                  (plan["width"], plan["height"]), encoder, len(receipts),
+                                  lock_fd, progress, cancel, extension="bmp")
     require(file_digest(scene) == plan["scene_sha256"] and file_digest(cli) == renderer_digest and
             config_inventory(workspace) == configs, "preview render inputs changed")
     current_plan(plan)

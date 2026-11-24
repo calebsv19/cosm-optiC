@@ -101,6 +101,11 @@ static void animation_optical_preview_acceptance(SceneEditor *editor, const char
         SDL_Rect rect;
         assert(SceneEditorRenderPanelControl("preview_open", &rect));
         json_object_put(status);
+        render_mcp_control(editor, "preview_transition");
+        status = wait_animation_preview(editor, "completed");
+        assert(json_object_object_get(json_object_object_get(status, "transition_review"), "accepted"));
+        assert(SceneEditorRenderPanelControl("preview_open", &rect));
+        json_object_put(status);
         fprintf(stderr, "Optical preview separate accepted reviews on native reopen: PASS\n");
         return;
     }
@@ -131,6 +136,25 @@ static void animation_optical_preview_acceptance(SceneEditor *editor, const char
     assert(json_object_to_file("optical-preview-ui.json", candidate) == 0);
     json_object_put(status);
     capture(editor, "optical-preview-compact.ppm");
+    render_mcp_control(editor, "preview_accept");
+    json_object_put(wait_animation_preview(editor, "completed"));
+    render_mcp_control(editor, "preview_final_check");
+    status = wait_animation_preview(editor, "completed");
+    json_object *draft = json_object_object_get(status, "result");
+    assert(draft && json_object_get_int(json_object_object_get(draft, "first")) == 10);
+    assert(json_object_get_int(json_object_object_get(draft, "last")) == 38);
+    json_object_put(status);
+    render_mcp_control(editor, "preview_transition");
+    json_object_put(wait_animation_preview(editor, "completed"));
+    assert(SceneEditorTimelineSeek(24));
+    SceneEditorSessionRuntimeRender(editor);
+    render_mcp_control(editor, "preview_start");
+    status = wait_animation_preview(editor, "completed");
+    json_object *clip = json_object_object_get(json_object_object_get(status, "transition_review"), "candidate");
+    assert(clip && json_object_get_int(json_object_object_get(clip, "frame_count")) == 5);
+    assert(json_object_to_file("transition-preview-ui.json", clip) == 0);
+    json_object_put(status);
+    capture(editor, "transition-preview-compact.ppm");
     render_mcp_control(editor, "preview_accept");
     json_object_put(wait_animation_preview(editor, "completed"));
 
