@@ -1,7 +1,7 @@
 #include "scene_editor_light_timeline_curve_edit.h"
 
 #include "animation/timeline_light_motion.h"
-#include "scene_editor_light_timeline_tracks.h"
+#include "scene_editor_light_timeline_edit.h"
 
 #include <math.h>
 
@@ -335,4 +335,61 @@ TimelineStatus scene_editor_light_timeline_constrain_adjacent_handles(
     constrain_cubic_segment(track, key_index, lane);
     return scene_editor_light_timeline_validate_lane_track(
         document, lane, track);
+}
+
+TimelineStatus scene_editor_light_timeline_drag_key(
+    const SceneEditorLightTimelineView* view,
+    const RuntimeSceneLightTimelineDocument* document,
+    const TimelineTrack* track,
+    SceneEditorLightTimelineLane lane,
+    size_t key_index,
+    const SDL_Rect* graph,
+    int x,
+    int y,
+    double base_intensity,
+    TimelineTrack* out_track) {
+    if (!view || !document || !track || !graph || !out_track ||
+        key_index >= track->key_count) {
+        return TIMELINE_STATUS_INVALID_ARGUMENT;
+    }
+    double normalized = scene_editor_light_timeline_view_normalized_at_x(
+        view, graph, x);
+    int64_t frame = document->timeline.range.start_frame +
+        (int64_t)llround(normalized *
+            (double)(document->timeline.range.frame_count - 1u));
+    double minimum = 0.0;
+    double maximum = 1.0;
+    scene_editor_light_timeline_lane_value_range(
+        lane, track, base_intensity, &minimum, &maximum);
+    double value = scene_editor_light_timeline_lane_value_at_y(
+        graph, y, minimum, maximum);
+    bool motion = lane == SCENE_EDITOR_LIGHT_TIMELINE_LANE_MOTION;
+    if (key_index == 0u || key_index + 1u == track->key_count) {
+        frame = track->keys[key_index].frame;
+        if (motion) value = track->keys[key_index].value.as.scalar;
+    } else {
+        int64_t minimum_frame = track->keys[key_index - 1u].frame + 1;
+        int64_t maximum_frame = track->keys[key_index + 1u].frame - 1;
+        if (frame < minimum_frame) frame = minimum_frame;
+        if (frame > maximum_frame) frame = maximum_frame;
+        if (motion) {
+            double minimum_progress = track->keys[key_index - 1u].value.as.scalar;
+            double maximum_progress = track->keys[key_index + 1u].value.as.scalar;
+            if (value < minimum_progress) value = minimum_progress;
+            if (value > maximum_progress) value = maximum_progress;
+            value = scene_editor_light_timeline_snap_progress_to_anchor(
+                document, value, graph->h > 0 ? 8.0 / (double)graph->h : 0.0,
+                NULL);
+            if (value < minimum_progress) value = minimum_progress;
+            if (value > maximum_progress) value = maximum_progress;
+        }
+    }
+    TimelineTrack candidate = *track;
+    TimelineStatus status =
+        TimelineTrackMoveScalarKey(&candidate, key_index, frame, value);
+    if (status != TIMELINE_STATUS_OK) return status;
+    status = scene_editor_light_timeline_constrain_adjacent_handles(
+        document, &candidate, key_index);
+    if (status == TIMELINE_STATUS_OK) *out_track = candidate;
+    return status;
 }
