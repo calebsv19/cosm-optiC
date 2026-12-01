@@ -831,32 +831,35 @@ static int run_render(const RayTracingAgentRenderRequest *request,
                       const char *job_status_path,
                       const char *job_id,
                       const char *request_path) {
-    RayTracingHeadlessPreflight preflight = {0};
+    RayTracingHeadlessPreflight *preflight = out_preflight;
     uint8_t *pixels = NULL;
     int preflight_code = 0;
     int setup_code = 0;
     struct timespec render_started_at = {0};
     struct timespec stage_started_at = {0};
 
-    if (!request || !out_preflight) return 2;
+    if (!request || !preflight) return 2;
+    /* Reuse the caller's report. V3 snapshots carry a bounded inline grid,
+       and a duplicate here would remain on the stack during scene loading. */
+    memset(preflight, 0, sizeof(*preflight));
     (void)clock_gettime(CLOCK_MONOTONIC, &render_started_at);
-    setup_code = ray_tracing_headless_validate_render_output_root(request, &preflight);
+    setup_code = ray_tracing_headless_validate_render_output_root(request, preflight);
     if (setup_code != 0) {
-        *out_preflight = preflight;
+
         return setup_code;
     }
 
-    preflight_code = run_preflight(request, &preflight, job_status_path, job_id, request_path);
+    preflight_code = run_preflight(request, preflight, job_status_path, job_id, request_path);
     if (preflight_code != 0) {
-        *out_preflight = preflight;
+
         return preflight_code;
     }
 
     setup_code = ray_tracing_headless_prepare_frame_directory_and_buffer(request,
-                                                                         &preflight,
+                                                                         preflight,
                                                                          &pixels);
     if (setup_code != 0) {
-        *out_preflight = preflight;
+
         return setup_code;
     }
 
@@ -882,11 +885,11 @@ static int run_render(const RayTracingAgentRenderRequest *request,
         const RuntimeNative3DTileSchedulerControl* active_scheduler_control = NULL;
         const char* checkpoint_asset_paths[6] = {
             request->volume_source_path,
-            preflight.volume_selected_first_frame_path,
-            preflight.volume_selected_last_frame_path,
-            preflight.water_surface_manifest_path,
-            preflight.water_surface_selected_first_frame_path,
-            preflight.water_surface_selected_last_frame_path
+            preflight->volume_selected_first_frame_path,
+            preflight->volume_selected_last_frame_path,
+            preflight->water_surface_manifest_path,
+            preflight->water_surface_selected_first_frame_path,
+            preflight->water_surface_selected_last_frame_path
         };
         const int frame_index = request->start_frame + i;
         int frame_status = 0;
@@ -894,40 +897,40 @@ static int run_render(const RayTracingAgentRenderRequest *request,
         ray_tracing_headless_compound_ingestion_init(&compound_ingestion);
 
         if (!(request->camera_id[0]?RayEvaluatedSceneCaptureViewSample(evaluated_sample,request->camera_id,&evaluated_scene):RayEvaluatedSceneCaptureSample(evaluated_sample, &evaluated_scene)) || !RayEvaluatedSceneBindViewport(&evaluated_scene.snapshot,request->width,request->height,&evaluated_scene.snapshot)) {
-            snprintf(preflight.diagnostics,
-                     sizeof(preflight.diagnostics),
+            snprintf(preflight->diagnostics,
+                     sizeof(preflight->diagnostics),
                      "evaluated-scene capture failed at frame %d: %.800s",
                      frame_index,
                      evaluated_scene.status_line);
             free(pixels);
-            *out_preflight = preflight;
+
             return 13;
         }
         if (!ray_tracing_headless_apply_inspection_evaluated_camera(
                 request, &evaluated_scene)) {
-            snprintf(preflight.diagnostics,
-                     sizeof(preflight.diagnostics),
+            snprintf(preflight->diagnostics,
+                     sizeof(preflight->diagnostics),
                      "evaluated-scene inspection camera failed at frame %d",
                      frame_index);
             free(pixels);
-            *out_preflight = preflight;
+
             return 13;
         }
         if (!ray_tracing_headless_compound_ingestion_prepare(
                 request, &evaluated_scene.snapshot, &compound_ingestion,
-                preflight.diagnostics, sizeof(preflight.diagnostics))) {
+                preflight->diagnostics, sizeof(preflight->diagnostics))) {
             ray_tracing_headless_compound_ingestion_free(&compound_ingestion);
             free(pixels);
-            *out_preflight = preflight;
+
             return 6;
         }
         ray_tracing_headless_note_evaluated_scene(
-            &preflight, &evaluated_scene.snapshot, i == 0);
+            preflight, &evaluated_scene.snapshot, i == 0);
 
         frame_status = ray_tracing_headless_prepare_frame_output(frame_path,
                                                                  sizeof(frame_path),
                                                                  request,
-                                                                 &preflight,
+                                                                 preflight,
                                                                  frame_index,
                                                                  job_status_path,
                                                                  job_id,
@@ -935,11 +938,11 @@ static int run_render(const RayTracingAgentRenderRequest *request,
         if (frame_status != 0) {
             ray_tracing_headless_compound_ingestion_free(&compound_ingestion);
             free(pixels);
-            *out_preflight = preflight;
+
             return frame_status;
         }
         ray_tracing_headless_note_rendering_frame_started(request,
-                                                          &preflight,
+                                                          preflight,
                                                           frame_index,
                                                           job_status_path,
                                                           job_id,
@@ -950,7 +953,7 @@ static int run_render(const RayTracingAgentRenderRequest *request,
         temporal_progress.job_id = job_id;
         temporal_progress.request_path = request_path;
         temporal_progress.frame_index = frame_index;
-        temporal_progress.frames_completed = preflight.frames_rendered;
+        temporal_progress.frames_completed = preflight->frames_rendered;
         temporal_progress.total_subpasses = request->temporal_frames;
         (void)clock_gettime(CLOCK_MONOTONIC, &temporal_progress.frame_started_at);
 
@@ -962,19 +965,19 @@ static int run_render(const RayTracingAgentRenderRequest *request,
                 request,
                 request_path,
                 frame_index,
-                preflight.route.integratorMode3D,
+                preflight->route.integratorMode3D,
                 RuntimeNative3DTileSchedulerResolveTileSizeForScale(
                     animSettings.tileSize,
                     animSettings.renderScale3D),
                 checkpoint_asset_paths,
                 sizeof(checkpoint_asset_paths) / sizeof(checkpoint_asset_paths[0]))) {
-            snprintf(preflight.diagnostics,
-                     sizeof(preflight.diagnostics),
+            snprintf(preflight->diagnostics,
+                     sizeof(preflight->diagnostics),
                      "checkpoint setup failed: %.900s",
                      checkpoint_session.diagnostics);
             ray_tracing_headless_compound_ingestion_free(&compound_ingestion);
             free(pixels);
-            *out_preflight = preflight;
+
             return 13;
         }
         /* Headless progress callbacks must not reserve a preview CPU. */
@@ -997,11 +1000,11 @@ static int run_render(const RayTracingAgentRenderRequest *request,
         (void)clock_gettime(CLOCK_MONOTONIC, &stage_started_at);
         bool frame_ok = (request->integrator_3d == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL)
             ? RayTracingHeadlessSpectral_Render(request, frame_path, &evaluated_scene.snapshot, pixels,
-                                               &preflight.spectral_readout, &preflight.spectral_transport, preflight.diagnostics,
-                                               sizeof(preflight.diagnostics))
+                                               &preflight->spectral_readout, &preflight->spectral_transport, preflight->diagnostics,
+                                               sizeof(preflight->diagnostics))
             : RuntimeNative3DRenderToPixelBufferWithSamplingTemporalDetailedProgressBudgetedControlledForEvaluatedSceneAndMutation(
                 pixels,
-                preflight.route.integratorMode3D,
+                preflight->route.integratorMode3D,
                 request->width,
                 request->height,
                 &evaluated_scene.snapshot,
@@ -1019,7 +1022,7 @@ static int run_render(const RayTracingAgentRenderRequest *request,
                 &stats);
         if (!frame_ok) {
             frame_status = ray_tracing_headless_note_render_frame_failed(request,
-                                                                        &preflight,
+                                                                        preflight,
                                                                         &temporal_progress,
                                                                         &stage_started_at,
                                                                         frame_index,
@@ -1028,46 +1031,46 @@ static int run_render(const RayTracingAgentRenderRequest *request,
                                                                         request_path);
             free(pixels);
             ray_tracing_headless_compound_ingestion_free(&compound_ingestion);
-            *out_preflight = preflight;
+
             return frame_status;
         }
         if (checkpoint_session.enabled) {
-            preflight.checkpoint_enabled = true;
-            preflight.checkpoint_resumed =
-                preflight.checkpoint_resumed || checkpoint_session.resumed;
-            preflight.checkpoint_resumed_subpasses += checkpoint_session.resumedSubpasses;
-            preflight.checkpoint_resumed_active_subpass =
+            preflight->checkpoint_enabled = true;
+            preflight->checkpoint_resumed =
+                preflight->checkpoint_resumed || checkpoint_session.resumed;
+            preflight->checkpoint_resumed_subpasses += checkpoint_session.resumedSubpasses;
+            preflight->checkpoint_resumed_active_subpass =
                 checkpoint_session.resumedActiveSubpass;
-            preflight.checkpoint_resumed_tiles_in_subpass =
+            preflight->checkpoint_resumed_tiles_in_subpass =
                 checkpoint_session.resumedTilesInSubpass;
-            preflight.checkpoints_written += checkpoint_session.checkpointsWritten;
-            preflight.tile_batch_checkpoints_written +=
+            preflight->checkpoints_written += checkpoint_session.checkpointsWritten;
+            preflight->tile_batch_checkpoints_written +=
                 checkpoint_session.tileBatchCheckpointsWritten;
-            preflight.checkpoint_total_write_nanoseconds +=
+            preflight->checkpoint_total_write_nanoseconds +=
                 checkpoint_session.totalWriteNanoseconds;
-            preflight.checkpoint_last_write_nanoseconds =
+            preflight->checkpoint_last_write_nanoseconds =
                 checkpoint_session.lastWriteNanoseconds;
             if (checkpoint_session.maximumWriteNanoseconds >
-                preflight.checkpoint_maximum_write_nanoseconds) {
-                preflight.checkpoint_maximum_write_nanoseconds =
+                preflight->checkpoint_maximum_write_nanoseconds) {
+                preflight->checkpoint_maximum_write_nanoseconds =
                     checkpoint_session.maximumWriteNanoseconds;
             }
-            snprintf(preflight.checkpoint_latest_path,
-                     sizeof(preflight.checkpoint_latest_path),
+            snprintf(preflight->checkpoint_latest_path,
+                     sizeof(preflight->checkpoint_latest_path),
                      "%s",
                      checkpoint_session.latestPath);
-            snprintf(preflight.checkpoint_latest_sha256,
-                     sizeof(preflight.checkpoint_latest_sha256),
+            snprintf(preflight->checkpoint_latest_sha256,
+                     sizeof(preflight->checkpoint_latest_sha256),
                      "%s",
                      checkpoint_session.latestSha256);
         }
-        preflight.render_trace_ms += ray_tracing_elapsed_ms_since(&stage_started_at);
-        preflight.render_frames_ms += ray_tracing_elapsed_ms_since(&stage_started_at);
-        RuntimeTriangleBVH3D_SnapshotTraceStats(&preflight.bvh_trace_stats);
-        RuntimeRenderTraceCostLedger3D_Snapshot(&preflight.render_trace_cost_ledger);
-        if (preflight.bvh_trace_stats.flatFallbackCalls > 0u) {
+        preflight->render_trace_ms += ray_tracing_elapsed_ms_since(&stage_started_at);
+        preflight->render_frames_ms += ray_tracing_elapsed_ms_since(&stage_started_at);
+        RuntimeTriangleBVH3D_SnapshotTraceStats(&preflight->bvh_trace_stats);
+        RuntimeRenderTraceCostLedger3D_Snapshot(&preflight->render_trace_cost_ledger);
+        if (preflight->bvh_trace_stats.flatFallbackCalls > 0u) {
             frame_status = ray_tracing_headless_note_bvh_flat_fallback_failed(request,
-                                                                              &preflight,
+                                                                              preflight,
                                                                               &temporal_progress,
                                                                               frame_index,
                                                                               job_status_path,
@@ -1075,17 +1078,17 @@ static int run_render(const RayTracingAgentRenderRequest *request,
                                                                               request_path);
             ray_tracing_headless_compound_ingestion_free(&compound_ingestion);
             free(pixels);
-            *out_preflight = preflight;
+
             return frame_status;
         }
-        RuntimeNative3DRenderStats_Accumulate(&preflight.stats, &stats);
-        RuntimeRenderTraceCostLedger3D_Snapshot(&preflight.render_trace_cost_ledger);
+        RuntimeNative3DRenderStats_Accumulate(&preflight->stats, &stats);
+        RuntimeRenderTraceCostLedger3D_Snapshot(&preflight->render_trace_cost_ledger);
         frame_status = ray_tracing_headless_write_rendered_frame_output(frame_path,
                                                                         pixels,
                                                                         i,
                                                                         frame_index,
                                                                         request,
-                                                                        &preflight,
+                                                                        preflight,
                                                                         &temporal_progress,
                                                                         job_status_path,
                                                                         job_id,
@@ -1093,55 +1096,56 @@ static int run_render(const RayTracingAgentRenderRequest *request,
         if (frame_status != 0) {
             ray_tracing_headless_compound_ingestion_free(&compound_ingestion);
             free(pixels);
-            *out_preflight = preflight;
+
             return frame_status;
         }
         if (!SequenceFrameReceiptWrite(frame_path,&evaluated_scene.snapshot,request->runtime_scene_path,request->overwrite)) {
-            snprintf(preflight.diagnostics,sizeof(preflight.diagnostics),"sequence frame receipt failed");
+            snprintf(preflight->diagnostics,sizeof(preflight->diagnostics),"sequence frame receipt failed");
             ray_tracing_headless_compound_ingestion_free(&compound_ingestion);
-            free(pixels);*out_preflight=preflight;return 12;
+            free(pixels);return 12;
         }
         if (!ray_tracing_headless_write_photon_surface_diagnostics(
                 request, frame_index)) {
-            snprintf(preflight.diagnostics,
-                     sizeof(preflight.diagnostics),
+            snprintf(preflight->diagnostics,
+                     sizeof(preflight->diagnostics),
                      "failed to write photon surface diagnostics");
             ray_tracing_headless_compound_ingestion_free(&compound_ingestion);
             free(pixels);
-            *out_preflight = preflight;
+
             return 12;
         }
         ray_tracing_headless_compound_ingestion_free(&compound_ingestion);
     }
 
     free(pixels);
-    ray_tracing_headless_finalize_render_diagnostics(&preflight, request);
+    ray_tracing_headless_finalize_render_diagnostics(preflight, request);
     {
         const int video_code = ray_tracing_headless_encode_video_if_requested(
             request,
-            &preflight,
+            preflight,
             job_status_path,
             job_id,
             request_path);
         if (video_code != 0) {
-            *out_preflight = preflight;
+
             return video_code;
         }
     }
-    snprintf(preflight.diagnostics, sizeof(preflight.diagnostics), "ok");
-    preflight.total_run_ms = ray_tracing_elapsed_ms_since(&render_started_at);
+    snprintf(preflight->diagnostics, sizeof(preflight->diagnostics), "ok");
+    preflight->total_run_ms = ray_tracing_elapsed_ms_since(&render_started_at);
     ray_tracing_headless_write_completed_progress(request,
-                                                  &preflight,
+                                                  preflight,
                                                   job_status_path,
                                                   job_id,
                                                   request_path);
-    *out_preflight = preflight;
-    return preflight.rendered_frames ? 0 : 9;
+
+    return preflight->rendered_frames ? 0 : 9;
 }
 
 #include "render/runtime_caustic_photon_receiver_accounting_3d.h"
 
-int main(int argc, char **argv) {
+static int run_cli(int argc, char **argv, RayTracingAgentRenderRequest *request,
+                   RayTracingHeadlessPreflight *preflight) {
     if (argc==2 && !strcmp(argv[1],"--shutter-capabilities")) {
         char digest[65];
         if (!ray_tracing_sha256_file(argv[0],digest)) return 2;
@@ -1171,16 +1175,14 @@ int main(int argc, char **argv) {
     bool photon_capture = false;
     const char* photon_path_ids = NULL;
     bool summary_file_only = false;
-    RayTracingAgentRenderRequest request;
-    RayTracingHeadlessPreflight preflight = {0};
     char diagnostics[256] = {0};
     int run_code = 0;
 
-    preflight.scene_acceleration_stats =
+    preflight->scene_acceleration_stats =
         RuntimeSceneAcceleration3DDiagnostics_Disabled();
     RuntimeRay3D_ResetTraceRouteForTests();
     RuntimeRay3D_ResetRouteStats();
-    RuntimeRay3D_SnapshotRouteStats(&preflight.ray_trace_route_stats);
+    RuntimeRay3D_SnapshotRouteStats(&preflight->ray_trace_route_stats);
 
     for (int i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "--request") == 0 && i + 1 < argc) {
@@ -1228,13 +1230,13 @@ int main(int argc, char **argv) {
         return 2;
     }
     if (!ray_tracing_agent_render_request_load_file(request_path,
-                                                    &request,
+                                                    request,
                                                     diagnostics,
                                                     sizeof(diagnostics))) {
         fprintf(stderr, "ray_tracing_render_headless: %s\n", diagnostics);
         return 2;
     }
-    if (request.integrator_3d == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL && (job_id || job_status_path || photon_capture)) {
+    if (request->integrator_3d == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL && (job_id || job_status_path || photon_capture)) {
         fprintf(stderr, "spectral pencil requires local headless execution without V2 photon capture\n");
         return 2;
     }
@@ -1259,57 +1261,72 @@ int main(int argc, char **argv) {
         }
     }
     if (summary_override && summary_override[0]) {
-        snprintf(request.summary_path, sizeof(request.summary_path), "%s", summary_override);
+        snprintf(request->summary_path, sizeof(request->summary_path), "%s", summary_override);
     }
-    if (summary_file_only && request.summary_path[0] == '\0') {
+    if (summary_file_only && request->summary_path[0] == '\0') {
         fprintf(stderr,
                 "ray_tracing_render_headless: --summary-file-only requires a resolved summary path\n");
         return 2;
     }
     if (photon_capture &&
-        !ray_tracing_headless_photon_capture_begin(&request, photon_path_ids)) {
+        !ray_tracing_headless_photon_capture_begin(request, photon_path_ids)) {
         fprintf(stderr, "failed to start photon preparation diagnostics: check "
                 "direct-map population/contribution/surface diagnostics, 1-64 "
                 "distinct IDs, and output overwrite permission\n");
         return 2;
     }
-    RuntimePhotonReceiverAccounting3D_SetEnabled(request.caustic_photon_surface_diagnostics_enabled);
+    RuntimePhotonReceiverAccounting3D_SetEnabled(request->caustic_photon_surface_diagnostics_enabled);
     ray_tracing_render_headless_write_process_started_status(job_status_path,
                                                              job_id,
                                                              request_path,
-                                                             &request,
+                                                             request,
                                                              render_mode);
 
     run_code = render_mode
-                   ? run_render(&request,
-                                &preflight,
+                   ? run_render(request,
+                                preflight,
                                 job_status_path,
                                 job_id,
                                 request_path)
-                   : run_preflight(&request,
-                                   &preflight,
+                   : run_preflight(request,
+                                   preflight,
                                    job_status_path,
                                    job_id,
                                    request_path);
     if (!ray_tracing_headless_photon_capture_end()) {
-        snprintf(preflight.diagnostics, sizeof(preflight.diagnostics),
+        snprintf(preflight->diagnostics, sizeof(preflight->diagnostics),
                  "photon preparation diagnostics failed");
         run_code = 7;
     }
     if (!summary_file_only) {
-        ray_tracing_render_headless_write_summary(stdout, &request, &preflight);
+        ray_tracing_render_headless_write_summary(stdout, request, preflight);
     }
     ray_tracing_render_headless_write_process_finished_status(job_status_path,
                                                               job_id,
                                                               request_path,
-                                                              &request,
-                                                              &preflight,
+                                                              request,
+                                                              preflight,
                                                               run_code);
-    if (!ray_tracing_render_headless_write_summary_file(request.summary_path, &request, &preflight)) {
+    if (!ray_tracing_render_headless_write_summary_file(request->summary_path, request, preflight)) {
         fprintf(stderr,
                 "ray_tracing_render_headless: failed to write summary %s\n",
-                request.summary_path);
+                request->summary_path);
         return 7;
     }
     return run_code;
+}
+
+int main(int argc, char **argv) {
+    /* The request and report both contain full spectral profiles. Keep them
+       off the stack while the runtime scene applies its own bounded tables. */
+    RayTracingAgentRenderRequest *request = calloc(1, sizeof(*request));
+    RayTracingHeadlessPreflight *preflight = calloc(1, sizeof(*preflight));
+    int code = 2;
+    if (request && preflight)
+        code = run_cli(argc, argv, request, preflight);
+    else
+        fprintf(stderr, "Cannot allocate headless render state.\n");
+    free(preflight);
+    free(request);
+    return code;
 }
