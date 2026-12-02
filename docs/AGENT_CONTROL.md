@@ -56,9 +56,9 @@ The initial supported agent surface is:
 
 - build the headless render CLI
 - validate a render request with `--preflight`
-- render one BMP frame from a repo fixture
+- render two BMP frames from the image-export fixture
 - optionally run the material-preview CLI for fast surface-treatment checks
-- read JSON summaries and generated image outputs from ignored local roots
+- read the JSON summary and generated images from the run directory
 
 The local agent surface does not require a packaged `.app`, website access,
 production registry writes, or remote worker jobs.
@@ -67,17 +67,7 @@ For the canonical demo pack selected by RT-R2, see `docs/AGENT_DEMO_PACK.md`.
 
 ## Setup Assumptions
 
-Run commands from a scratch parent directory that contains the checkout. To use
-the commands below unchanged, clone the public GitHub repo into a `ray_tracing/`
-directory:
-
-```bash
-git clone https://github.com/calebsv19/cosm-optiC ray_tracing
-```
-
-If you use GitHub's default `cosm-optiC/` directory name instead, replace
-`make -C ray_tracing ...` and `ray_tracing/...` paths with
-`make -C cosm-optiC ...` and `cosm-optiC/...`.
+Use the selected checkout root for the first-render example. Later reference sections use paths such as `make -C ray_tracing` and assume a parent directory containing a checkout named `ray_tracing`. Substitute the selected checkout’s actual path in those sections.
 
 Required local dependencies are the same as the repo build:
 
@@ -92,39 +82,44 @@ Generated outputs are ignored by git under roots such as `build/` and
 
 ## First Render Workflow
 
-Build the headless render CLI:
+Start in the root of the checkout you want to render with. This example uses the two-frame image-export fixture for both preflight and render. It places the request, summaries and frames in a fresh temporary directory and prints its path. If you already have a verified renderer from this checkout, set `RAY_TRACING_HEADLESS_CLI` to its absolute path to reuse it. Otherwise the block builds the Clang CLI in the new directory.
 
-```bash
-make -C ray_tracing ray-tracing-render-headless
+```sh
+(
+set -eu
+scratch=$(cd "${TMPDIR:-/tmp}" && pwd -P)
+run=$(mktemp -d "$scratch/optic-first-render.XXXXXX")
+echo "Run directory: $run"
+cli=${RAY_TRACING_HEADLESS_CLI:-}
+if [ -z "$cli" ]; then
+    arch=$(uname -m)
+    make -j4 BUILD_TOOLCHAIN=clang TARGET_ARCH="$arch" BUILD_DIR_BASE="$run/build" ray-tracing-render-headless
+    cli="$run/build/toolchains/clang/$arch/tools/cli/ray_tracing_render_headless"
+fi
+
+python3 - "$run" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+run = Path(sys.argv[1])
+fixture = Path("tests/fixtures/agent_render_image_export_request.json")
+request = json.loads(fixture.read_text())
+scene = fixture.parent / request["scene"]["runtime_scene_path"]
+request["scene"]["runtime_scene_path"] = str(scene.resolve(strict=True))
+request["output"] = {"root": str(run / "render"), "overwrite": False}
+request["progress"] = {
+    "summary_path": str(run / "render_summary.json"),
+    "progress_path": str(run / "render_progress.json"),
+}
+(run / "request.json").write_text(json.dumps(request))
+PYTHON
+"$cli" --request "$run/request.json" --preflight --summary "$run/preflight.json"
+"$cli" --request "$run/request.json" --render
+)
 ```
 
-Validate the smallest request fixture without writing frames:
-
-```bash
-ray_tracing/build/arm64/tools/cli/ray_tracing_render_headless \
-  --request ray_tracing/tests/fixtures/agent_render_preflight_request.json \
-  --preflight
-```
-
-On non-Darwin builds, the binary may be:
-
-```bash
-ray_tracing/build/tools/cli/ray_tracing_render_headless
-```
-
-Render one BMP frame:
-
-```bash
-ray_tracing/build/arm64/tools/cli/ray_tracing_render_headless \
-  --request ray_tracing/tests/fixtures/agent_render_image_export_request.json \
-  --render
-```
-
-Expected result:
-
-- a `ray_tracing_headless_summary_v1` JSON summary
-- BMP frame output under the request's local output root
-- nonzero diagnostics unless the fixture intentionally exercises a negative path
+Expect `frames_rendered: 2` in `render_summary.json` and two 160 × 96 BMPs under `render/frames/`: `frame_0000.bmp` and `frame_0001.bmp`. The copied request keeps the checkout’s scene and render settings. Its output paths belong to this run. After checking the results, retire this run’s disposable build directory when you have finished using its CLI.
 
 ## Make Targets
 

@@ -36,27 +36,15 @@ explicitly starts a website/release publication lane.
 
 ## Safe Local Commands
 
-Public GitHub clones default to a `cosm-optiC/` directory, while the historical
-CodeWork program directory is `ray_tracing/`. To run the commands below
-unchanged from a scratch parent directory, clone with an explicit destination:
+For a first render, use the [two-frame example](docs/AGENT_CONTROL.md#first-render-workflow) from the root of the checkout you selected. For a build or an individual regression gate, run the applicable target from that same directory:
 
 ```bash
-git clone https://github.com/calebsv19/cosm-optiC ray_tracing
-```
-
-If you keep the default `cosm-optiC/` directory name, replace
-`make -C ray_tracing ...` and `ray_tracing/...` paths with
-`make -C cosm-optiC ...` and `cosm-optiC/...`.
-
-Run commands from the parent directory that contains the checkout:
-
-```bash
-make -C ray_tracing ray-tracing-render-headless
-make -C ray_tracing test-ray-tracing-render-headless-preflight
-make -C ray_tracing test-ray-tracing-render-headless-image-export
-make -C ray_tracing ray-tracing-material-preview-headless
-make -C ray_tracing test-ray-tracing-material-preview-headless
-make -C ray_tracing visual-artifact
+make ray-tracing-render-headless
+make test-ray-tracing-render-headless-preflight
+make test-ray-tracing-render-headless-image-export
+make ray-tracing-material-preview-headless
+make test-ray-tracing-material-preview-headless
+make visual-artifact
 ```
 
 For a full local confidence pass, use the verification ladder in
@@ -65,15 +53,7 @@ first agent workflow.
 
 ## First Agent Workflow
 
-Use `docs/AGENT_CONTROL.md` for the exact first workflow. The smallest supported
-path is:
-
-1. build the headless render CLI
-2. run the preflight fixture
-3. run the image-export fixture
-4. run the canonical demo pack in `docs/AGENT_DEMO_PACK.md` when richer proof is
-   needed
-5. inspect the generated summary and BMP output under ignored local artifact roots
+Follow the [first-render workflow](docs/AGENT_CONTROL.md#first-render-workflow) to preflight and render the same request in a fresh output directory. Read its summary and both BMPs. Use [the demo pack](docs/AGENT_DEMO_PACK.md) when the task needs a broader demonstration.
 
 Do not use remote queue submission, live visualizer publication, package
 promotion, or registry mutation as the first workflow.
