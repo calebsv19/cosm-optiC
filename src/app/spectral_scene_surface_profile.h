@@ -44,6 +44,16 @@ static bool surface_volume_direction_choice(json_object *options,RuntimeSpectral
     return surface_sampling_choice(options,"volume_direction_sampling","phase","light_mis",&p->volume_light_mis);
 }
 
+static bool surface_lens_parse(json_object *options, RuntimeSpectralSurfacePathConfig *path) {
+    json_object *object = NULL;
+    if (!json_object_object_get_ex(options, "camera_lens", &object)) return true;
+    RuntimeSpectralCameraLens lens;
+    if (!RuntimeSpectralCameraLens_Parse(object, &lens)) return false;
+    path->lens_focus_distance_m = lens.focus_distance_m;
+    path->lens_aperture_diameter_m = lens.aperture_diameter_m;
+    return true;
+}
+
 static bool surface_fresnel_choice(json_object *options,RuntimeSpectralSurfacePathConfig *p) {
     json_object *v=NULL;
     if(!json_object_object_get_ex(options,"camera_fresnel",&v))return true;
@@ -81,6 +91,9 @@ static bool surface_caustics_parse(json_object *q, RuntimeSpectralPencil *out) {
         return false;
     return (int64_t)p->caustic_passes * p->caustic_photons_per_pass <= 262144;
 }
+#include "spectral_thermal_snapshot_profile.h"
+#include "spectral_thermal_volume_profile.h"
+
 static bool surface_path_parse(json_object *s, int width, int height,
                                RuntimeSpectralPencil *out) {
     RuntimeSpectralSurfacePathConfig *p = &out->surface_path;
@@ -100,7 +113,8 @@ static bool surface_path_parse(json_object *s, int width, int height,
         strcmp(json_object_get_string(quality), "surface_path_v1") ||
         json_object_get_string_len(quality) != (int)sizeof("surface_path_v1") - 1)) return false;
     if (!ONLY(s, "surface_path_v1", "exposure", "display_transform", "quality_profile") ||
-        !ONLY(q, "samples", "max_depth", "seed", "light", "materials", "probes", "medium", "output_component", "path_trace", "caustics", "linear_components", "camera_sampler", "sample_audit", "medium_sampling", "continuation_roulette", "volume_direction_sampling") ||
+        !ONLY(q, "samples", "max_depth", "seed", "light", "materials", "probes", "medium", "output_component", "path_trace", "caustics", "linear_components", "camera_sampler", "sample_audit", "medium_sampling", "continuation_roulette", "volume_direction_sampling", "camera_lens", "surface_emission_v1", "growth_surface_v1", "ember_sphere_v1", "thermal_volume_v1") ||
+        !surface_lens_parse(q, p) ||
         !surface_volume_direction_choice(q,p) ||
         !surface_sampling_choice(q,"continuation_roulette","throughput","fog_survival",&p->fog_survival) ||
         !surface_sampling_choice(q,"medium_sampling","analog","split_first",&p->medium_split_first) ||
@@ -209,8 +223,10 @@ static bool surface_path_parse(json_object *s, int width, int height,
         if (!strcmp(model, "ggx")) {
             mat->ggx = true;
             if (!number(json_object_object_get(m, "roughness"), .03, 1, &mat->roughness)) return false;
-        } else if (strcmp(model, "diffuse") || json_object_object_get_ex(m, "roughness", NULL)) {
-            return false;
+        } else {
+            mat->mirror = !strcmp(model, "mirror");
+            if ((!mat->mirror && strcmp(model, "diffuse")) ||
+                json_object_object_get_ex(m, "roughness", NULL)) return false;
         }
         if (json_object_object_get_ex(m, "two_sided", &two)) {
             if (!json_object_is_type(two, json_type_boolean)) return false;
@@ -267,6 +283,8 @@ static bool surface_path_parse(json_object *s, int width, int height,
     }
     if (!surface_caustics_parse(q, out) || (p->output_component >= 4 && !out->glass_id[0]) ||
         (p->output_component == 6 && !p->medium)) return false;
+    if (!surface_thermal_parse(q, p, out->glass_id[0] != 0) ||
+        !thermal_volume_parse(q, p, out->glass_id[0] != 0)) return false;
     p->enabled = true;
     return true;
 }

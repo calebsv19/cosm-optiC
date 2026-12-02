@@ -6,6 +6,7 @@ struct RuntimeRigidResult {
   CoreSceneRigidResult result;
   bool has_sequence;
   bool complex_bundle;
+  bool contact_tick[CORE_SCENE_RIGID_RESULT_TICKS + 1u];
   SequenceClock sequence;
   uint64_t sequence_revision;
   char revision[65];

@@ -42,7 +42,7 @@ static RuntimeSpectralFrame *create_frame(const RuntimeSpectralPencil *profile,
     if (profile->surface_path.enabled) {
         s->surface_path=RuntimeSpectralSurfacePath_Create(&s->profile,scene,width,height,diag,size);
         if(!s->surface_path) {RuntimeSpectralFrame_Free(s);return NULL;}
-        RuntimeSpectralSurfacePath_GetMetadata(s->surface_path,&s->readout);
+        RuntimeSpectralSurfacePath_GetMetadata(s->surface_path,scene,&s->readout);
         return s;
     }
     if (profile->legacy_direct) return s;

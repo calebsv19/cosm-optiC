@@ -28,6 +28,7 @@ bool PreviewCameraSampleEvaluateTimeline(const Camera* base_camera,
     if (channels.has_yaw) sample.yaw_radians = channels.yaw;
     if (channels.has_pitch) sample.pitch_radians = channels.pitch;
     if (channels.has_fov) sample.fov_y_degrees = channels.fov;
+    sample.focus_distance_m = channels.focus_distance_m;
     if (!isfinite(sample.position_x) || !isfinite(sample.position_y) ||
         !isfinite(sample.position_z) || !isfinite(sample.yaw_radians) ||
         !isfinite(sample.pitch_radians) || !isfinite(sample.fov_y_degrees))

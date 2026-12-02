@@ -5268,6 +5268,14 @@ static int test_runtime_disney_v2_3d_path_policy_roulette_can_terminate_recursiv
         animSettings = saved_anim;
         return 0;
     }
+    /* Center this fixture inside the historical y seed cell (8191), rather
+     * than at y=2 where rounding across compilers selects different streams.
+     * The roulette policy, sequence and termination assertions stay unchanged. */
+    scene.triangleMesh.triangles[1].p0.y = 2.0 - 1.0 / 8192.0;
+    scene.triangleMesh.triangles[1].p1.y = 2.0 - 1.0 / 8192.0;
+    scene.triangleMesh.triangles[1].p2.y = 2.0 - 1.0 / 8192.0;
+    assert_true("runtime_disney_v2_roulette_fixture_bvh",
+                RuntimeTriangleMesh3D_BuildBVH(&scene.triangleMesh));
     primary = runtime_disney_v2_test_primary_hit(&scene);
 
     policy = RuntimePathDepthPolicy3D_Resolve();

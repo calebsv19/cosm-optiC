@@ -28,7 +28,7 @@ static double runtime_material_texture_stack_smooth(double value) {
     return value * value * (3.0 - (2.0 * value));
 }
 
-static double runtime_material_texture_stack_hash(int ix, int iy, int seed) {
+static double runtime_material_texture_stack_hash(int ix, int iy, unsigned int seed) {
     unsigned int x = (unsigned int)ix;
     unsigned int y = (unsigned int)iy;
     unsigned int h = 2166136261u;
@@ -41,7 +41,7 @@ static double runtime_material_texture_stack_hash(int ix, int iy, int seed) {
     return (double)(h & 0x00FFFFFFu) / (double)0x01000000u;
 }
 
-static double runtime_material_texture_stack_value_noise(double u, double v, int seed) {
+static double runtime_material_texture_stack_value_noise(double u, double v, unsigned int seed) {
     int x0 = (int)floor(u);
     int y0 = (int)floor(v);
     int x1 = x0 + 1;
@@ -57,7 +57,7 @@ static double runtime_material_texture_stack_value_noise(double u, double v, int
     return runtime_material_texture_stack_lerp(nx0, nx1, ty);
 }
 
-static double runtime_material_texture_stack_fbm(double u, double v, int seed) {
+static double runtime_material_texture_stack_fbm(double u, double v, unsigned int seed) {
     double sum = 0.0;
     double amp = 0.5;
     double norm = 0.0;
@@ -240,7 +240,7 @@ static void runtime_material_texture_stack_base_sample_init(
 static RuntimeMaterialTextureStackBaseSample runtime_material_texture_stack_sample_brushed_metal(
     RuntimeMaterialTextureStackUV uv,
     const RuntimeMaterialTexture3DParams* params,
-    int seed) {
+    unsigned int seed) {
     RuntimeMaterialTextureStackBaseSample sample;
     double grain = params ? params->grain : 0.5;
     double color_depth = params ? params->colorDepth : 0.5;
@@ -268,7 +268,7 @@ static RuntimeMaterialTextureStackBaseSample runtime_material_texture_stack_samp
 static RuntimeMaterialTextureStackBaseSample runtime_material_texture_stack_sample_wood(
     RuntimeMaterialTextureStackUV uv,
     const RuntimeMaterialTexture3DParams* params,
-    int seed) {
+    unsigned int seed) {
     RuntimeMaterialTextureStackBaseSample sample;
     double grain = params ? params->grain : 0.5;
     double color_depth = params ? params->colorDepth : 0.5;
@@ -301,7 +301,7 @@ static RuntimeMaterialTextureStackBaseSample runtime_material_texture_stack_samp
 static RuntimeMaterialTextureStackBaseSample runtime_material_texture_stack_sample_brick(
     RuntimeMaterialTextureStackUV uv,
     const RuntimeMaterialTexture3DParams* params,
-    int seed, bool cells, int period) {
+    unsigned int seed, bool cells, int period) {
     RuntimeMaterialTextureStackBaseSample sample;
     double grain = params ? params->grain : 0.5;
     double color_depth = params ? params->colorDepth : 0.5;
@@ -355,7 +355,7 @@ static RuntimeMaterialTextureStackBaseSample runtime_material_texture_stack_samp
 static RuntimeMaterialTextureStackBaseSample runtime_material_texture_stack_sample_concrete(
     RuntimeMaterialTextureStackUV uv,
     const RuntimeMaterialTexture3DParams* params,
-    int seed) {
+    unsigned int seed) {
     RuntimeMaterialTextureStackBaseSample sample;
     double grain = params ? params->grain : 0.5;
     double color_depth = params ? params->colorDepth : 0.5;
@@ -383,7 +383,7 @@ static RuntimeMaterialTextureStackBaseSample runtime_material_texture_stack_samp
 static RuntimeMaterialTextureStackBaseSample runtime_material_texture_stack_sample_stone(
     RuntimeMaterialTextureStackUV uv,
     const RuntimeMaterialTexture3DParams* params,
-    int seed) {
+    unsigned int seed) {
     RuntimeMaterialTextureStackBaseSample sample;
     double grain = params ? params->grain : 0.5;
     double color_depth = params ? params->colorDepth : 0.5;
@@ -410,7 +410,7 @@ static bool runtime_material_texture_stack_sample_base_layer(
     const RuntimeMaterialTextureLayer* layer,
     double u,
     double v,
-    int seed,
+    unsigned int seed,
     RuntimeMaterialTextureStackBaseSample* out_sample) {
     RuntimeMaterialTextureStackUV uv;
     RuntimeMaterialTexture3DParams params;
@@ -426,7 +426,7 @@ static bool runtime_material_texture_stack_sample_base_layer(
     uv = runtime_material_texture_stack_transform_uv(u, v, &layer->placement);
     params = RuntimeMaterialTexture3DNormalizeParams(layer->params);
     if (params.seed != 0) {
-        seed ^= params.seed * 83492791;
+        seed ^= (unsigned int)params.seed * 83492791u;
     }
 
     if (layer->kind == RUNTIME_MATERIAL_TEXTURE_LAYER_KIND_BRUSHED_METAL) {
@@ -525,7 +525,7 @@ static bool runtime_material_texture_stack_sample_grime_or_oil(
     const RuntimeMaterialTextureLayer* layer,
     double u,
     double v,
-    int seed,
+    unsigned int seed,
     RuntimeMaterialTexture3DSample* out_sample) {
     RuntimeMaterialTextureStackUV uv;
     RuntimeMaterialTexture3DParams params;
@@ -544,7 +544,7 @@ static bool runtime_material_texture_stack_sample_grime_or_oil(
     uv = runtime_material_texture_stack_transform_uv(u, v, &layer->placement);
     params = RuntimeMaterialTexture3DNormalizeParams(layer->params);
     if (params.seed != 0) {
-        seed ^= params.seed * 83492791;
+        seed ^= (unsigned int)params.seed * 83492791u;
     }
     freq = layer->kind == RUNTIME_MATERIAL_TEXTURE_LAYER_KIND_GRIME
                ? runtime_material_texture_stack_lerp(3.0, 18.0, params.grain)
@@ -699,7 +699,7 @@ static bool runtime_material_texture_stack_evaluate_placed_uv_internal(
         const RuntimeMaterialTextureLayer* layer = &normalized.layers[i];
         RuntimeMaterialTexture3DSample sample;
         RuntimeMaterialTextureStackBaseSample base_sample;
-        int layer_seed = i <= 1 ? seed_key : seed_key ^ ((i + 1) * 1000003);
+        unsigned int layer_seed = i <= 1 ? (unsigned int)seed_key : (unsigned int)seed_key ^ ((unsigned int)(i + 1) * 1000003u);
         double transparency_before = eval.transparency;
         memset(&sample, 0, sizeof(sample));
         if (!layer->enabled || layer->opacity <= 1e-9) {

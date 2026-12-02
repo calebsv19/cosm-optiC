@@ -166,6 +166,8 @@ static bool ray_evaluated_capture_camera(const TimelineEvaluationContext* contex
     out_camera->yaw_radians = sample.yaw_radians;
     out_camera->pitch_radians = sample.pitch_radians;
     out_camera->fov_y_degrees = sample.fov_y_degrees;
+    out_camera->focus_distance_m = sample.focus_distance_m;
+    out_camera->motion_sample = context->sample;
     out_camera->aspect_ratio = sample.aspect_ratio;
     out_camera->zoom = sceneSettings.camera.zoom;
     return out_camera->valid;
@@ -531,6 +533,7 @@ static bool ray_evaluated_build_legacy(
     RayEvaluatedPlaybackMode playback_mode,
     bool reverse_direction,
     bool clamped,
+    bool rigid_subtick,
     RayEvaluatedSceneServiceResult* out_result) {
     RuntimeSceneBridge3DLightSeedState light_state = {0};
     RuntimeNative3DPreparedSceneCacheStats cache_stats = {0};
@@ -603,7 +606,10 @@ static bool ray_evaluated_build_legacy(
     if(status!=TIMELINE_STATUS_OK) {ray_evaluated_fail(out_result,status,"object timeline evaluation failed");return false;}
     status=RuntimeSequenceEvaluate(&inputs.frame,&inputs.sequence,&inputs.has_sequence);
     if(status!=TIMELINE_STATUS_OK) {ray_evaluated_fail(out_result,status,"sequence source sample unavailable");return false;}
-    status=RuntimeRigidResultCapture(&inputs.frame,object_transforms,RAY_EVALUATED_OBJECT_TRANSFORM_CAPACITY,&object_transform_count);
+    inputs.rigid_subtick=rigid_subtick;
+    status=rigid_subtick
+        ? RuntimeRigidResultCaptureSubtick(&inputs.frame,object_transforms,RAY_EVALUATED_OBJECT_TRANSFORM_CAPACITY,&object_transform_count)
+        : RuntimeRigidResultCapture(&inputs.frame,object_transforms,RAY_EVALUATED_OBJECT_TRANSFORM_CAPACITY,&object_transform_count);
     if(status!=TIMELINE_STATUS_OK) {ray_evaluated_fail(out_result,status,"rigid result exact tick unavailable");return false;}
     inputs.invalidation_domains |= object_transform_count?TIMELINE_INVALIDATION_RIGID_TRANSFORM:0;
     inputs.object_transforms = object_transforms;
@@ -786,7 +792,7 @@ bool RayEvaluatedSceneCaptureSampleWithPlayback(
         return false;
     }
     return ray_evaluated_build_legacy(
-        &context, playback_mode, reverse_direction, clamped, out_result);
+        &context, playback_mode, reverse_direction, clamped, false, out_result);
 }
 
 bool RayEvaluatedSceneCaptureForElapsed(
@@ -860,7 +866,7 @@ bool RayEvaluatedSceneCaptureForElapsed(
                                             out_result);
     }
     return ray_evaluated_build_legacy(&context, mode, reverse_direction,
-                                      clamped, out_result);
+                                      clamped, false, out_result);
 }
 
 bool RayEvaluatedSceneCaptureViewSample(TimelineSample sample,const char *camera_id,RayEvaluatedSceneServiceResult *out){
@@ -870,4 +876,40 @@ bool RayEvaluatedSceneCaptureViewSample(TimelineSample sample,const char *camera
     if(!handled&&strcmp(camera_id,"camera/main"))return false;
     if(RayEvaluatedSceneSnapshotValidate(&candidate.snapshot)!=TIMELINE_STATUS_OK)return false;
     *out=candidate;return true;
+}
+
+bool RayEvaluatedSceneCaptureRigidSubtickView(TimelineSample sample, const char *camera_id,
+                                             RayEvaluatedSceneServiceResult *out) {
+    TimelineRate rate;
+    TimelineRange range;
+    TimelineEvaluationContext frame;
+    bool handled;
+    if (!out || !camera_id ||
+        RuntimeSceneTimelineClock(&rate,&range)!=TIMELINE_STATUS_OK ||
+        TimelineEvaluationContextBuild(rate,range,sample,&frame)!=TIMELINE_STATUS_OK ||
+        !ray_evaluated_build_legacy(&frame,RAY_EVALUATED_PLAYBACK_STOP,false,false,true,out) ||
+        !RuntimeCameraRigEvaluate(&frame,camera_id,&out->snapshot.camera,&handled) || !handled)
+        return false;
+    out->snapshot.rigid_shutter=true;
+    return RayEvaluatedSceneSnapshotValidate(&out->snapshot)==TIMELINE_STATUS_OK;
+}
+
+bool RayEvaluatedSceneCaptureHeldViewSample(TimelineSample world, TimelineSample presentation,
+    const char *camera_id, RayEvaluatedSceneServiceResult *out) {
+    RayEvaluatedSceneServiceResult candidate;
+    if (!out || !camera_id || !RayEvaluatedSceneCaptureSample(world, &candidate)) return false;
+    TimelineEvaluationContext context;
+    const TimelineEvaluationContext *frozen = &candidate.snapshot.frame;
+    if (TimelineEvaluationContextBuild(frozen->rate, frozen->range, presentation, &context)
+        != TIMELINE_STATUS_OK) return false;
+    bool handled;
+    RayEvaluatedCamera camera;
+    if (!RuntimeCameraRigEvaluate(&context, camera_id, &camera, &handled) || !handled) return false;
+    camera.has_separate_presentation_sample = true;
+    camera.presentation_sample = presentation;
+    candidate.snapshot.camera = camera;
+    if (RayEvaluatedSceneSnapshotValidate(&candidate.snapshot) != TIMELINE_STATUS_OK ||
+        !RuntimeCameraRigSnapshotMatches(&candidate.snapshot)) return false;
+    *out = candidate;
+    return true;
 }

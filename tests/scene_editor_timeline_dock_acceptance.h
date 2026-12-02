@@ -53,7 +53,8 @@ static void timeline_dock_acceptance(SceneEditor* editor,const char* path) {
     dock_control(editor,"frame");authoring_text(editor,"50");
     assert(SceneEditorTimelineTrackRect(camera,&row));click(editor,(SDL_Rect){SceneEditorTimelineFrameX(50),row.y+row.h/2,1,1});dock_control(editor,"interpolation");
     SDL_Rect menu;assert(SceneEditorTimelineControl("interpolation",&menu));
-    click(editor,(SDL_Rect){menu.x,menu.y-24,menu.w,24});
+    /* Cubic is the third of the seven interpolation and tangent entries. */
+    click(editor,(SDL_Rect){menu.x,menu.y-120,menu.w,24});
     assert(SceneEditorDocumentGetTimeline(&doc)==TIMELINE_STATUS_OK && doc.tracks[camera].keys[1].interpolation_to_next==TIMELINE_INTERPOLATION_CUBIC_BEZIER);
     dock_control(editor,"curves");assert(SceneEditorTimelineControl("graph",&graph));
     assert(graph.h>l.timeline_rect.h/2);

@@ -3,6 +3,7 @@
 
 #include "editor/scene_editor.h"
 
+void SceneEditorSessionReleaseRenderInput(void);
 void SceneEditorSessionRuntimeHandleEvent(SceneEditor* editor, SDL_Event* event);
 void SceneEditorSessionRuntimeRender(SceneEditor* editor);
 void SceneEditorSessionRuntimeRenderWithPostDraw(SceneEditor* editor,

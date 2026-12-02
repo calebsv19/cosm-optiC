@@ -69,3 +69,65 @@ allocation:
     if(copy)json_object_put(copy);if(candidate)json_object_put(candidate);
     snprintf(diag,size,"Cannot allocate the V3 profile transaction.");return false;
 }
+
+bool SceneEditorSpectralLensRead(RuntimeSpectralCameraLens *lens) {
+    if (!lens || !SceneEditorDocumentIsOpen()) return false;
+    json_object *root = document_authoring_root();
+    json_object *units = member(root, "unit_system");
+    json_object *scale = member(root, "world_scale");
+    if (!json_object_is_type(units, json_type_string) ||
+        strcmp(json_object_get_string(units), "meters") ||
+        (!json_object_is_type(scale, json_type_double) && !json_object_is_type(scale, json_type_int)) ||
+        json_object_get_double(scale) != 1)
+        return false;
+
+    json_object *spectral = NULL, *surface = NULL;
+    if (json_object_object_get_ex(ray(root), "spectral_transport_v1", &spectral)) {
+        if (!json_object_is_type(spectral, json_type_object)) return false;
+        if (json_object_object_get_ex(spectral, "surface_path_v1", &surface) &&
+            !json_object_is_type(surface, json_type_object)) return false;
+    }
+    if (spectral && !surface) {
+        json_object *quality = member(spectral, "quality_profile");
+        if (json_object_object_length(spectral) != 1 ||
+            !json_object_is_type(quality, json_type_string) ||
+            strcmp(json_object_get_string(quality), "surface_path_v1"))
+            return false;
+    }
+    *lens = (RuntimeSpectralCameraLens){0};
+    json_object *value = NULL;
+    return !json_object_object_get_ex(surface, "camera_lens", &value) ||
+           RuntimeSpectralCameraLens_Parse(value, lens);
+}
+
+bool SceneEditorSpectralLensSet(RuntimeSpectralCameraLens lens, unsigned long long revision,
+                                char *diag, size_t size) {
+    RuntimeSpectralCameraLens saved;
+    if (!SceneEditorSpectralLensRead(&saved) || !RuntimeSpectralCameraLens_Valid(lens) ||
+        revision != SceneEditorDocumentRevision() || SceneEditorCommandInteractionActive()) {
+        snprintf(diag, size, "Lens defaults require valid settings and an idle metric V3 surface scene.");
+        return false;
+    }
+    if (saved.focus_distance_m == lens.focus_distance_m &&
+        saved.aperture_diameter_m == lens.aperture_diameter_m)
+        return true;
+
+    json_object *snapshot = SceneEditorSpectralProfileRead();
+    json_object *spectral = member(snapshot, "profile");
+    json_object *surface = member(spectral, "surface_path_v1");
+    if (spectral && !surface) {
+        if (SceneEditorReceiptJsonAdd(spectral, "surface_path_v1", json_object_new_object()))
+            surface = member(spectral, "surface_path_v1");
+    }
+    bool ok = surface != NULL;
+    if (ok && lens.aperture_diameter_m > 0)
+        ok = SceneEditorReceiptJsonAdd(surface, "camera_lens", RuntimeSpectralCameraLens_JSON(lens));
+    else if (ok)
+        json_object_object_del(surface, "camera_lens");
+    if (ok)
+        ok = SceneEditorSpectralProfileSet(spectral, revision, diag, size);
+    else
+        snprintf(diag, size, "Could not prepare the lens defaults.");
+    json_object_put(snapshot);
+    return ok;
+}

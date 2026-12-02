@@ -124,7 +124,7 @@ worker-version-contract: $(WORKER_VERSION_HEADER)
 	@echo "RayTracing worker version: $(WORKER_VERSION)"
 	@echo "RayTracing desktop/source version: $(RELEASE_VERSION)"
 
-all: $(WORKER_VERSION_HEADER) $(APP_TARGET)
+all: $(WORKER_VERSION_HEADER) $(APP_TARGET) $(RAY_TRACING_RENDER_HEADLESS_BIN)
 
 $(APP_TARGET): $(OBJ)
 	@mkdir -p $(dir $@)
@@ -137,7 +137,7 @@ $(BUILD_DIR)/%.o: $(SRC_DIR)/%.c | $(WORKER_VERSION_HEADER)
 
 $(BUILD_DIR)/platform/ray_tracing_macos_file_panel.o: $(SRC_DIR)/platform/ray_tracing_macos_file_panel.m
 	@mkdir -p $(dir $@)
-	$(CC) $(ARCH_FLAGS) -Wall -Wextra -Wpedantic -g -Isrc -x objective-c -c $< -o $@
+	$(CLANG_CC) $(ARCH_FLAGS) -Wall -Wextra -Wpedantic -g -Isrc -x objective-c -c $< -o $@
 
 $(BUILD_DIR)/timer_hud/%.o: $(TIMER_HUD_DIR)/src/%.c
 	@mkdir -p $(dir $@)

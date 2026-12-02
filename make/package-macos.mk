@@ -2,7 +2,7 @@
 
 package-desktop: $(SMOOTH_MESH_RUNTIME_COMPILE_TOOL_BIN)
 	@echo "Preparing desktop package..."
-	@$(MAKE) BUILD_TOOLCHAIN="$(PACKAGE_TOOLCHAIN)" "$(PACKAGE_SOURCE_BIN)"
+	@$(MAKE) BUILD_TOOLCHAIN="$(PACKAGE_TOOLCHAIN)" "$(PACKAGE_SOURCE_BIN)" "$(PACKAGE_SHUTTER_BIN)"
 	@if [ "$(BUILD_DIR_BASE)" = "build" ]; then rm -rf "$(PACKAGE_APP_DIR)"; \
 	else test ! -e "$(PACKAGE_APP_DIR)" && test ! -L "$(PACKAGE_APP_DIR)" || \
 		{ echo "Refusing occupied preparation package: $(PACKAGE_APP_DIR)"; exit 1; }; fi
@@ -18,8 +18,10 @@ package-desktop: $(SMOOTH_MESH_RUNTIME_COMPILE_TOOL_BIN)
 	@/usr/libexec/PlistBuddy -c 'Add :OpticLogNamespace string $(PACKAGE_LOG_NAMESPACE)' "$(PACKAGE_CONTENTS_DIR)/Info.plist"
 	@/usr/libexec/PlistBuddy -c 'Add :OpticBuildLabel string $(PACKAGE_BUILD_LABEL)' "$(PACKAGE_CONTENTS_DIR)/Info.plist"
 	@cp "$(PACKAGE_SOURCE_BIN)" "$(PACKAGE_MACOS_DIR)/raytracing-bin"
+	@cp "$(PACKAGE_SHUTTER_BIN)" "$(PACKAGE_MACOS_DIR)/ray_tracing_render_headless"
 	@cp "$(PACKAGE_LAUNCHER_SRC)" "$(PACKAGE_MACOS_DIR)/raytracing-launcher"
 	@PACKAGE_DEP_SEARCH_ROOTS="$(TARGET_DEP_SEARCH_ROOTS)" "$(PACKAGE_DYLIB_BUNDLER)" "$(PACKAGE_MACOS_DIR)/raytracing-bin" "$(PACKAGE_FRAMEWORKS_DIR)"
+	@PACKAGE_DEP_SEARCH_ROOTS="$(TARGET_DEP_SEARCH_ROOTS)" "$(PACKAGE_DYLIB_BUNDLER)" "$(PACKAGE_MACOS_DIR)/ray_tracing_render_headless" "$(PACKAGE_FRAMEWORKS_DIR)"
 	@chmod +x "$(PACKAGE_MACOS_DIR)/raytracing-bin" "$(PACKAGE_MACOS_DIR)/raytracing-launcher"
 	@if [ -f "$(PACKAGE_APP_ICON_SRC)" ]; then \
 		cp "$(PACKAGE_APP_ICON_SRC)" "$(PACKAGE_BUNDLED_ICON_PATH)"; \
@@ -70,6 +72,7 @@ package-desktop: $(SMOOTH_MESH_RUNTIME_COMPILE_TOOL_BIN)
 	@cp "tools/scene_atmosphere_assets.py" "$(PACKAGE_TOOLS_DIR)/scene_atmosphere_assets.py"
 	@cp "tools/vf3d_initial_state_preset_tool.py" "$(PACKAGE_TOOLS_DIR)/vf3d_initial_state_preset_tool.py"
 	@cp "tools/scene_editor_mcp.py" "$(PACKAGE_TOOLS_DIR)/scene_editor_mcp.py"
+	@for helper in $(PACKAGE_ANIMATION_PREVIEW_HELPERS); do cp "tools/$$helper" "$(PACKAGE_TOOLS_DIR)/$$helper" || exit 1; done
 	@for helper in optical_comparison_mcp.py optical_comparison_artifacts.py optical_comparison_recovery.py optical_comparison_renderer_transition.py; do cp "tools/$$helper" "$(PACKAGE_TOOLS_DIR)/$$helper"; done
 	@cp "tools/scene_editor_mcp_catalog.py" "$(PACKAGE_TOOLS_DIR)/scene_editor_mcp_catalog.py"
 	@cp "tools/scene_editor_mcp_reload.py" "$(PACKAGE_TOOLS_DIR)/scene_editor_mcp_reload.py"
@@ -123,6 +126,7 @@ package-desktop-smoke: package-desktop
 	@test -f "$(PACKAGE_TOOLS_DIR)/vf3d_initial_state_preset_tool.py" || (echo "Missing bundled atmosphere preset generator"; exit 1)
 	@for helper in optical_comparison_mcp.py optical_comparison_artifacts.py optical_comparison_recovery.py optical_comparison_renderer_transition.py; do test -f "$(PACKAGE_TOOLS_DIR)/$$helper" || exit 1; done
 	@test -f "$(PACKAGE_TOOLS_DIR)/scene_editor_mcp.py" || (echo "Missing bundled scene MCP bridge"; exit 1)
+	@for helper in $(PACKAGE_ANIMATION_PREVIEW_HELPERS); do test -f "$(PACKAGE_TOOLS_DIR)/$$helper" || exit 1; done
 	@test -f "$(PACKAGE_TOOLS_DIR)/scene_editor_mcp_catalog.py" || (echo "Missing bundled scene MCP catalog"; exit 1)
 	@test -f "$(PACKAGE_TOOLS_DIR)/scene_editor_mcp_reload.py" || (echo "Missing bundled scene MCP reload adapter"; exit 1)
 	@test -f "$(PACKAGE_TOOLS_DIR)/scene_editor_mcp_compat.py" || (echo "Missing bundled scene MCP compatibility adapter"; exit 1)

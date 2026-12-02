@@ -20,6 +20,7 @@ typedef struct PreviewCameraSample {
     double yaw_radians;
     double pitch_radians;
     double fov_y_degrees;
+    double focus_distance_m; /* Zero when the camera has no focus channel. */
     double aspect_ratio;
     bool has_orientation_frame;
     bool orientation_fallback;

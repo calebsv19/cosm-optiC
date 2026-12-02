@@ -71,6 +71,14 @@ bool SceneEditorAgentAnimationDispatch(const char* name,json_object* p,json_obje
         if(!fields(p,keys,5) || !integer(p,keys[0],&n) || !integer(p,keys[1],&d) || !integer(p,keys[2],&start) || !integer(p,keys[3],&count) || n<1 || n>1000000 || d<1 || d>1000000 || count<1) goto invalid;
         return SceneEditorTimelineSetClock((TimelineRate){(uint32_t)n,(uint32_t)d},(TimelineRange){start,(uint64_t)count},SceneEditorDocumentRevision(),message,size);
     }
+    if (!strcmp(name,"animation.key_focus")) {
+        const char *keys[]={"frame","focus_distance_m","expected_revision"};
+        int64_t frame;
+        double distance;
+        if (!fields(p,keys,3) || !integer(p,"frame",&frame) ||
+            !number(p,"focus_distance_m",&distance)) goto invalid;
+        return SceneEditorTimelineKeyFocus(frame,distance,SceneEditorDocumentRevision(),message,size);
+    }
     if(!strcmp(name,"animation.set_channel_enabled")) {
         const char* keys[]={"track_id","enabled","expected_revision"};json_object* v=member(p,"enabled");
         if(!fields(p,keys,3) || !text(p,"track_id") || !json_object_is_type(v,json_type_boolean)) goto invalid;

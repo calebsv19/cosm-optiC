@@ -6,6 +6,7 @@
 - [Candidate future work and roadmap interpretation](future_intent.md)
 
 - [Camera framework qualification and Linux portability limits](camera_framework_qualification.md)
+- [Local V3 physical shutter stills](v3_physical_shutter.md)
 
 - [Portable event plans, encoder admission and verified native queued recovery](camera_delivery_reliability.md)
 

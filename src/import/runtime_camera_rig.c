@@ -118,13 +118,29 @@ bool RuntimeCameraRigEvaluateBase(const TimelineEvaluationContext *context,const
     value.position=(TimelineVec3){sample.position_x,sample.position_y,sample.position_z};value.has_orientation_frame=sample.has_orientation_frame;value.orientation_frame=sample.orientation_frame;value.orientation_fallback=sample.orientation_fallback;
     value.yaw_radians=sample.yaw_radians;value.pitch_radians=sample.pitch_radians;value.fov_y_degrees=sample.fov_y_degrees;value.aspect_ratio=sample.aspect_ratio;value.zoom=base->zoom;
     snprintf(value.target_id,sizeof(value.target_id),"%s",clock->id);snprintf(value.shot_id,sizeof(value.shot_id),"%s",s->shots[mapping.shot_index].id);
+    value.focus_distance_m=sample.focus_distance_m;value.motion_sample=mapping.motion_sample;
     value.clock_policy=clock->policy;value.motion_time=mapping.motion_time;value.rig_revision=runtime.revision;value.selected=mapping.selected;
     *out=value;*handled=true;return true;
 }
 bool RuntimeCameraRigSnapshotMatches(const RayEvaluatedSceneSnapshot *s){
     if(!s)return false;if(!loaded)return !s->camera.rig_revision;
-    RayEvaluatedCamera expected;bool handled;
-    if(!s->camera.rig_revision||!(RuntimeEventCameraOwns(s->camera.target_id)?RuntimeCameraRigEvaluateForAspect(&s->frame,s->camera.target_id,s->camera.aspect_ratio,&expected,&handled):RuntimeCameraRigEvaluate(&s->frame,s->camera.target_id,&expected,&handled))||!handled)return false;
+    RayEvaluatedCamera expected;
+    bool handled;
+    bool event_camera = RuntimeEventCameraOwns(s->camera.target_id);
+    TimelineEvaluationContext presentation = s->frame;
+    if (s->camera.has_separate_presentation_sample &&
+        (event_camera || TimelineEvaluationContextBuild(s->frame.rate, s->frame.range,
+            s->camera.presentation_sample, &presentation) != TIMELINE_STATUS_OK)) return false;
+    if (!s->camera.rig_revision ||
+        !(event_camera
+          ? RuntimeCameraRigEvaluateForAspect(&presentation, s->camera.target_id,
+                  s->camera.aspect_ratio, &expected, &handled)
+          : RuntimeCameraRigEvaluate(&presentation, s->camera.target_id, &expected, &handled)) ||
+        !handled) return false;
+    if (expected.focus_distance_m != s->camera.focus_distance_m ||
+        expected.motion_sample.absolute_frame != s->camera.motion_sample.absolute_frame ||
+        expected.motion_sample.subframe_numerator != s->camera.motion_sample.subframe_numerator ||
+        expected.motion_sample.subframe_denominator != s->camera.motion_sample.subframe_denominator) return false;
     return !strcmp(expected.target_id,s->camera.target_id)&&!strcmp(expected.shot_id,s->camera.shot_id)&&expected.rig_revision==s->camera.rig_revision&&!strcmp(expected.inspection_id,s->camera.inspection_id)&&expected.inspection_time.numerator==s->camera.inspection_time.numerator&&expected.inspection_time.denominator==s->camera.inspection_time.denominator&&expected.clock_policy==s->camera.clock_policy&&expected.selected==s->camera.selected&&expected.motion_time.numerator==s->camera.motion_time.numerator&&expected.motion_time.denominator==s->camera.motion_time.denominator&&expected.position.x==s->camera.position.x&&expected.position.y==s->camera.position.y&&expected.position.z==s->camera.position.z&&expected.yaw_radians==s->camera.yaw_radians&&expected.pitch_radians==s->camera.pitch_radians&&expected.fov_y_degrees==s->camera.fov_y_degrees&&expected.zoom==s->camera.zoom&&expected.aspect_ratio==s->camera.aspect_ratio&&expected.has_orientation_frame==s->camera.has_orientation_frame&&expected.orientation_fallback==s->camera.orientation_fallback&&(!expected.has_orientation_frame||!memcmp(&expected.orientation_frame,&s->camera.orientation_frame,sizeof(MotionFrame)));
 }
 

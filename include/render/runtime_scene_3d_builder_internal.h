@@ -64,11 +64,13 @@ bool runtime_scene_3d_builder_append_mesh_asset_set(
     RuntimeScene3D* scene,
     const RayTracingRuntimeMeshAssetSet* mesh_assets,
     bool require_ready_bvh);
-bool runtime_scene_3d_builder_append_mesh_asset_set_at_t(
+bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
     RuntimeScene3D* scene,
     const RayTracingRuntimeMeshAssetSet* mesh_assets,
     bool require_ready_bvh,
-    double normalized_t);
+    double normalized_t, const struct RayEvaluatedSceneSnapshot *rigid_shutter);
+bool runtime_scene_3d_builder_append_mesh_asset_set_at_t(
+    RuntimeScene3D *, const RayTracingRuntimeMeshAssetSet *, bool, double);
 void runtime_scene_3d_builder_fill_primitive(RuntimePrimitive3D* primitive,
                                              const RuntimeSceneBridgePrimitiveSeed* seed);
 

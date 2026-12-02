@@ -82,17 +82,20 @@ package-linux-desktop-clean:
 
 package-linux-desktop: package-linux-desktop-host-check
 	@echo "Preparing Linux desktop package..."
-	@$(MAKE) BUILD_TOOLCHAIN="$(PACKAGE_TOOLCHAIN)" "$(PACKAGE_SOURCE_BIN)"
+	@$(MAKE) BUILD_TOOLCHAIN="$(PACKAGE_TOOLCHAIN)" "$(PACKAGE_SOURCE_BIN)" "$(PACKAGE_SHUTTER_BIN)"
 	@rm -rf "$(LINUX_DESKTOP_DIR)" "$(LINUX_DESKTOP_ARCHIVE)" "$(LINUX_DESKTOP_ARCHIVE_TMP)" "$(LINUX_DESKTOP_SHA256)"
 	@mkdir -p "$(LINUX_DESKTOP_BIN_DIR)" "$(LINUX_DESKTOP_CONFIG_DIR)" "$(LINUX_DESKTOP_SHARED_DIR)" "$(LINUX_DESKTOP_RUNTIME_DATA_DIR)/frames" "$(LINUX_DESKTOP_RUNTIME_DATA_DIR)/videos" "$(LINUX_DESKTOP_RESOURCES_DIR)/data/snapshots" "$(dir $(LINUX_DESKTOP_ENTRY))" "$(dir $(LINUX_DESKTOP_ICON))"
 	@mkdir -p "$(LINUX_DESKTOP_RESOURCES_DIR)/vk_renderer" "$(LINUX_DESKTOP_RESOURCES_DIR)/shaders"
 	@cp "$(PACKAGE_SOURCE_BIN)" "$(LINUX_DESKTOP_BIN_DIR)/raytracing-bin"
+	@cp "$(PACKAGE_SHUTTER_BIN)" "$(LINUX_DESKTOP_BIN_DIR)/ray_tracing_render_headless"
 	@cp "$(LINUX_DESKTOP_LAUNCHER_SRC)" "$(LINUX_DESKTOP_BIN_DIR)/raytracing-launcher"
 	@cp "$(LINUX_DESKTOP_ENTRY_SRC)" "$(LINUX_DESKTOP_ENTRY)"
 	@cp "$(LINUX_DESKTOP_ICON_SRC)" "$(LINUX_DESKTOP_ICON)"
 	@cp "$(LINUX_DESKTOP_INSTALLER_SRC)" "$(LINUX_DESKTOP_INSTALLER)"
 	@chmod +x "$(LINUX_DESKTOP_BIN_DIR)/raytracing-bin" "$(LINUX_DESKTOP_BIN_DIR)/raytracing-launcher" "$(LINUX_DESKTOP_INSTALLER)"
 	@cp -R config/. "$(LINUX_DESKTOP_CONFIG_DIR)/"
+	@mkdir -p "$(LINUX_DESKTOP_RESOURCES_DIR)/bin"
+	@for helper in $(PACKAGE_ANIMATION_PREVIEW_HELPERS); do cp "tools/$$helper" "$(LINUX_DESKTOP_RESOURCES_DIR)/bin/$$helper" || exit 1; done
 	@if [ -d "$(SHARED_ASSETS_DIR)/fonts" ]; then \
 		mkdir -p "$(LINUX_DESKTOP_SHARED_DIR)/assets/fonts"; \
 		cp -R "$(SHARED_ASSETS_DIR)/fonts/." "$(LINUX_DESKTOP_SHARED_DIR)/assets/fonts/"; \

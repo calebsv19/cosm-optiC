@@ -56,8 +56,11 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
         int j=0;
         while(j<p->material_count && strcmp(prim->source.objectId,p->materials[j].object_id))++j;
         if(j==p->material_count) {snprintf(diag,size,"surface_path_v1: missing spectral material for %s",prim->source.objectId);return false;}
-        if (hybrid && p->materials[j].ggx) {
+        if (hybrid && (p->materials[j].ggx || p->materials[j].mirror)) {
             snprintf(diag,size,"surface_path_v1: hybrid photon receivers must be diffuse");return false;
+        }
+        if (p->materials[j].mirror && (p->medium || prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_PLANE)) {
+            snprintf(diag,size,"surface_path_v1: mirrors require planes in vacuum");return false;
         }
         used[j]=true;mapping[i]=j;
     }
@@ -75,6 +78,13 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
         }
     }
     return true;
+}
+
+void RuntimeSpectralSurfacePath_SetPixelConsumer(RuntimeSpectralSurfacePath *state,
+                                                RuntimeSpectralPixelConsumer consumer,
+                                                void *context) {
+    state->pixel_consumer = consumer;
+    state->pixel_consumer_context = context;
 }
 
 void RuntimeSpectralSurfacePath_Defaults(RuntimeSpectralPencil *p) {
@@ -128,12 +138,9 @@ static bool nonzero_curve(const RuntimeSpectralCurve *curve) {
     return false;
 }
 
-static bool prepare_caustic_medium(RuntimeSpectralSurfacePath *state,char *diag,size_t size) {
-    RuntimeSpectralPencil *map=state->photon_profile;
+static bool prepare_caustic_medium(RuntimeSpectralPencil *map,char *diag,size_t size) {
     const RuntimeSpectralSurfacePathConfig *p=&map->surface_path;
-    if (!p->medium) return true;
-    state->volume_caustics=nonzero_curve(&p->sigma_s);
-    if (!state->volume_caustics && !nonzero_curve(&p->sigma_a)) return true;
+    if (!p->medium || (!nonzero_curve(&p->sigma_s) && !nonzero_curve(&p->sigma_a))) return true;
     RuntimeSpectralVolumeConfig cfg={.kind=SPECTRAL_VOLUME_BOX,.lo=p->medium_lo,.hi=p->medium_hi,
         .absorption=p->sigma_a,.scattering=p->sigma_s,.g=p->g,.cell_m=p->caustic_cell_m};
     RayTracingSha256Context hash;
@@ -151,10 +158,25 @@ static bool prepare_caustic_medium(RuntimeSpectralSurfacePath *state,char *diag,
     return map->active_volume!=NULL;
 }
 
+bool RuntimeSpectralSurfacePath_SurfaceMapKey(const RuntimeSpectralSurfacePath *state,
+                                             unsigned seed,char key[65]) {
+    if (!state->photon_profile) return false;
+    RuntimeSpectralPencil map=*state->photon_profile;
+    map.active_volume=NULL;
+    char diag[256];
+    if (!prepare_caustic_medium(&map,diag,sizeof(diag))) return false;
+    map.map.seed=seed;
+    RuntimeSpectralSurfaceMap_Key(&map,state->scene,key);
+    RuntimeSpectralVolume_Free(map.active_volume);
+    return true;
+}
+
 static bool build_caustics(RuntimeSpectralSurfacePath *state,RuntimeSpectralReadout *out,char *diag,size_t size) {
     if (state->photon_profile && !state->caustic_map) {
         memset(&state->caustic_stats,0,sizeof(state->caustic_stats));
-        if (!prepare_caustic_medium(state,diag,size)) return false;
+        state->volume_caustics=state->profile->surface_path.medium &&
+            nonzero_curve(&state->profile->surface_path.sigma_s);
+        if (!prepare_caustic_medium(state->photon_profile,diag,size)) return false;
         bool old=RuntimeRay3D_SetInclusiveTriangleEdges(true);
         state->caustic_map=RuntimeSpectralSurfaceMap_Build(state->photon_profile,state->scene,&state->caustic_stats);
         RuntimeRay3D_SetInclusiveTriangleEdges(old);
@@ -196,19 +218,25 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
     if(!state) {snprintf(diag,size,"surface_path_v1: cannot allocate frame transport");return NULL;}
     state->profile=profile;state->scene=scene;
     if(!supported(profile,scene,state->mapping,&state->glass_primitive,diag,size)) {free(state);return NULL;}
-    state->source_count=RuntimeLightSet3D_EnabledCount(&scene->lightSet);
+    if(!spectral_path_prepare_sources(state,diag,size)) {free(state);return NULL;}
+    spectral_thermal_prepare_light(state);
     state->spectrum=RuntimeSpectral_Prepare(p->knots,p->knot_count,p->lines,p->line_count);
     if(!state->spectrum) {snprintf(diag,size,"surface_path_v1: invalid spectrum or unrepresentable CDF mass");free(state);return NULL;}
     if (!setup_caustics(state,diag,size)) {RuntimeSpectralSurfacePath_Free(state);return NULL;}
     for(int i=380;i<780;++i)state->native_normalization+=RuntimeSpectral_CIE1931(i+.5).y;
     return state;
 }
-void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *state,RuntimeSpectralReadout *out) {
+void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *state,
+    const RuntimeScene3D *scene,RuntimeSpectralReadout *out) {
     RuntimeSpectralSurfacePathReadout *s=&out->surface_path;
     s->source_count=state->profile->surface_path.native_sources?state->source_count:1;
+    s->surface_emission_area_m2=state->emission_area_m2;
+    s->growth_burn_area_m2=state->growth_burn_area_m2;
+    s->thermal_sources=state->plane_emits + state->ember_emits +
+        (state->profile->surface_path.thermal_volume.emitting_cells>0);
     for(int i=0;i<s->source_count;++i) {
         const RuntimeLightSource3D *source=state->profile->surface_path.native_sources?
-            RuntimeLightSet3D_GetEnabled(&state->scene->lightSet,i):NULL;
+            &scene->lightSet.lights[state->native_source_indices[i]]:NULL;
         snprintf(s->sources[i].id,sizeof(s->sources[i].id),"%s",source?source->id:state->profile->surface_path.sky?"sky":"area");
         s->sources[i].kind=source?source->kind:-1;s->sources[i].radiometry=source?source->radiometryMode:-1;
     }
@@ -253,6 +281,15 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
             PathRandom rng=spectral_path_random_init(pixel,(unsigned)p->seed,(unsigned)sample,p->camera_qmc);
             double px=x+spectral_path_random(&rng)-.5,py=y+spectral_path_random(&rng)-.5;
             Ray3D ray=RuntimeCameraProjector3D_MakePrimaryRay(&frame->projector,px,py);
+            if (p->lens_aperture_diameter_m > 0.0) {
+                PathRandom aperture_rng = rng;
+                spectral_path_random_fork(&aperture_rng, UINT64_C(0xe93ac59f6957ac91));
+                double radius_sample = spectral_path_random(&aperture_rng);
+                double angle_sample = spectral_path_random(&aperture_rng);
+                ray = RuntimeCameraProjector3D_ApplyThinLens(&frame->projector, ray,
+                    p->lens_focus_distance_m, p->lens_aperture_diameter_m,
+                    radius_sample, angle_sample);
+            }
             bool traced=p->trace_enabled && x==p->trace_x && y==p->trace_y && sample==p->trace_sample;
             bool audit=p->sample_audit_enabled && x==p->sample_audit_x && y==p->sample_audit_y;
             unsigned long long hits_before=out->surface_path.source_hit,volume_before=out->surface_path.volume_events;
@@ -304,6 +341,12 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
         if(state->component_writer && !spectral_components_pixel(state->component_writer,&value)) {
             snprintf(diag,size,"surface_path_v1: linear component write failed");ok=false;break;
         }
+        if (state->pixel_consumer && !state->pixel_consumer(&value, state->pixel_consumer_context)) {
+            snprintf(diag, size, "surface_path_v1: linear film consumer refused pixel");
+            ok = false;
+            break;
+        }
+        if (!pixels && !radiance) continue;
         Vec3 components[]={value.total,value.direct,value.indirect,value.volume,value.caustic,value.caustic_bounce,
                            value.volume_caustic};
         Vec3 rgb=RuntimeSpectral_LinearRGB(vec3_scale(components[p->output_component],profile->exposure));
@@ -323,7 +366,7 @@ bool RuntimeSpectralSurfacePath_Render(RuntimeSpectralSurfacePath *state,
      * borrowed scene before either metadata or traversal reads it. */
     state->scene=frame->traceScene?frame->traceScene:&frame->scene;
     out->surface_path=(RuntimeSpectralSurfacePathReadout){0};
-    RuntimeSpectralSurfacePath_GetMetadata(state,out);
+    RuntimeSpectralSurfacePath_GetMetadata(state,state->scene,out);
     if(state->component_path[0]) {
         state->component_writer=spectral_components_begin(state->component_path,frame->width,frame->height);
         if(!state->component_writer) {snprintf(diag,size,"surface_path_v1: cannot open linear component output");return false;}
@@ -353,7 +396,7 @@ bool RuntimeSpectralSurfacePath_Run(const RuntimeSpectralPencil *profile,
     const RuntimeScene3D *scene=frame->traceScene?frame->traceScene:&frame->scene;
     RuntimeSpectralSurfacePath *state=RuntimeSpectralSurfacePath_Create(profile,scene,frame->width,frame->height,diag,size);
     if(!state)return false;
-    RuntimeSpectralSurfacePath_GetMetadata(state,out);
+    RuntimeSpectralSurfacePath_GetMetadata(state,state->scene,out);
     bool ok=!frame->physicalAtmosphere && (!pixels || RuntimeSpectralSurfacePath_Render(state,frame,pixels,out,NULL,NULL,NULL,diag,size));
     if(frame->physicalAtmosphere)snprintf(diag,size,"surface_path_v1: physical atmosphere is not qualified");
     RuntimeSpectralSurfacePath_Free(state);return ok;

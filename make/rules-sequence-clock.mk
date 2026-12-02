@@ -32,7 +32,7 @@ test-sequence-clock-json-sanitize:
 camera-rig-probe: $(BUILD_DIR)/tests/camera_rig_probe
 $(BUILD_DIR)/tests/camera_rig_probe: $(BUILD_DIR)/tests/camera_rig_probe.o $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $(sort $^) -o $@ $(LDFLAGS)
+	$(CC) $(sort $(filter %.c %.m %.o %.a,$^)) -o $@ $(LDFLAGS)
 
 .PHONY: test-camera-sequence test-camera-sequence-sanitize
 CAMERA_SEQUENCE_SRC := src/animation/camera_sequence.c $(SEQUENCE_CLOCK_SRC)
@@ -58,13 +58,13 @@ test-inspection-orbit-sanitize:
 inspection-subframe-probe: $(BUILD_DIR)/tests/inspection_subframe_probe
 $(BUILD_DIR)/tests/inspection_subframe_probe: $(BUILD_DIR)/tests/inspection_subframe_probe.o $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $(sort $^) -o $@ $(LDFLAGS)
+	$(CC) $(sort $(filter %.c %.m %.o %.a,$^)) -o $@ $(LDFLAGS)
 
 .PHONY: volume-sequence-probe
 volume-sequence-probe: $(BUILD_DIR)/tests/volume_sequence_probe
 $(BUILD_DIR)/tests/volume_sequence_probe: $(BUILD_DIR)/tests/volume_sequence_probe.o $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $(sort $^) -o $@ $(LDFLAGS)
+	$(CC) $(sort $(filter %.c %.m %.o %.a,$^)) -o $@ $(LDFLAGS)
 
 .PHONY: test-event-camera-geometry test-event-camera-geometry-sanitize
 EVENT_CAMERA_GEOMETRY_SRC := tests/event_camera_geometry_test.c src/animation/event_camera_geometry.c src/animation/inspection_orbit.c src/motion/motion_frame.c src/motion/motion_route_schedule.c src/motion/motion_route_geometry.c src/motion/motion_timing_schedule.c src/motion/motion_timing_duration.c src/motion/motion_timing_plan.c
@@ -84,7 +84,7 @@ test-event-camera-geometry-sanitize:
 event-camera-probe: $(BUILD_DIR)/tests/event_camera_probe
 $(BUILD_DIR)/tests/event_camera_probe: $(BUILD_DIR)/tests/event_camera_probe.o $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $(sort $^) -o $@ $(LDFLAGS)
+	$(CC) $(sort $(filter %.c %.m %.o %.a,$^)) -o $@ $(LDFLAGS)
 
 .PHONY: test-event-camera-lead test-event-camera-lead-sanitize
 EVENT_CAMERA_LEAD_SRC := tests/event_camera_lead_test.c src/animation/event_camera_lead.c $(filter-out tests/event_camera_geometry_test.c,$(EVENT_CAMERA_GEOMETRY_SRC))

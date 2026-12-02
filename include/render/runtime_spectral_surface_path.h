@@ -6,11 +6,21 @@
 
 typedef struct RuntimeSpectralSurfacePath RuntimeSpectralSurfacePath;
 bool RuntimeSpectralSurfacePath_ConfigureOutput(RuntimeSpectralSurfacePath *,const char *,bool);
+/* Optional row-major consumer of the unexposed per-pixel transport mean. */
+typedef bool (*RuntimeSpectralPixelConsumer)(const RuntimeSpectralPathProbe *, void *);
+void RuntimeSpectralSurfacePath_SetPixelConsumer(RuntimeSpectralSurfacePath *,
+                                                RuntimeSpectralPixelConsumer, void *);
 void RuntimeSpectralSurfacePath_Defaults(RuntimeSpectralPencil *);
 RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpectralPencil *,
     const RuntimeScene3D *, int, int, char *, size_t);
 void RuntimeSpectralSurfacePath_Free(RuntimeSpectralSurfacePath *);
-void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *,RuntimeSpectralReadout *);
+void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *, const RuntimeScene3D *,
+    RuntimeSpectralReadout *);
+bool RuntimeSpectralSurfacePath_SurfaceMapKey(const RuntimeSpectralSurfacePath *, unsigned seed, char key[65]);
+bool RuntimeSpectralSurfacePath_AddCameraLensJSON(struct json_object *,
+    const RuntimeSpectralSurfacePathConfig *);
+struct json_object *RuntimeSpectralSurfacePath_GlassReadoutJSON(const RuntimeSpectralPencil *,
+    const RuntimeSpectralReadout *);
 bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *,
     const RuntimeNative3DPreparedFrame *, int, int, int, int, uint8_t *, float *, int,
     RuntimeSpectralReadout *, const RuntimeNative3DTileSchedulerCancelToken *, char *, size_t);

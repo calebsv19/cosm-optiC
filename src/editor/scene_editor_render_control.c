@@ -1,9 +1,11 @@
 #include "render/runtime_spectral_transport.h"
 #include "render/runtime_spectral_scene_profile.h"
+#include "render/runtime_ray_3d.h"
 #include "editor/scene_editor_command_guard.h"
 #include "scene_editor_receipt_json.h"
 /* Editor/UI command owner, using the existing native desktop render lifecycle. */
 #include "editor/scene_editor_render_control.h"
+#include "editor/scene_editor_spectral_profile.h"
 #include "editor/scene_editor_document.h"
 #include "editor/scene_editor_timeline.h"
 #include "scene_editor_document_transaction.h"
@@ -20,9 +22,16 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <signal.h>
+#include <sys/wait.h>
 static SceneEditorRenderOptions options={.width=320,.height=200,.temporal_frames=1,.frame=0,.integrator=RAY_TRACING_3D_INTEGRATOR_DIRECT_LIGHT};
+static char final_id[64], final_scene[4096];
 static struct {
+    SceneEditorRenderOptions settings;
+    float *focus_depths;
     RuntimeNative3DAsyncRenderJob* job;
+    pid_t shutter_child;
+    char shutter_request_sha[65], shutter_renderer_sha[65], shutter_exposure_sha[65];
     RayTracingDeepRenderSession session;
     RayTracingDeepRenderDesktopRenderUnit unit;
     RayTracingDeepRenderListener listener;
@@ -36,6 +45,8 @@ static struct {
     bool volume_enabled,volume_attached;
     RuntimeSpectralSamplingStats sampling;
     RuntimeSpectralTransportSnapshot transport;
+    bool reports_lens;
+    RuntimeSpectralCameraLens lens;
     char transport_path[4096],transport_hash[65];
     int spectralDeposits, expandedDeposits;
     bool adaptiveGather;
@@ -61,7 +72,23 @@ static bool path_for(const char* id,char* root,size_t size) {
     return snprintf(root,size,"%s/.optic-renders/%s",parent,id)<(int)size;
 }
 bool SceneEditorRenderOptionsValid(const SceneEditorRenderOptions* o) {
-    return o && o->spectral_camera_samples>=0 && o->spectral_camera_samples<=8192 &&
+    if (o && o->shutter.mode != EDITOR_SHUTTER_OFF) {
+        json_object *settings = SceneEditorShutterJSON(&o->shutter);
+        SceneEditorShutter checked;
+        bool valid = SceneEditorShutterParse(settings, &checked);
+        json_object_put(settings);
+        if (!valid || o->integrator != RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL ||
+            o->deposition || o->spectral_camera_samples || o->sample_sequence ||
+            (uint64_t)o->width * o->height > 1048576) return false;
+    }
+    return o && (!o->lens_preview ||
+        (o->integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL &&
+         !o->deposition && o->shutter.mode==EDITOR_SHUTTER_OFF &&
+         o->width<=320 && o->height<=144 && o->spectral_camera_samples==24)) &&
+        (!o->override_lens ||
+        (o->integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL &&
+         !o->deposition && RuntimeSpectralCameraLens_Valid(o->lens))) &&
+        o->spectral_camera_samples>=0 && o->spectral_camera_samples<=8192 &&
         (!o->spectral_camera_samples || (o->integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL && !o->deposition)) && o->spectral_sampling>=0 && o->spectral_sampling<=2 &&
         o->spectral_max_passes>=0 && o->spectral_max_passes<=1048576 && o->spectral_max_passes%8==0 &&
         (!o->spectral_max_passes || o->spectral_max_passes>=16) &&
@@ -108,7 +135,7 @@ bool SceneEditorReadRenderPreset(json_object *root, int *integrator) {
 SceneEditorRenderOptions SceneEditorRenderOptionsGet(void) {
     SceneEditorRenderOptions selected = options;
     int preset;
-    if (!SceneEditorRenderLatestId()[0] &&
+    if (!SceneEditorRenderLatestFinalId()[0] &&
         SceneEditorReadRenderPreset(document_authoring_root(), &preset) && preset >= 0) {
         selected.integrator = preset;
         selected.deposition = EDITOR_SPECTRAL_DIRECT;
@@ -116,9 +143,14 @@ SceneEditorRenderOptions SceneEditorRenderOptionsGet(void) {
         selected.spectral_camera_samples=0;selected.spectral_photons=selected.spectral_exposure_stops=0;selected.spectral_sampling=selected.spectral_max_passes=0;
         if (preset != RAY_TRACING_3D_INTEGRATOR_DISNEY_V2) selected.temporal_frames = 1;
     }
+    (void)SceneEditorShutterRead(&selected.shutter);
+    selected.override_lens = false;
     return selected;
 }
 const char* SceneEditorRenderLatestId(void) {return !strcmp(render.scene,SceneEditorDocumentPath())?render.id:"";}
+const char* SceneEditorRenderLatestFinalId(void) {
+    return !strcmp(final_scene, SceneEditorDocumentPath()) ? final_id : "";
+}
 bool SceneEditorRenderActive(void) {return render.active;}
 static json_object* options_json(SceneEditorRenderOptions selected) {
     json_object* o=json_object_new_object();if(!o)return NULL;if(!SceneEditorReceiptJsonAdd(o,"width",json_object_new_int(selected.width)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"height",json_object_new_int(selected.height)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"temporal_frames",json_object_new_int(selected.temporal_frames)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"frame",json_object_new_int(selected.frame)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"integrator",json_object_new_string(ray_tracing_agent_render_request_integrator_label(selected.integrator))))goto failure;if (selected.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL)
@@ -135,11 +167,17 @@ static json_object* options_json(SceneEditorRenderOptions selected) {
         if(!SceneEditorReceiptJsonAdd(o,"photons_per_source_override",json_object_new_int(selected.spectral_photons)))goto failure;
         if(!SceneEditorReceiptJsonAdd(o,"exposure_stops",json_object_new_int(selected.spectral_exposure_stops)))goto failure;
     }
+    if (selected.lens_preview &&
+        !SceneEditorReceiptJsonAdd(o, "lens_preview", json_object_new_boolean(true))) goto failure;
+    if (selected.override_lens && !SceneEditorReceiptJsonAdd(o, "camera_lens_override",
+            RuntimeSpectralCameraLens_JSON(selected.lens))) goto failure;
+    if (selected.shutter.mode != EDITOR_SHUTTER_OFF &&
+        !SceneEditorReceiptJsonAdd(o,"shutter",SceneEditorShutterJSON(&selected.shutter))) goto failure;
     if(selected.sample_sequence)if(!SceneEditorReceiptJsonAdd(o,"sample_sequence",json_object_new_int64(selected.sample_sequence)))goto failure;return o;
 failure: json_object_put(o);return NULL;
 }
 static json_object* receipt(void) {
-    json_object* o=json_object_new_object();if(!o)return NULL;if(!SceneEditorReceiptJsonAdd(o,"schema_version",json_object_new_string("optic_editor_render_v1")))goto failure;if(!SceneEditorReceiptJsonAdd(o,"job_id",json_object_new_string(render.id)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"state",json_object_new_string(render.state)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"editor_pid",json_object_new_int(getpid())))goto failure;if(!SceneEditorReceiptJsonAdd(o,"scene_path",json_object_new_string(render.scene)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"scene_revision",json_object_new_int64(render.scene_revision)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"source_sha256",json_object_new_string(render.source_hash)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"settings",options_json(options)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"sample_sequence",json_object_new_int64(render.sample_sequence)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"primitive_count",json_object_new_int64(render.primitive_count)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"triangle_count",json_object_new_int64(render.triangle_count)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"enabled_lights",json_object_new_int64(render.enabled_lights)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"volume_enabled",json_object_new_boolean(render.volume_enabled)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"volume_attached",json_object_new_boolean(render.volume_attached)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"diagnostic",json_object_new_string(render.diagnostic)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"cancel_requested",json_object_new_boolean(render.cancel_requested)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"completed_subpasses",json_object_new_int(render.completed_subpasses)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"total_subpasses",json_object_new_int(render.total_subpasses)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"completed_tiles",json_object_new_int64(render.completed_tiles)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"total_tiles",json_object_new_int64(render.total_tiles)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"output_verified",json_object_new_boolean(render.verified)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"image_path",json_object_new_string(render.image)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"image_sha256",json_object_new_string(render.image_hash)))goto failure;if(options.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL) {
+    json_object* o=json_object_new_object();if(!o)return NULL;if(!SceneEditorReceiptJsonAdd(o,"schema_version",json_object_new_string("optic_editor_render_v1")))goto failure;if(!SceneEditorReceiptJsonAdd(o,"job_id",json_object_new_string(render.id)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"state",json_object_new_string(render.state)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"editor_pid",json_object_new_int(getpid())))goto failure;if(!SceneEditorReceiptJsonAdd(o,"scene_path",json_object_new_string(render.scene)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"scene_revision",json_object_new_int64(render.scene_revision)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"source_sha256",json_object_new_string(render.source_hash)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"settings",options_json(render.settings)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"sample_sequence",json_object_new_int64(render.sample_sequence)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"primitive_count",json_object_new_int64(render.primitive_count)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"triangle_count",json_object_new_int64(render.triangle_count)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"enabled_lights",json_object_new_int64(render.enabled_lights)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"volume_enabled",json_object_new_boolean(render.volume_enabled)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"volume_attached",json_object_new_boolean(render.volume_attached)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"diagnostic",json_object_new_string(render.diagnostic)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"cancel_requested",json_object_new_boolean(render.cancel_requested)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"completed_subpasses",json_object_new_int(render.completed_subpasses)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"total_subpasses",json_object_new_int(render.total_subpasses)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"completed_tiles",json_object_new_int64(render.completed_tiles)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"total_tiles",json_object_new_int64(render.total_tiles)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"output_verified",json_object_new_boolean(render.verified)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"image_path",json_object_new_string(render.image)))goto failure;if(!SceneEditorReceiptJsonAdd(o,"image_sha256",json_object_new_string(render.image_hash)))goto failure;if(render.settings.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL) {
         if(render.transport.valid) {
             if(!SceneEditorReceiptJsonAdd(o,"spectral_transport",RuntimeSpectralTransportSnapshot_JSON(&render.transport,false)) ||
                !SceneEditorReceiptJsonAdd(o,"spectral_transport_path",json_object_new_string(render.transport_path)) ||
@@ -152,6 +190,12 @@ static json_object* receipt(void) {
         if(!SceneEditorReceiptJsonAdd(o,"volume_scatter_events",json_object_new_int64(render.scatterEvents)))goto failure;
         if(!SceneEditorReceiptJsonAdd(o,"spectral_volume_frame_sha256",json_object_new_string(render.volumeFrameSHA)))goto failure;
     }
+    if (render.reports_lens &&
+        !SceneEditorReceiptJsonAdd(o, "camera_lens", RuntimeSpectralCameraLens_JSON(render.lens))) goto failure;
+    if (render.settings.shutter.mode != EDITOR_SHUTTER_OFF &&
+        (!SceneEditorReceiptJsonAdd(o,"shutter_request_sha256",json_object_new_string(render.shutter_request_sha)) ||
+         !SceneEditorReceiptJsonAdd(o,"shutter_renderer_sha256",json_object_new_string(render.shutter_renderer_sha)) ||
+         !SceneEditorReceiptJsonAdd(o,"shutter_exposure_sha256",json_object_new_string(render.shutter_exposure_sha)))) goto failure;
     return o;
 failure: json_object_put(o);return NULL;
 }
@@ -176,14 +220,86 @@ static void release(void) {
     if(render.config_owned) {animSettings=render.saved_config;render.config_owned=false;}
     render.active=false;
 }
+/* Read the same geometry and projector that produced the preview. The bounded
+ * pick map outlives the render frame so a later click cannot see another pose. */
+static void capture_focus_depths(const RuntimeNative3DPreparedFrame *frame) {
+    const RuntimeCameraProjector3D *camera = &frame->projector;
+    const int width = render.settings.width, height = render.settings.height;
+    if (camera->viewportWidth != width || camera->viewportHeight != height) return;
+    const RuntimeScene3D *scene = frame->traceScene ? frame->traceScene : &frame->scene;
+    render.focus_depths = calloc((size_t)width * height, sizeof(*render.focus_depths));
+    if (!render.focus_depths) return;
+    const bool previous = RuntimeRay3D_SetInclusiveTriangleEdges(true);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            Ray3D ray = RuntimeCameraProjector3D_MakePrimaryRay(camera, x, y);
+            ray.hasDifferentials = false;
+            HitInfo3D hit;
+            if (RuntimeRay3D_TraceSceneFirstHit(scene, &ray, 1e-7,
+                                               RUNTIME_RAY_3D_UNBOUNDED_SCENE_DISTANCE, &hit)) {
+                const double depth = vec3_dot(vec3_sub(hit.position, camera->origin), camera->forward);
+                render.focus_depths[(size_t)y * width + x] = (float)depth;
+            }
+        }
+    }
+    RuntimeRay3D_SetInclusiveTriangleEdges(previous);
+}
+
+bool SceneEditorRenderPickFocus(const char *job_id, int frame, int x, int y,
+                                double *depth_m, char *diagnostic, size_t size) {
+    if (!depth_m || !job_id || !*job_id || strcmp(SceneEditorRenderLatestId(), job_id) ||
+        !render.settings.lens_preview || !render.verified || render.active ||
+        render.scene_revision != SceneEditorDocumentRevision() || render.settings.frame != frame ||
+        !render.focus_depths)
+        return refuse(diagnostic, size, "Refresh preview before picking focus.");
+    const int width = render.settings.width, height = render.settings.height;
+    if (x < 0 || x >= width || y < 0 || y >= height)
+        return refuse(diagnostic, size, "Pick inside the camera image.");
+    const double depth = render.focus_depths[(size_t)y * width + x];
+    if (!(depth > 0))
+        return refuse(diagnostic, size, "No surface here. Try another point.");
+    *depth_m = depth;
+    return true;
+}
+
+static bool start_shutter(json_object *request, const char *helper, char *message, size_t size) {
+    char path[4096];
+    snprintf(path, sizeof(path), "%s/request.json", render.root);
+    bool ready = write_json(path, request) && ray_tracing_sha256_file(path, render.shutter_request_sha) &&
+                 ray_tracing_sha256_file(helper, render.shutter_renderer_sha);
+    if (ready) {
+        snprintf(render.image, sizeof(render.image), "%s/capture/still.bmp", render.root);
+        SceneEditorTimelinePause();
+        render.shutter_child = SceneEditorShutterLaunch(helper, render.root);
+    }
+    render.active = render.shutter_child > 0;
+    strcpy(render.state, render.active ? "rendering" : "failed");
+    if (!render.active) strcpy(render.diagnostic, "Could not launch the native shutter renderer.");
+    if (!persist() && render.active) {
+        kill(render.shutter_child, SIGKILL);
+        while (waitpid(render.shutter_child, NULL, 0) < 0 && errno == EINTR) {}
+        render.shutter_child = 0;
+        render.active = false;
+        strcpy(render.state, "failed");
+    }
+    return render.active || refuse(message, size, render.diagnostic);
+}
+
 bool SceneEditorRenderStart(const char* id,const SceneEditorRenderOptions* o,unsigned long long revision,char* message,size_t size) {
     if(render.receipt_pending && !persist()) return refuse(message,size,"Prior render receipt publication is pending; repair its destination before another render.");
     if(!SceneEditorDocumentIsOpen() || revision!=SceneEditorDocumentRevision() || !valid_id(id) || !SceneEditorRenderOptionsValid(o)) return refuse(message,size,"Invalid render identity/settings or stale scene revision.");
     if(render.active || RayTracingDeepRenderDesktopHost_HasActiveWork()) return refuse(message,size,"A native render already owns the exclusive render context.");
     if(animSettings.spaceMode!=SPACE_MODE_3D || (animSettings.causticMode3D!=0 && o->integrator!=RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL)) return refuse(message,size,"Editor frame render requires native 3D with caustics off.");
     if(SceneEditorCommandInteractionActive()) return refuse(message,size,"Finish or cancel the active editor operation before rendering.");
+    const bool shutter = o->shutter.mode != EDITOR_SHUTTER_OFF;
+    char saved_sha[65], actual_sha[65], helper[4096];
+    if (shutter && (!SceneEditorDocumentSavedSHA256(saved_sha) ||
+        !ray_tracing_sha256_file(SceneEditorDocumentPath(), actual_sha) || strcmp(saved_sha, actual_sha)))
+        return refuse(message,size,"Save the open scene and reopen any external edits before rendering a shutter exposure.");
+    if (shutter && !SceneEditorShutterHelper(helper,sizeof(helper)))
+        return refuse(message,size,"The native shutter render helper is unavailable in this build.");
     RuntimeSpectralPencil profile={0};
-    if(o->integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL &&
+    if(!shutter && o->integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL &&
        !RuntimeSpectralProfile_FromScene(document_authoring_root(),SceneEditorDocumentPath(),
            o->deposition==EDITOR_SPECTRAL_SURFACE,&profile))
         return refuse(message,size,"Invalid saved V3 spectral transport profile.");
@@ -192,6 +308,23 @@ bool SceneEditorRenderStart(const char* id,const SceneEditorRenderOptions* o,uns
         if(!profile.surface_path.enabled)return refuse(message,size,"Camera sample override requires ordinary V3 surface transport.");
         profile.surface_path.samples=o->spectral_camera_samples;
     }
+    RuntimeSpectralCameraLens effective_lens = {0};
+    const bool reports_lens = o->integrator == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL &&
+        !o->deposition && SceneEditorSpectralLensRead(&effective_lens);
+    if ((o->override_lens || o->lens_preview) && !reports_lens)
+        return refuse(message, size, "Lens controls require ordinary V3 surface transport.");
+    if (o->override_lens) {
+        effective_lens = o->lens;
+        if (!shutter) {
+            if (RuntimeSpectralTransport_Route(&profile)==RUNTIME_SPECTRAL_UNRESOLVED &&
+                effective_lens.aperture_diameter_m > 0)
+                RuntimeSpectralSurfacePath_Defaults(&profile);
+            profile.surface_path.lens_focus_locked = true;
+            profile.surface_path.lens_focus_distance_m = effective_lens.focus_distance_m;
+            profile.surface_path.lens_aperture_diameter_m = effective_lens.aperture_diameter_m;
+        }
+    }
+    if (o->lens_preview) profile.surface_path.linear_components = false;
     if(o->deposition) {
         if (!profile.map.enabled)
             return refuse(message,size,"Photon deposition needs a metric scene with a valid spectral_transport_v1 surface map.");
@@ -209,8 +342,38 @@ bool SceneEditorRenderStart(const char* id,const SceneEditorRenderOptions* o,uns
     char root[4096],parent[4096];if(!path_for(id,root,sizeof(root))) return false;strcpy(parent,root);*strrchr(parent,'/')=0;
     if(!directory(parent,true)) return refuse(message,size,"Cannot create contained render root (symlinks are refused).");
     if(mkdir(root,0700)!=0) return refuse(message,size,"Render ID already exists or output is unavailable; inspect that ID rather than resubmitting.");
-    release();memset(&render,0,sizeof(render));options=*o;render.generation=++generation;
+    release();
+    free(render.focus_depths);
+    memset(&render,0,sizeof(render));
+    render.settings = *o;
+    if (!o->lens_preview) {
+        options = *o;
+        strcpy(final_id, id);
+        strcpy(final_scene, SceneEditorDocumentPath());
+    }
+    render.generation=++generation;
+    render.reports_lens = reports_lens;
+    render.lens = effective_lens;
     strcpy(render.id,id);strcpy(render.root,root);snprintf(render.image,sizeof(render.image),"%s/frame.bmp",root);snprintf(render.receipt,sizeof(render.receipt),"%s/job.json",root);snprintf(render.scene,sizeof(render.scene),"%s",SceneEditorDocumentPath());render.scene_revision=revision;strcpy(render.state,"preparing");
+    if (shutter) {
+        strcpy(render.source_hash, saved_sha);
+        json_object *request = SceneEditorShutterRequest(&o->shutter,o->frame,o->width,o->height,saved_sha,
+                                                       render.diagnostic,sizeof(render.diagnostic));
+        if (request && o->override_lens && !SceneEditorReceiptJsonAdd(request, "camera_lens",
+                RuntimeSpectralCameraLens_JSON(o->lens))) {
+            json_object_put(request);
+            request = NULL;
+            snprintf(render.diagnostic, sizeof(render.diagnostic), "Could not serialize the job lens.");
+        }
+        if (!request) {
+            strcpy(render.state,"failed");
+            (void)persist();
+            return refuse(message,size,render.diagnostic);
+        }
+        bool accepted = start_shutter(request,helper,message,size);
+        json_object_put(request);
+        return accepted;
+    }
     char source[4096];snprintf(source,sizeof(source),"%s/source_snapshot.json",root);json_object* scene=document_authoring_root();const char* bytes=json_object_to_json_string_ext(scene,JSON_C_TO_STRING_PRETTY);
     if(!ray_tracing_sha256_bytes(bytes,strlen(bytes),render.source_hash) || !write_json(source,scene)) {strcpy(render.state,"failed");strcpy(render.diagnostic,"Source snapshot publication failed.");persist();return refuse(message,size,render.diagnostic);}
     SceneEditorTimelinePause();render.saved_config=animSettings;render.config_owned=true;
@@ -228,6 +391,7 @@ bool SceneEditorRenderStart(const char* id,const SceneEditorRenderOptions* o,uns
     render.primitive_count=snapshot->preparedPrimitiveCount;render.triangle_count=snapshot->preparedTriangleCount;render.enabled_lights=snapshot->enabledLightCount;render.volume_enabled=snapshot->volumeEnabled;render.volume_attached=snapshot->volumeAttached;
     const RuntimeSpectralFrame *spectral=render.session.frameRequest.preparedFrame.spectralFrame;
     if (spectral) {
+        if (render.reports_lens) render.lens.focus_distance_m = spectral->profile.surface_path.lens_focus_distance_m;
         if(!RuntimeSpectralTransport_Capture(&render.session.frameRequest.preparedFrame,false,&render.transport)) {
             RuntimeNative3DAsyncRenderJob_ShutdownCancelFirst(render.job);release();strcpy(render.state,"failed");persist();return refuse(message,size,"V3 transport snapshot unavailable.");
         }
@@ -237,18 +401,40 @@ bool SceneEditorRenderStart(const char* id,const SceneEditorRenderOptions* o,uns
         render.adaptiveGather=spectral->stats.adaptive_scattered;
         render.expandedDeposits=spectral->stats.expanded_deposits;
         render.enabled_lights=spectral->profile.surface_path.enabled?render.transport.readout.surface_path.source_count:spectral->profile.map.source_count;
+        render.enabled_lights+=render.transport.readout.surface_path.thermal_sources;
         for (int i=0;i<spectral->stats.band_count;++i) render.scatterEvents+=spectral->stats.bands[i].collisions;
         snprintf(render.volumeFrameSHA,sizeof(render.volumeFrameSHA),"%s",spectral->stats.volume_frame_sha);
-        render.volume_enabled=render.volume_attached=spectral->profile.surface_path.enabled?spectral->profile.surface_path.medium:spectral->profile.volume.kind!=SPECTRAL_VOLUME_NONE;
+        render.volume_enabled=render.volume_attached=spectral->profile.surface_path.enabled?
+            (spectral->profile.surface_path.medium || spectral->profile.surface_path.thermal_volume.id[0]):
+            spectral->profile.volume.kind!=SPECTRAL_VOLUME_NONE;
     }
     render.active=true;render.total_subpasses=render.unit.temporalFrames;strcpy(render.state,"rendering");if(!persist()) {RuntimeNative3DAsyncRenderJob_ShutdownCancelFirst(render.job);release();strcpy(render.state,"failed");return refuse(message,size,render.diagnostic);}return true;
 }
 bool SceneEditorRenderCancel(const char* id,char* message,size_t size) {
     if(!render.active || !valid_id(id) || strcmp(id,render.id)) return refuse(message,size,"Only the current active render ID can be canceled.");
-    render.cancel_requested=true;strcpy(render.state,"canceling");RuntimeNative3DAsyncRenderJob_RequestCancel(render.job);persist();return true;
+    render.cancel_requested=true;strcpy(render.state,"canceling");if (render.shutter_child > 0) kill(render.shutter_child, SIGKILL);
+    else RuntimeNative3DAsyncRenderJob_RequestCancel(render.job);
+    persist();return true;
 }
 void SceneEditorRenderPoll(void) {
     if(!render.active){if(render.receipt_pending)(void)persist();return;}
+    if (render.shutter_child > 0) {
+        int status = 0;
+        pid_t result = waitpid(render.shutter_child, &status, WNOHANG);
+        if (!result || (result < 0 && errno == EINTR)) return;
+        render.shutter_child = 0;
+        render.active = false;
+        render.verified = !render.cancel_requested && result > 0 && WIFEXITED(status) && !WEXITSTATUS(status) &&
+            SceneEditorShutterVerify(render.root,render.source_hash,render.shutter_request_sha,
+                                     render.shutter_renderer_sha,render.image_hash,render.shutter_exposure_sha) &&
+            RayTracingDeepRenderCompletion_VerifyFrameBMP(render.image,render.settings.width,render.settings.height,NULL);
+        strcpy(render.state,render.cancel_requested ? "canceled" : render.verified ? "completed" : "failed");
+        if (!render.verified)
+            strcpy(render.diagnostic,render.cancel_requested ? "Shutter canceled; no result accepted." :
+                "Shutter render failed verification. See renderer.log in the job directory.");
+        (void)persist();
+        return;
+    }
     RuntimeNative3DAsyncRenderTileProgressSnapshot progress;
     if(RuntimeNative3DAsyncRenderProgressBuffer_CopyLatestTileProgress(render.unit.progress,render.generation,&progress) && progress.valid) {
         render.completed_subpasses=progress.completedSubpasses;render.total_subpasses=progress.totalSubpasses;render.completed_tiles=progress.completedTilesInSubpass;render.total_tiles=progress.totalTilesInSubpass;
@@ -268,20 +454,38 @@ void SceneEditorRenderPoll(void) {
     if(render.cancel_requested || poll.jobResult.canceled || poll.jobResult.cancelRequested) {strcpy(render.state,"canceled");strcpy(render.diagnostic,"Canceled; no final image published.");}
     else {
         RayTracingDeepRenderPresentationView view=RayTracingDeepRenderListener_GetView(&render.listener);RayTracingDeepRenderCompletionResult result;
+        if (render.settings.lens_preview && poll.jobResult.succeeded && poll.jobResult.published)
+            capture_focus_depths(&render.session.frameRequest.preparedFrame);
         bool ok=RayTracingDeepRenderCompletion_Process(&render.session,render.job,&poll,&view,NULL,&result);
         render.verified=ok && result.outputVerified && result.sessionCompleted && ray_tracing_sha256_file(render.image,render.image_hash);
         render.completed_subpasses=(int)poll.jobResult.completionValue;
         strcpy(render.state,render.verified?"completed":"failed");snprintf(render.diagnostic,sizeof(render.diagnostic),"%s",RayTracingDeepRenderCompletionStatus_Name(result.status));
+    }
+    if (!render.verified) {
+        free(render.focus_depths);
+        render.focus_depths = NULL;
     }
     if(render.sampling.enabled) render.total_subpasses=render.completed_subpasses=render.sampling.passes;
     release();(void)persist(); /* A receipt failure does not roll back committed image bytes. */
 }
 void SceneEditorRenderShutdown(void) {
     SceneEditorRenderPanelReset();
+    if (render.shutter_child > 0) {
+        render.cancel_requested = true;
+        kill(render.shutter_child, SIGKILL);
+        while (waitpid(render.shutter_child, NULL, 0) < 0 && errno == EINTR) {}
+        render.shutter_child = 0;
+        render.active = false;
+        strcpy(render.state,"canceled");
+        strcpy(render.diagnostic,"Editor session closed; shutter canceled.");
+        (void)persist();
+    }
     if(render.active) {RuntimeNative3DAsyncRenderJob_ShutdownCancelFirst(render.job);
         (void)RuntimeSpectralTransport_Capture(&render.session.frameRequest.preparedFrame,true,&render.transport);
         render.cancel_requested=true;strcpy(render.state,"canceled");strcpy(render.diagnostic,"Editor session closed; render canceled.");release();persist();}
     else release();
+    free(render.focus_depths);
+    render.focus_depths = NULL;
 }
 static json_object* render_read_json(SceneEditorRenderOptions selected,const char *id,bool active) {
     json_object *o=json_object_new_object();if(!o)return NULL;
@@ -308,7 +512,15 @@ json_object* SceneEditorRenderJobRead(const char* id,bool results,char* message,
         if(!SceneEditorReceiptJsonAdd(o,"state",json_object_new_string("interrupted")) || !SceneEditorReceiptJsonAdd(o,"diagnostic",json_object_new_string("No render in this editor session owns this receipt; inspect before a new request.")))goto allocation_failure;
     }
     if(results) {
-        snprintf(path,sizeof(path),"%s/frame.bmp",root);json_object* settings=get(o,"settings");char sha[65];bool verified=!strcmp(json_object_get_string(get(o,"state")),"completed") && json_object_get_boolean(get(o,"output_verified")) && RayTracingDeepRenderCompletion_VerifyFrameBMP(path,json_object_get_int(get(settings,"width")),json_object_get_int(get(settings,"height")),NULL) && ray_tracing_sha256_file(path,sha) && !strcmp(sha,json_object_get_string(get(o,"image_sha256")));
+        json_object *exposure = get(o,"shutter_exposure_sha256");
+        snprintf(path,sizeof(path),exposure ? "%s/capture/still.bmp" : "%s/frame.bmp",root);json_object* settings=get(o,"settings");char sha[65];bool verified=!strcmp(json_object_get_string(get(o,"state")),"completed") && json_object_get_boolean(get(o,"output_verified")) && RayTracingDeepRenderCompletion_VerifyFrameBMP(path,json_object_get_int(get(settings,"width")),json_object_get_int(get(settings,"height")),NULL) && ray_tracing_sha256_file(path,sha) && !strcmp(sha,json_object_get_string(get(o,"image_sha256")));
+        if (verified && exposure) {
+            char image_sha[65], exposure_sha[65];
+            verified = SceneEditorShutterVerify(root,json_object_get_string(get(o,"source_sha256")),
+                    json_object_get_string(get(o,"shutter_request_sha256")),json_object_get_string(get(o,"shutter_renderer_sha256")),
+                    image_sha,exposure_sha) && !strcmp(exposure_sha,json_object_get_string(exposure)) &&
+                    !strcmp(image_sha,sha);
+        }
         if(!SceneEditorReceiptJsonAdd(o,"artifact_integrity",json_object_new_boolean(verified)) || !SceneEditorReceiptJsonAdd(o,"image_path",json_object_new_string(path)))goto allocation_failure;
     }
     return o;

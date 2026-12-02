@@ -69,6 +69,7 @@ typedef enum {
 } RuntimeSpectralReconstructionMode;
 typedef struct {
     RuntimeSpectralVolumeKind kind;
+    bool content_identity; /* Explicit authenticated shutter pins provide path-independent identity. */
     RuntimeSpectralReconstructionMode reconstruction;
     bool disable_camera_cache; /* Reference camera traversal/source switch; false preserves exact reuse. */
     double phase_tolerance; /* Relative HG bound; zero requests exact per-ray evaluation. */
@@ -124,12 +125,51 @@ typedef struct {
     char object_id[64];
     RuntimeSpectralCurve reflectance;
     double roughness;
-    bool ggx, two_sided;
+    bool ggx, mirror, two_sided;
 } RuntimeSpectralPathMaterial;
 typedef struct {
     char name[32];
     int x, y;
 } RuntimeSpectralPathProbeConfig;
+typedef struct {
+    char object_id[64];
+    double temperature_k, emissivity;
+} RuntimeSpectralSurfaceEmission;
+enum { SPECTRAL_GROWTH_GRID_SIDE = 33 };
+typedef struct {
+    int64_t time_us;
+    char checkpoint_sha256[65];
+} RuntimeSpectralAcceptedSource;
+typedef struct {
+    double fuel, burn, char_fraction, ash, temperature_k;
+} RuntimeSpectralGrowthNode;
+typedef struct {
+    int width, height;
+    Vec3 origin_m;
+    double cell_size_m;
+    RuntimeSpectralAcceptedSource source;
+    RuntimeSpectralGrowthNode nodes[SPECTRAL_GROWTH_GRID_SIDE * SPECTRAL_GROWTH_GRID_SIDE];
+} RuntimeSpectralGrowthSurface;
+typedef struct {
+    char id[64];
+    Vec3 center_m;
+    double radius_m, temperature_k, emissivity;
+    RuntimeSpectralAcceptedSource source;
+    bool airborne, landed, authored_temperature;
+} RuntimeSpectralEmber;
+enum { SPECTRAL_THERMAL_VOLUME_SIDE = 16, SPECTRAL_THERMAL_VOLUME_CELLS = 4096 };
+typedef struct {
+    float absorption_per_m, scattering_per_m, emission_per_m, temperature_k;
+} RuntimeSpectralThermalCell;
+typedef struct {
+    char id[64];
+    Vec3 lower, upper;
+    int dimensions[3];
+    double g;
+    unsigned masked_cells, emitting_cells;
+    bool scatters;
+    RuntimeSpectralThermalCell cells[SPECTRAL_THERMAL_VOLUME_CELLS];
+} RuntimeSpectralThermalVolume;
 typedef struct {
     bool enabled, sky;
     int caustic_passes, caustic_photons_per_pass, caustic_seed, caustic_bands;
@@ -145,11 +185,17 @@ typedef struct {
     RuntimeSpectralLine lines[16];
     RuntimeSpectralKnot knots[32];
     RuntimeSpectralPathMaterial materials[SPECTRAL_PATH_MATERIALS];
+    RuntimeSpectralSurfaceEmission emission;
+    RuntimeSpectralGrowthSurface growth;
+    RuntimeSpectralEmber ember;
+    RuntimeSpectralThermalVolume thermal_volume;
     RuntimeSpectralPathProbeConfig probes[SPECTRAL_PATH_PROBES];
     bool medium;
     Vec3 medium_lo, medium_hi;
     RuntimeSpectralCurve sigma_a, sigma_s;
     double g, caustic_cell_m;
+    double lens_focus_distance_m, lens_aperture_diameter_m;
+    bool lens_focus_locked; /* Explicit one-render lens override. */
     bool camera_qmc; /* Explicit candidate; defaults remain hashed until qualified. */
     bool sample_audit_enabled;
     int sample_audit_x, sample_audit_y, sample_audit_limit;
@@ -205,7 +251,11 @@ typedef struct {
     unsigned long long glass_reflections, glass_transmissions, glass_tir, replaced_source_hits;
     unsigned long long replaced_volume_source_hits;
     unsigned long long first_interface_splits;
-    double caustic_radius_m;
+    double caustic_radius_m, surface_emission_area_m2, growth_burn_area_m2;
+    int thermal_sources;
+    unsigned long long thermal_surface_hits;
+    unsigned long long thermal_volume_segments, thermal_volume_scattering;
+    unsigned long long thermal_volume_light_samples, thermal_volume_light_contributions;
     unsigned long long pixels;
     int source_count;
     struct {char id[64];int kind,radiometry;} sources[32];
@@ -300,6 +350,7 @@ typedef struct {
     RuntimeSpectralPathReadout camera[RUNTIME_SPECTRAL_PENCIL_MAX_LINES];
     double ior[RUNTIME_SPECTRAL_PENCIL_MAX_LINES];
 } RuntimeSpectralReadout;
+double RuntimeSpectral_PlanckRadiancePerNm(double vacuum_nm, double temperature_k);
 bool RuntimeSpectralLamp_PrepareModel(RuntimeSpectralLamp *lamp, double watts, double temperature,
                                       int peaks, const double center[4], const double sigma[4],
                                       const double weight[4]);

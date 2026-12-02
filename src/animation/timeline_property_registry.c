@@ -1,4 +1,5 @@
 #include "animation/timeline_property_registry.h"
+#include "animation/timeline_camera_channels.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -368,6 +369,13 @@ TimelineStatus TimelinePropertyRegistryInitFoundationDefaults(
         TIMELINE_PROPERTY_TARGET_CAMERA, TIMELINE_VALUE_SCALAR,
         TIMELINE_UNIT_DEGREES, scalar_modes, TIMELINE_INVALIDATION_CAMERA,
         &min_fov, &max_fov);
+    if (status != TIMELINE_STATUS_OK) return status;
+    const TimelineValue min_focus = TimelineValueScalar(1e-6);
+    const TimelineValue max_focus = TimelineValueScalar(1e6);
+    status = timeline_property_add_default(&candidate, TIMELINE_CAMERA_FOCUS_PROPERTY,
+        TIMELINE_PROPERTY_TARGET_CAMERA, TIMELINE_VALUE_SCALAR,
+        TIMELINE_UNIT_WORLD_DISTANCE, scalar_modes, TIMELINE_INVALIDATION_CAMERA,
+        &min_focus, &max_focus);
     if (status != TIMELINE_STATUS_OK) return status;
     status = timeline_property_add_default(&candidate, "camera/route_progress",
         TIMELINE_PROPERTY_TARGET_CAMERA, TIMELINE_VALUE_SCALAR,

@@ -13,7 +13,7 @@ typedef struct {
     bool curves,focused,scrubbing,dragging,panning,menu,had_selection;
     int64_t shown_key;
     size_t numeric_count;
-    int pan_x,numeric;char draft[64],feedback[256];
+    int pan_x,drag_press_x,numeric;char draft[64],feedback[256];
     int64_t drag_frame,drag_origin;unsigned long long revision;
     char drag_track[TIMELINE_ID_CAPACITY],shown_track[TIMELINE_ID_CAPACITY];
 } TimelineUI;

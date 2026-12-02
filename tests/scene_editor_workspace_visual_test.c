@@ -474,9 +474,16 @@ static void verify_viewport_gestures(SceneEditor *editor) {verify_viewport_gestu
 #include "scene_editor_optical_matrices_acceptance.h"
 #include "scene_editor_lighting_mcp_acceptance.h"
 #include "scene_editor_render_mcp_acceptance.h"
+#include "scene_editor_preview_range_acceptance.h"
+#include "scene_editor_shutter_acceptance.h"
+#include "scene_editor_lens_acceptance.h"
+#include "scene_editor_pick_focus_acceptance.h"
+#include "scene_editor_focus_keys_acceptance.h"
 #include "render/runtime_spectral_film.h"
 #include "app/evaluated_scene_service.h"
 #include "scene_editor_scene_lifecycle_acceptance.h"
+#include "scene_editor_l5_input_acceptance.h"
+#include "scene_editor_l5_closeout_acceptance.h"
 #include "scene_editor_cross_save_as_acceptance.h"
 #include "editor/scene_editor_shared_ui.h"
 #include "scene_editor_shared_ui_acceptance.h"
@@ -520,6 +527,65 @@ int main(int argc, char** argv) {
      * only after the actual native window has settled and painted. */
     for(int i=0;i<3;i++) {SDL_Delay(40);SDL_PumpEvents();SceneEditorSessionRuntimeRender(&editor);}
     assert(SceneEditorDocumentIsOpen());
+    if (argc == 5 && (!strcmp(argv[3], "--l5-input") || !strcmp(argv[3], "--l5-closeout"))) {
+        if (!strcmp(argv[3], "--l5-input")) l5_input_ownership(&editor, argv[4]);
+        else l5_closeout_acceptance(&editor, argv[4]);
+        DestroySceneEditor(&editor);
+        active_editor = NULL;
+        vk_shared_device_shutdown();
+        TTF_Quit();
+        SDL_Quit();
+        return 0;
+    }
+    if (argc == 4 && (!strcmp(argv[3], "--preview-optics") || !strcmp(argv[3], "--preview-optics-reopen"))) {
+        animation_optical_preview_acceptance(&editor, argv[2], !strcmp(argv[3], "--preview-optics-reopen"));
+        DestroySceneEditor(&editor);
+        active_editor = NULL;
+        vk_shared_device_shutdown();
+        TTF_Quit();
+        SDL_Quit();
+        return 0;
+    }
+    if (argc == 4 && (!strcmp(argv[3], "--preview-range") || !strcmp(argv[3], "--preview-range-reopen"))) {
+        animation_preview_range_acceptance(&editor, argv[2], !strcmp(argv[3], "--preview-range-reopen"));
+        DestroySceneEditor(&editor);
+        active_editor = NULL;
+        vk_shared_device_shutdown();
+        TTF_Quit();
+        SDL_Quit();
+        return 0;
+    }
+    if (argc == 4 && !strcmp(argv[3], "--focus-keys")) {
+        focus_keyframes_workflow(&editor);
+        DestroySceneEditor(&editor);
+        active_editor = NULL;
+        vk_shared_device_shutdown();
+        TTF_Quit();
+        SDL_Quit();
+        return 0;
+    }
+    if (argc == 4 && !strcmp(argv[3], "--pick-focus")) {
+        pick_focus_workflow(&editor);
+        DestroySceneEditor(&editor);
+        active_editor = NULL;
+        vk_shared_device_shutdown();
+        TTF_Quit();
+        SDL_Quit();
+        return 0;
+    }
+    if (argc == 4 && (!strcmp(argv[3], "--lens-workflow") || !strcmp(argv[3], "--lens-reopen"))) {
+        lens_workflow(&editor, !strcmp(argv[3], "--lens-reopen"));
+        DestroySceneEditor(&editor);
+        active_editor = NULL;
+        vk_shared_device_shutdown();
+        TTF_Quit();
+        SDL_Quit();
+        return 0;
+    }
+    if(argc==4 && (!strcmp(argv[3],"--shutter-workflow") || !strcmp(argv[3],"--shutter-reopen"))) {
+        shutter_workflow(&editor,argv[2],!strcmp(argv[3],"--shutter-reopen"));
+        DestroySceneEditor(&editor);active_editor=NULL;vk_shared_device_shutdown();TTF_Quit();SDL_Quit();return 0;
+    }
     if(argc==4 && (!strcmp(argv[3],"--v3-integrated") || !strcmp(argv[3],"--v3-integrated-reopen"))) {v3_transport_acceptance(&editor,!strcmp(argv[3],"--v3-integrated-reopen"));DestroySceneEditor(&editor);active_editor=NULL;vk_shared_device_shutdown();TTF_Quit();SDL_Quit();return 0;}
     if(argc==4 && !strcmp(argv[3],"--l3-render")){l3_render_acceptance(&editor,argv[2]);DestroySceneEditor(&editor);active_editor=NULL;vk_shared_device_shutdown();TTF_Quit();SDL_Quit();return 0;}
     if(argc==4 && !strcmp(argv[3],"--l3-process")){l3_process_acceptance(&editor,argv[2]);DestroySceneEditor(&editor);active_editor=NULL;vk_shared_device_shutdown();TTF_Quit();SDL_Quit();return 0;}

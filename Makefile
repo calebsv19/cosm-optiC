@@ -42,3 +42,5 @@ include $(MAKE_DIR)/package-linux-desktop.mk
 include $(MAKE_DIR)/release.mk
 
 -include $(DEP)
+
+include $(MAKE_DIR)/l4.mk

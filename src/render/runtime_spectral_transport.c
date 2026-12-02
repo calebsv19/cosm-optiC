@@ -41,6 +41,14 @@ bool RuntimeSpectralTransport_IsSurfacePath(const RuntimeNative3DPreparedFrame *
     return frame && frame->spectralFrame && frame->spectralFrame->surface_path;
 }
 
+double RuntimeSpectralTransport_FocusDistance(const RuntimeSpectralSurfacePathConfig *lens,
+                                              const RayEvaluatedCamera *camera) {
+    if (lens->lens_aperture_diameter_m > 0 && !lens->lens_focus_locked &&
+        camera && camera->focus_distance_m > 0)
+        return camera->focus_distance_m;
+    return lens->lens_focus_distance_m;
+}
+
 bool RuntimeSpectralTransport_Prepare(RuntimeNative3DPreparedFrame *frame,const RuntimeSpectralPencil *requested,
     const char *scene_path,RuntimeSpectralTransportPurpose purpose,char *diag,size_t size) {
     RuntimeSpectralPencil saved={0};
@@ -55,12 +63,19 @@ bool RuntimeSpectralTransport_Prepare(RuntimeNative3DPreparedFrame *frame,const 
     if(RuntimeSpectralTransport_Route(&saved)==RUNTIME_SPECTRAL_UNRESOLVED)
         RuntimeSpectralSurfacePath_Defaults(&saved);
     RuntimeSpectralTransportRoute selected=RuntimeSpectralTransport_Route(&saved);
+    if (!frame->scene.hasLight && !saved.surface_path.emission.object_id[0] &&
+        !saved.surface_path.ember.id[0] && !saved.surface_path.thermal_volume.id[0]) {
+        snprintf(diag,size,"V3: prepared scene requires a light or a thermal emitter attachment");
+        return false;
+    }
     if(selected==RUNTIME_SPECTRAL_TWO_SURFACE_CALIBRATION || selected==RUNTIME_SPECTRAL_PENCIL_CALIBRATION) {
         snprintf(diag,size,"V3: calibration profile requires the explicit calibration instrument");return false;
     }
     if(frame->scene.volume.enabled || (frame->physicalAtmosphere && saved.surface_path.enabled)) {
         snprintf(diag,size,"V3: ordinary volume/atmosphere needs an explicitly qualified spectral medium route");return false;
     }
+    saved.surface_path.lens_focus_distance_m = RuntimeSpectralTransport_FocusDistance(
+        &saved.surface_path, frame->evaluatedSceneBound ? &frame->evaluatedScene.camera : NULL);
     int requested_samples=saved.surface_path.samples;
     if(purpose==RUNTIME_SPECTRAL_PREVIEW && saved.surface_path.enabled) {
         /* Purpose changes sampling cost, never the transport model. Final-only
@@ -71,7 +86,6 @@ bool RuntimeSpectralTransport_Prepare(RuntimeNative3DPreparedFrame *frame,const 
     if(!frame->spectralFrame)return false;
     frame->spectralFrame->preview=purpose==RUNTIME_SPECTRAL_PREVIEW;
     frame->spectralFrame->requested_samples=requested_samples;
-    if(frame->spectralFrame->surface_path)RuntimeSpectralSurfacePath_GetMetadata(frame->spectralFrame->surface_path,&frame->spectralFrame->readout);
     frame->tileOccupancyConservativeAllTiles=true;
     snprintf(frame->spectralFrame->diagnostic,sizeof(frame->spectralFrame->diagnostic),"prepared");
     return true;
@@ -107,15 +121,9 @@ bool RuntimeSpectralTransport_Capture(const RuntimeNative3DPreparedFrame *frame,
     out->profile.active_volume=NULL;
     for(int i=0;i<out->profile.count;++i)out->profile.lines[i].camera_cache=NULL;
     if(terminal)out->readout=s->readout;
-    else if(s->profile.surface_path.enabled) {
+    else if(s->surface_path) {
         const RuntimeScene3D *scene=frame->traceScene?frame->traceScene:&frame->scene;
-        RuntimeSpectralSurfacePathReadout *r=&out->readout.surface_path;
-        r->source_count=s->profile.surface_path.native_sources?RuntimeLightSet3D_EnabledCount(&scene->lightSet):1;
-        for(int i=0;i<r->source_count;++i) {
-            const RuntimeLightSource3D *source=s->profile.surface_path.native_sources?RuntimeLightSet3D_GetEnabled(&scene->lightSet,i):NULL;
-            snprintf(r->sources[i].id,sizeof(r->sources[i].id),"%s",source?source->id:s->profile.surface_path.sky?"sky":"area");
-            r->sources[i].kind=source?source->kind:-1;r->sources[i].radiometry=source?source->radiometryMode:-1;
-        }
+        RuntimeSpectralSurfacePath_GetMetadata(s->surface_path,scene,&out->readout);
     }
     snprintf(out->diagnostic,sizeof(out->diagnostic),"%s",terminal?s->diagnostic:"prepared");
     return true;

@@ -12,7 +12,7 @@
 
 static struct {
     bool active;
-    int side;
+    int side, press_x, press_y;
     int64_t anchor;
     size_t key;
     unsigned long long revision;
@@ -40,6 +40,51 @@ static bool handle_active(const TimelineTrack* t,size_t k,int side) {
     return side<0 ? k>0 && t->keys[k-1].interpolation_to_next==TIMELINE_INTERPOLATION_CUBIC_BEZIER
         : k+1<t->key_count && t->keys[k].interpolation_to_next==TIMELINE_INTERPOLATION_CUBIC_BEZIER;
 }
+static void update_curve_drag(const TimelineTrack *track, TimelineRange range,
+                              SDL_Rect graph, const TimelineView *view, int x, int y) {
+    drag.track = *track;
+    if (x == drag.press_x && y == drag.press_y) return;
+    TimelineKeyframe* key=&drag.track.keys[drag.key];
+    double frame=TimelineViewFrame(view,graph,x);
+    double value=drag.minimum+(1-fmax(0,fmin(1,(double)(y-graph.y)/graph.h)))*(drag.maximum-drag.minimum);
+    TimelinePropertyRegistry registry;
+    const TimelinePropertyDescriptor* descriptor=NULL;
+    if(TimelinePropertyRegistryInitFoundationDefaults(&registry)==TIMELINE_STATUS_OK &&
+        TimelinePropertyRegistryFind(&registry,track->property_id,&descriptor)==TIMELINE_STATUS_OK) {
+        if(descriptor->has_minimum) value=fmax(value,descriptor->minimum.as.scalar);
+        if(descriptor->has_maximum) value=fmin(value,descriptor->maximum.as.scalar);
+    }
+    if(drag.side==0) {
+        int64_t end;TimelineRangeEndFrame(range,&end);
+        double first=drag.key?drag.track.keys[drag.key-1].frame+1:range.start_frame;
+        double last=drag.key+1<drag.track.key_count?drag.track.keys[drag.key+1].frame-1:end;
+        key->frame=(int64_t)llround(fmax(first,fmin(last,frame)));
+        if(!strcmp(track->property_id,"light/path_progress")) {
+            if(drag.key) value=fmax(value,drag.track.keys[drag.key-1].value.as.scalar);
+            if(drag.key+1<drag.track.key_count) value=fmin(value,drag.track.keys[drag.key+1].value.as.scalar);
+        }
+        key->value.as.scalar=value;
+        /* Fit handles for a valid preview as adjacent intervals shrink. */
+        for(size_t i=0;i+1<drag.track.key_count;++i) {
+            TimelineKeyframe *a=&drag.track.keys[i],*b=&drag.track.keys[i+1];
+            double extent=a->outgoing_frame_offset-b->incoming_frame_offset,span=b->frame-a->frame;
+            if(extent>span) {double scale=span/extent;a->outgoing_frame_offset*=scale;a->outgoing_value_offset*=scale;b->incoming_frame_offset*=scale;b->incoming_value_offset*=scale;}
+        }
+    } else if(drag.side<0) {
+        TimelineKeyframe* previous=&drag.track.keys[drag.key-1];
+        frame=fmax(previous->frame+previous->outgoing_frame_offset,fmin((double)key->frame,frame));
+        if(!strcmp(track->property_id,"light/path_progress"))
+            value=fmax(previous->value.as.scalar+previous->outgoing_value_offset,fmin(key->value.as.scalar,value));
+        key->incoming_frame_offset=frame-key->frame;key->incoming_value_offset=value-key->value.as.scalar;
+    } else {
+        TimelineKeyframe* next=&drag.track.keys[drag.key+1];
+        frame=fmax((double)key->frame,fmin(next->frame+next->incoming_frame_offset,frame));
+        if(!strcmp(track->property_id,"light/path_progress"))
+            value=fmax(key->value.as.scalar,fmin(next->value.as.scalar+next->incoming_value_offset,value));
+        key->outgoing_frame_offset=frame-key->frame;key->outgoing_value_offset=value-key->value.as.scalar;
+    }
+    if(drag.side==0) TimelineTrackRecomputeTangents(&drag.track);
+}
 bool SceneEditorTimelineCurveEvent(SDL_Event* event,SDL_Rect graph,const TimelineView* view) {
     TimelineTrack track;TimelineRate rate;TimelineRange range;TimelineSample sample;
     if(!event || !SceneEditorTimelineSelectedTrack(&track,&rate,&range,&sample) || track.value_type!=TIMELINE_VALUE_SCALAR) {drag.active=false;return false;}
@@ -57,6 +102,7 @@ bool SceneEditorTimelineCurveEvent(SDL_Event* event,SDL_Rect graph,const Timelin
                 double dv=side<0?key->incoming_value_offset:key->outgoing_value_offset;
                 if(hypot(event->button.x-TimelineViewX(view,graph,(double)key->frame+df),event->button.y-py(graph,low,high,key->value.as.scalar+dv))<=10) {
                     drag.active=true;drag.side=side;drag.key=k;drag.revision=SceneEditorDocumentRevision();
+                    drag.press_x=event->button.x;drag.press_y=event->button.y;
                     drag.anchor=track.keys[k].frame;drag.track=track;drag.minimum=low;drag.maximum=high;SceneEditorTimelinePause();return true;
                 }
             }
@@ -65,61 +111,29 @@ bool SceneEditorTimelineCurveEvent(SDL_Event* event,SDL_Rect graph,const Timelin
             if(hypot(event->button.x-TimelineViewX(view,graph,(double)track.keys[k].frame),event->button.y-py(graph,low,high,track.keys[k].value.as.scalar))<=10) {
                 SceneEditorTimelinePause();SceneEditorTimelineSelectKey(track.keys[k].frame,false);
                 drag.active=true;drag.side=0;drag.key=k;drag.revision=SceneEditorDocumentRevision();
+                drag.press_x=event->button.x;drag.press_y=event->button.y;
                 drag.anchor=track.keys[k].frame;drag.track=track;drag.minimum=low;drag.maximum=high;return true;
             }
         return true;
     }
-    if(event->type==SDL_MOUSEMOTION && drag.active) {
-        if(drag.side==0) drag.track=track;
-        TimelineKeyframe* key=&drag.track.keys[drag.key];
-        double frame=TimelineViewFrame(view,graph,event->motion.x);
-        double value=drag.minimum+(1-fmax(0,fmin(1,(double)(event->motion.y-graph.y)/graph.h)))*(drag.maximum-drag.minimum);
-        TimelinePropertyRegistry registry;
-        const TimelinePropertyDescriptor* descriptor=NULL;
-        if(TimelinePropertyRegistryInitFoundationDefaults(&registry)==TIMELINE_STATUS_OK &&
-            TimelinePropertyRegistryFind(&registry,track.property_id,&descriptor)==TIMELINE_STATUS_OK) {
-            if(descriptor->has_minimum) value=fmax(value,descriptor->minimum.as.scalar);
-            if(descriptor->has_maximum) value=fmin(value,descriptor->maximum.as.scalar);
-        }
-        if(drag.side==0) {
-            int64_t end;TimelineRangeEndFrame(range,&end);
-            double first=drag.key?drag.track.keys[drag.key-1].frame+1:range.start_frame;
-            double last=drag.key+1<drag.track.key_count?drag.track.keys[drag.key+1].frame-1:end;
-            key->frame=(int64_t)llround(fmax(first,fmin(last,frame)));
-            if(!strcmp(track.property_id,"light/path_progress")) {
-                if(drag.key) value=fmax(value,drag.track.keys[drag.key-1].value.as.scalar);
-                if(drag.key+1<drag.track.key_count) value=fmin(value,drag.track.keys[drag.key+1].value.as.scalar);
-            }
-            key->value.as.scalar=value;
-            /* Fit handles for a valid preview as adjacent intervals shrink. */
-            for(size_t i=0;i+1<drag.track.key_count;++i) {
-                TimelineKeyframe *a=&drag.track.keys[i],*b=&drag.track.keys[i+1];
-                double extent=a->outgoing_frame_offset-b->incoming_frame_offset,span=b->frame-a->frame;
-                if(extent>span) {double scale=span/extent;a->outgoing_frame_offset*=scale;a->outgoing_value_offset*=scale;b->incoming_frame_offset*=scale;b->incoming_value_offset*=scale;}
-            }
-        } else if(drag.side<0) {
-            TimelineKeyframe* previous=&drag.track.keys[drag.key-1];
-            frame=fmax(previous->frame+previous->outgoing_frame_offset,fmin((double)key->frame,frame));
-            if(!strcmp(track.property_id,"light/path_progress"))
-                value=fmax(previous->value.as.scalar+previous->outgoing_value_offset,fmin(key->value.as.scalar,value));
-            key->incoming_frame_offset=frame-key->frame;key->incoming_value_offset=value-key->value.as.scalar;
-        } else {
-            TimelineKeyframe* next=&drag.track.keys[drag.key+1];
-            frame=fmax((double)key->frame,fmin(next->frame+next->incoming_frame_offset,frame));
-            if(!strcmp(track.property_id,"light/path_progress"))
-                value=fmax(key->value.as.scalar,fmin(next->value.as.scalar+next->incoming_value_offset,value));
-            key->outgoing_frame_offset=frame-key->frame;key->outgoing_value_offset=value-key->value.as.scalar;
-        }
-        if(drag.side==0) TimelineTrackRecomputeTangents(&drag.track);
+    if (event->type == SDL_MOUSEMOTION && drag.active) {
+        update_curve_drag(&track, range, graph, view, event->motion.x, event->motion.y);
         return true;
     }
     if(event->type==SDL_MOUSEBUTTONUP && event->button.button==SDL_BUTTON_LEFT && drag.active) {
-        TimelineKeyframe key=drag.track.keys[drag.key];drag.active=false;
-        if(SceneEditorDocumentRevision()==drag.revision) {
-            if(drag.side==0) {
-                if(key.frame!=track.keys[drag.key].frame || key.value.as.scalar!=track.keys[drag.key].value.as.scalar)
-                    SceneEditorTimelineMoveSelectedValue(key.frame,key.value.as.scalar);
-            } else SceneEditorTimelineSelectedHandles(key.incoming_frame_offset,key.incoming_value_offset,key.outgoing_frame_offset,key.outgoing_value_offset);
+        update_curve_drag(&track, range, graph, view, event->button.x, event->button.y);
+        drag.active = false;
+        const TimelineKeyframe *before = &track.keys[drag.key];
+        const TimelineKeyframe *after = &drag.track.keys[drag.key];
+        if (drag.side == 0) {
+            if (after->frame != before->frame || after->value.as.scalar != before->value.as.scalar)
+                SceneEditorTimelineMoveSelectedValue(after->frame, after->value.as.scalar);
+        } else if (after->incoming_frame_offset != before->incoming_frame_offset ||
+                   after->incoming_value_offset != before->incoming_value_offset ||
+                   after->outgoing_frame_offset != before->outgoing_frame_offset ||
+                   after->outgoing_value_offset != before->outgoing_value_offset) {
+            SceneEditorTimelineSelectedHandles(after->incoming_frame_offset, after->incoming_value_offset,
+                                               after->outgoing_frame_offset, after->outgoing_value_offset);
         }
         return true;
     }

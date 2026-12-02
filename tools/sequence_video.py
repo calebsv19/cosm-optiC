@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from sequence_encoder import encoding_args, preflight_encoder
+from sequence_temporal_review import verify_video
 
 def _require(condition, message='Invalid sequence input, receipt or video schedule'):
     if not condition:
@@ -91,13 +92,7 @@ def assemble(scene_path, frames, output, ffmpeg='ffmpeg', ffprobe='ffprobe', cam
     try:
         subprocess.run([ffmpeg, '-v', 'error', '-n', '-framerate', str(rate), '-start_number', str(start), '-i', str(frames / 'frame_%04d.bmp'), '-frames:v', str(count), *encoding_args(encoder), '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-video_track_timescale', str(rate.numerator), '-movie_timescale', str(rate.numerator), str(output)], check=True)
         encoded = True
-        probe = json.loads(subprocess.check_output([ffprobe, '-v', 'error', '-select_streams', 'v:0', '-show_streams', '-show_frames', '-show_entries', 'stream=width,height,avg_frame_rate,time_base,duration,duration_ts,nb_frames:frame=best_effort_timestamp', '-of', 'json', str(output)]))
-        stream = probe['streams'][0]
-        _require(Fraction(stream['avg_frame_rate']) == rate and len(probe['frames']) == count)
-        base = Fraction(stream['time_base'])
-        _require(all((int(f['best_effort_timestamp']) * base == Fraction(i, 1) / rate for i, f in enumerate(probe['frames']))))
-        _require(int(stream['duration_ts'])*base == Fraction(count, 1)/rate)
-        subprocess.run([ffmpeg, '-v', 'error', '-i', str(output), '-f', 'null', '-'], check=True)
+        stream = verify_video(output, rate, count, ffmpeg, ffprobe)
         _require(sha(scene_path) == scene_hash)
         _require(all((sha(p) == digest for p, digest in pins.items())))
         proof = dict(ok=True, encoder=encoder, encoder_readiness=readiness, schema='ray_sequence_video_v1', rate=str(rate), frame_count=count, duration=str(Fraction(count, 1) / rate), stream=stream, all_pts_exact=True, decoded=True, input_hashes=pins, scene_sha256=scene_hash, video_sha256=sha(output))

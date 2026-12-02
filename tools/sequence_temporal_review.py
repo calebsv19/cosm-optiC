@@ -7,12 +7,13 @@ import struct
 import subprocess
 
 
-def verify_video(path, rate, count, ffmpeg='ffmpeg', ffprobe='ffprobe', timeout=None):
-    p = json.loads(subprocess.check_output([ffprobe, '-v', 'error', '-select_streams', 'v:0', '-show_streams', '-show_frames', '-show_entries', 'stream=avg_frame_rate,time_base,duration_ts:frame=best_effort_timestamp', '-of', 'json', str(path)], timeout=timeout))
+def verify_video(path, rate, count, ffmpeg='ffmpeg', ffprobe='ffprobe', timeout=None, *, pass_fds=()):
+    p = json.loads(subprocess.check_output([ffprobe, '-v', 'error', '-select_streams', 'v:0', '-show_streams', '-show_frames', '-show_entries', 'stream=codec_name,width,height,avg_frame_rate,time_base,duration,duration_ts,nb_frames:frame=best_effort_timestamp', '-of', 'json', str(path)], timeout=timeout, pass_fds=pass_fds))
     s = p['streams'][0]
     if len(p['frames']) != count or Fraction(s['avg_frame_rate']) != rate or int(s['duration_ts'])*Fraction(s['time_base']) != Fraction(count, 1)/rate or any(int(f['best_effort_timestamp'])*Fraction(s['time_base']) != Fraction(i, 1)/rate for i, f in enumerate(p['frames'])):
         raise ValueError('Nonuniform matrix PTS or changed duration')
-    subprocess.run([ffmpeg, '-v', 'error', '-i', str(path), '-f', 'null', '-'], check=True, timeout=timeout)
+    subprocess.run([ffmpeg, '-v', 'error', '-i', str(path), '-f', 'null', '-'], check=True, timeout=timeout, pass_fds=pass_fds, stdin=subprocess.DEVNULL)
+    return s
 
 
 def forward(row):

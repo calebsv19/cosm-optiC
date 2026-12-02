@@ -21,10 +21,18 @@ bool spectral_path_material(const RuntimeSpectralSurfacePath *context,
     } else {
         const RuntimeSpectralPathMaterial *material=&p->materials[context->mapping[hit->primitiveIndex]];
         m.rho=RuntimeSpectralCurve_Value(&material->reflectance,nm);
+        m.mirror=material->mirror;
         m.diffuse=material->ggx ? 0 : 1; m.specular=material->ggx ? 1 : 0;
         m.ggx.roughness=material->roughness;
         m.ggx.specularF0R=m.ggx.specularF0G=m.ggx.specularF0B=m.rho;
         m.two_sided=material->two_sided;
+    }
+    if (p->growth.width && hit->primitiveIndex == context->emission_primitive) {
+        double factor = spectral_growth_reflectance(context, hit->position);
+        m.rho *= factor;
+        m.ggx.specularF0R *= factor;
+        m.ggx.specularF0G *= factor;
+        m.ggx.specularF0B *= factor;
     }
     double sum=m.diffuse+m.specular;
     m.probability=sum>0 ? m.specular/sum : 0;

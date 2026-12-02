@@ -7,6 +7,7 @@ void SceneEditorRenderAuthoringSelect(SceneEditor* editor,bool camera);
 bool SceneEditorRenderAuthoringTiming(void);
 bool SceneEditorRenderAuthoringDraftActive(void);
 void SceneEditorRenderAuthoringReset(void);
+void SceneEditorRenderAuthoringReleaseFocus(void);
 void SceneEditorRenderButton(SDL_Renderer* renderer,SDL_Rect rect,const char* label,bool selected,bool enabled);
 bool SceneEditorRenderAuthoringControl(const char* name,SDL_Rect* out);
 void SceneEditorRenderAuthoringSetTiming(bool enabled);

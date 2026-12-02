@@ -29,6 +29,10 @@ PACKAGE_CONTENTS_DIR := $(PACKAGE_APP_DIR)/Contents
 PACKAGE_MACOS_DIR := $(PACKAGE_CONTENTS_DIR)/MacOS
 PACKAGE_RESOURCES_DIR := $(PACKAGE_CONTENTS_DIR)/Resources
 PACKAGE_TOOLS_DIR := $(PACKAGE_RESOURCES_DIR)/bin
+PACKAGE_ANIMATION_PREVIEW_HELPERS := animation_preview_editor.py animation_preview.py animation_preview_review.py animation_preview_optics.py \
+	animation_preview_transition.py animation_preview_handoff.py \
+	sequence_encoder.py sequence_temporal_review.py shutter_sequence.py scene_workflow.py \
+	scene_workflow_bundle.py scene_workflow_delivery.py scene_workflow_rigid_assets.py scene_asset_storage.py
 PACKAGE_FRAMEWORKS_DIR := $(PACKAGE_CONTENTS_DIR)/Frameworks
 PACKAGE_INFO_PLIST_SRC := tools/packaging/macos/Info.plist
 PACKAGE_LAUNCHER_SRC := tools/packaging/macos/raytracing-launcher

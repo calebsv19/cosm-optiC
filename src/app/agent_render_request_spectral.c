@@ -13,7 +13,7 @@ bool agent_render_request_parse_spectral(json_object *root, const char *dir, Run
         (progress && !ONLY(progress, "summary_path", "progress_path")) ||
         (inspection && !ONLY(inspection, "camera_position", "camera_look_at", "camera_zoom")) ||
         !ONLY(r, "integrator_3d", "width", "height", "temporal_frames", "denoise_enabled",
-              "use_tiled_renderer", "frame_count"))
+              "use_tiled_renderer", "frame_count", "start_frame"))
         return false;
 
     /* The common RGB parser accepts partial vectors and coerces dimensions.
@@ -52,7 +52,10 @@ bool agent_render_request_parse_spectral(json_object *root, const char *dir, Run
     if (inspection && json_object_object_get_ex(inspection, "camera_zoom", &zoom) &&
         !number(zoom, 0.01, 1000, &ignored))
         return false;
-    return RuntimeSpectralProfile_ParseFilm(s,dir,
+    if (!RuntimeSpectralProfile_ParseFilm(s,dir,
         json_object_get_int(json_object_object_get(r,"width")),
-        json_object_get_int(json_object_object_get(r,"height")),out);
+        json_object_get_int(json_object_object_get(r,"height")),out)) return false;
+    int frame;
+    return !json_object_object_get_ex(r, "start_frame", NULL) ||
+        ((!s || out->surface_path.enabled) && integer(r, "start_frame", 0, 1000000000, &frame));
 }

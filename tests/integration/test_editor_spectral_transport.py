@@ -34,7 +34,7 @@ def close(a, b):
         assert a == b, (a, b)
 
 
-def qualify(root, cli, harness):
+def qualify(root, cli, harness, *, thermal=False, thermal_snapshots=None, thermal_volume=None):
     root.mkdir(parents=True)
     shutil.copytree(bench.REPO / 'config', root / 'config')
     (root / 'shaders').symlink_to(bench.REPO /
@@ -46,6 +46,26 @@ def qualify(root, cli, harness):
     p = profile['surface_path_v1']
     p.update(samples=16, max_depth=4, probes=[], path_trace={'x': 16, 'y': 12, 'sample': 0})
     p['materials'] = p['materials'][:6]
+    if thermal:
+        p['max_depth'] = 2
+        p.pop('light')
+        p['surface_emission_v1'] = {'object_id': 'ceiling', 'temperature_k': 1800, 'emissivity': .22}
+    if thermal_snapshots:
+        p.update(max_depth=2)
+        p.pop('light')
+        for path in thermal_snapshots:
+            p.update(json.loads(path.read_text()))
+        grid = p['growth_surface_v1']
+        width = (grid['width'] - 1) * grid['cell_size_m']
+        height = (grid['height'] - 1) * grid['cell_size_m']
+        x, y, z = grid['origin_m']
+        scene['objects'].append(bench.plane(grid['object_id'], (x+width/2, y+height/2, z),
+            (1, 0, 0), (0, 1, 0), (0, 0, 1), width, height))
+        p['materials'].append(bench.material(grid['object_id'], .5))
+    if thermal_volume:
+        p.update(json.loads(thermal_volume.read_text()))
+        p.pop('light',None)
+        p['max_depth']=2
     scene['extensions'] = {'ray_tracing': {'spectral_transport_v1': profile,
         'editor_render_integrator_v1': 'disney_v3_spectral'}}
     (root / 'scene.json').write_text(json.dumps(scene, indent=2))
@@ -72,6 +92,28 @@ def qualify(root, cli, harness):
     a, b = bmp_rgba(Path(job['image_path'])), bmp_rgba(root / 'headless-output/frames/frame_0000.bmp')
     assert a == b
     assert report['film_components_xyz']['surface_indirect'][1] > 0
+    if thermal:
+        assert job['enabled_lights'] == 1
+        assert [source['id'] for source in report['sources']] == ['ceiling']
+        assert report['sources'][0]['representation'] == 'gray_diffuse_thermal_surface'
+        saved = json.loads((root/'scene.json').read_text())
+        assert (saved['extensions']['ray_tracing']['spectral_transport_v1']['surface_path_v1']
+                ['surface_emission_v1']) == p['surface_emission_v1']
+    if thermal_snapshots:
+        types=['growth_grid_thermal_surface', 'resolved_thermal_sphere']
+        if thermal_volume and report['thermal_volume']['emitting_cells']:
+            types.append('emissive_grid_angular_integral')
+        assert job['enabled_lights'] == len(types)
+        assert [s['representation'] for s in report['sources']] == types
+        saved = json.loads((root/'scene.json').read_text())
+        saved_path = saved['extensions']['ray_tracing']['spectral_transport_v1']['surface_path_v1']
+        for key in ('growth_surface_v1', 'ember_sphere_v1'):
+            assert saved_path[key] == p[key]
+    if thermal_volume:
+        assert job['volume_attached'] and report['thermal_volume']['light_contributions']>0
+        saved=json.loads((root/'scene.json').read_text())
+        saved_path=saved['extensions']['ray_tracing']['spectral_transport_v1']['surface_path_v1']
+        assert saved_path['thermal_volume_v1']==p['thermal_volume_v1']
     verify(report, Path(job['image_path']))
     verify(summary['spectral_transport'], root/'headless-output/frames/frame_0000.bmp')
     native_export = report['linear_components']
@@ -96,5 +138,10 @@ if __name__ == '__main__':
     parser.add_argument('--cli', required=True, type=Path)
     parser.add_argument('--harness', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--thermal', action='store_true')
+    modes.add_argument('--thermal-snapshots', nargs=2, type=Path, metavar=('GROWTH_JSON', 'EMBER_JSON'))
+    parser.add_argument('--thermal-volume', type=Path)
     args = parser.parse_args()
-    qualify(args.output.resolve(), args.cli.resolve(), args.harness.resolve())
+    qualify(args.output.resolve(), args.cli.resolve(), args.harness.resolve(),
+            thermal=args.thermal, thermal_snapshots=args.thermal_snapshots, thermal_volume=args.thermal_volume)

@@ -71,6 +71,16 @@ int run_render_metrics_dataset_tests(void) {
         if (core_io_read_all(json_path, &buffer).code != CORE_OK || !buffer.data || buffer.size == 0) {
             failures += fail("render_metrics_dataset_read_back");
         } else {
+            /* CoreBuffer contains exactly size bytes, not a C string. Both the
+             * JSON parser and string assertions below need a terminal byte. */
+            void *terminated = realloc(buffer.data, buffer.size + 1);
+            if (!terminated) {
+                core_io_buffer_free(&buffer);
+                unlink(json_path);
+                return failures + 1;
+            }
+            buffer.data = terminated;
+            ((char *)buffer.data)[buffer.size] = '\0';
             cJSON *root = cJSON_Parse((const char *)buffer.data);
             if (!root) {
                 failures += fail("render_metrics_dataset_parse_json");

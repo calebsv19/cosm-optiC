@@ -1,9 +1,64 @@
 #include "render/runtime_spectral_scene_profile.h"
+#include "render/runtime_spectral_camera_lens.h"
 #include "render/runtime_spectral_surface_path.h"
 #include "app/ray_tracing_sha256.h"
 #include "spectral_profile_json_fields.h"
 #include <stdlib.h>
 #include <stdio.h>
+
+static const double lens_min_m = 1e-6, lens_focus_max_m = 1e6, lens_diameter_max_m = 100;
+
+bool RuntimeSpectralCameraLens_Valid(RuntimeSpectralCameraLens lens) {
+    return (lens.focus_distance_m == 0 && lens.aperture_diameter_m == 0) ||
+           (lens.focus_distance_m >= lens_min_m && lens.focus_distance_m <= lens_focus_max_m &&
+            lens.aperture_diameter_m >= lens_min_m && lens.aperture_diameter_m <= lens_diameter_max_m);
+}
+
+bool RuntimeSpectralCameraLens_Parse(json_object *object, RuntimeSpectralCameraLens *out) {
+    const char *mode;
+    RuntimeSpectralCameraLens lens = {0};
+    if (!out || !json_object_is_type(object, json_type_object) ||
+        !RayTracingJsonGetString(object, "mode", &mode) ||
+        strlen(mode) != (size_t)json_object_get_string_len(json_object_object_get(object, "mode")))
+        return false;
+    if (!strcmp(mode, "off")) {
+        if (!ONLY(object, "mode")) return false;
+    } else if (strcmp(mode, "thin_lens") ||
+               !ONLY(object, "mode", "focus_distance_m", "aperture_diameter_m") ||
+               !number(json_object_object_get(object, "focus_distance_m"), lens_min_m,
+                       lens_focus_max_m, &lens.focus_distance_m) ||
+               !number(json_object_object_get(object, "aperture_diameter_m"), lens_min_m,
+                       lens_diameter_max_m, &lens.aperture_diameter_m)) {
+        return false;
+    }
+    *out = lens;
+    return true;
+}
+
+json_object *RuntimeSpectralCameraLens_JSON(RuntimeSpectralCameraLens lens) {
+    if (!RuntimeSpectralCameraLens_Valid(lens)) return NULL;
+    const bool active = lens.aperture_diameter_m > 0;
+    json_object *object = json_object_new_object();
+    if (!object) return NULL;
+    json_object *mode = json_object_new_string(active ? "thin_lens" : "off");
+    json_object *focus = active ? json_object_new_double(lens.focus_distance_m) : NULL;
+    json_object *diameter = active ? json_object_new_double(lens.aperture_diameter_m) : NULL;
+    if (!mode || (active && (!focus || !diameter))) goto fail;
+    if (json_object_object_add(object, "mode", mode)) goto fail;
+    mode = NULL;
+    if (active) {
+        if (json_object_object_add(object, "focus_distance_m", focus)) goto fail;
+        focus = NULL;
+        if (json_object_object_add(object, "aperture_diameter_m", diameter)) goto fail;
+    }
+    return object;
+fail:
+    json_object_put(mode);
+    json_object_put(focus);
+    json_object_put(diameter);
+    json_object_put(object);
+    return NULL;
+}
 
 /* Generated emitter spectra use the same piecewise-linear preparation, launch
  * and direct-light quadrature as measured tables. */
@@ -179,7 +234,7 @@ static bool volume_config(json_object *obj, const char *dir, RuntimeSpectralVolu
         v->kind = SPECTRAL_VOLUME_BOX;
     } else {
         const char *source;
-        if (!ONLY(obj, "kind", "source_path", "frame_index", "sigma_a_per_m", "sigma_s_per_m", "g",
+        if (!ONLY(obj, "kind", "source_path", "frame_index", "sigma_a_per_m", "sigma_s_per_m", "g", "mie_phase_path",
                   "cell_m", "reconstruction", "phase_tolerance", "camera_spatial_cache", "reconstruction_cell_m", "higher_scatter_support_m", "local_refinement_v1") ||
             !RayTracingJsonGetString(obj, "source_path", &source) || !*source ||
             strlen(source) !=

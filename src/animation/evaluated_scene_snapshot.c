@@ -1,4 +1,5 @@
 #include "animation/evaluated_scene_snapshot.h"
+#include "animation/camera_sequence.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -151,6 +152,8 @@ TimelineStatus RayEvaluatedSceneSnapshotValidate(
         !isfinite(snapshot->light.intensity) ||
         snapshot->light.intensity < 0.0 ||
         !ray_evaluated_vec3_finite(snapshot->camera.position) ||
+        !isfinite(snapshot->camera.focus_distance_m) || snapshot->camera.focus_distance_m < 0 ||
+        snapshot->camera.focus_distance_m > 1e6 ||
         (snapshot->camera.has_orientation_frame && !MotionFrameValid(&snapshot->camera.orientation_frame)) ||
         snapshot->object_transform_count >
             RAY_EVALUATED_OBJECT_TRANSFORM_CAPACITY) {
@@ -165,6 +168,15 @@ TimelineStatus RayEvaluatedSceneSnapshotValidate(
     if (status != TIMELINE_STATUS_OK ||
         !TimelineEvaluationContextsReferToSameSample(&snapshot->frame, &rebuilt)) {
         return TIMELINE_STATUS_INVALID_SNAPSHOT;
+    }
+    if (snapshot->camera.has_separate_presentation_sample) {
+        if (snapshot->has_sequence || snapshot->simulation.valid ||
+            !snapshot->camera.rig_revision || snapshot->camera.clock_policy != CAMERA_CLOCK_CONTINUOUS ||
+            !snapshot->camera.selected || snapshot->camera.inspection_id[0] ||
+            TimelineEvaluationContextBuild(snapshot->frame.rate, snapshot->frame.range,
+                snapshot->camera.presentation_sample, &rebuilt) != TIMELINE_STATUS_OK) {
+            return TIMELINE_STATUS_INVALID_SNAPSHOT;
+        }
     }
     if(snapshot->has_sequence) {
         const SequenceEvaluation *q=&snapshot->sequence;
@@ -230,6 +242,10 @@ TimelineStatus RayEvaluatedSceneSnapshotValidate(
              (!transform->has_position || !transform->has_orientation_quaternion ||
               !transform->rigid_body_id || !ray_evaluated_digest_valid(transform->rigid_result_revision) ||
               !ray_evaluated_digest_valid(transform->rigid_physical_input_sha256))) ||
+            (transform->source_tick_fraction.numerator &&
+             (!snapshot->rigid_subtick ||
+              transform->source != RAY_EVALUATED_OBJECT_TRANSFORM_RIGID_RESULT ||
+              transform->source_tick_fraction.numerator >= transform->source_tick_fraction.denominator)) ||
             (snapshot->has_sequence && transform->source==RAY_EVALUATED_OBJECT_TRANSFORM_RIGID_RESULT &&
              (transform->source_tick!=snapshot->sequence.source_tick ||
               strcmp(transform->rigid_result_revision,snapshot->sequence.source.revision))) ||
@@ -309,6 +325,7 @@ TimelineStatus RayEvaluatedSceneSnapshotBuild(
                  "light/intensity");
     }
     snapshot.camera = inputs->camera;
+    snapshot.rigid_subtick = inputs->rigid_subtick;
     if (inputs->object_transform_count >
             RAY_EVALUATED_OBJECT_TRANSFORM_CAPACITY ||
         (inputs->object_transform_count > 0u && !inputs->object_transforms)) {

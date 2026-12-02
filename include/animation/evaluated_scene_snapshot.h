@@ -91,6 +91,11 @@ typedef struct RayEvaluatedCamera {
     SequenceTime inspection_time;
     int clock_policy;
     SequenceTime motion_time;
+    TimelineSample motion_sample;
+    /* Authored held-world views evaluate the rig on this presentation sample
+       while the snapshot's world frame continues to own geometry and light. */
+    bool has_separate_presentation_sample;
+    TimelineSample presentation_sample;
     uint64_t rig_revision;
     bool selected;
     bool valid;
@@ -102,6 +107,7 @@ typedef struct RayEvaluatedCamera {
     double yaw_radians;
     double pitch_radians;
     double fov_y_degrees;
+    double focus_distance_m; /* Zero when the camera has no focus channel. */
     double aspect_ratio;
     double zoom;
 } RayEvaluatedCamera;
@@ -126,6 +132,7 @@ typedef struct RayEvaluatedObjectTransform {
     uint64_t source_handoff_digest;
     uint64_t source_binding_digest;
     uint64_t source_tick;
+    SequenceTime source_tick_fraction; /* Nonzero only for reconstructed rigid poses. */
     char rigid_result_revision[65];
     char rigid_physical_input_sha256[65];
     uint32_t rigid_body_id;
@@ -157,6 +164,8 @@ typedef struct RayEvaluatedSceneSnapshot {
     bool reverse_direction;
     bool clamped;
     TimelineEvaluationContext frame;
+    bool rigid_shutter;
+    bool rigid_subtick;
     bool has_sequence;
     SequenceEvaluation sequence;
     RayEvaluatedSceneIdentity identity;
@@ -171,6 +180,7 @@ typedef struct RayEvaluatedSceneSnapshot {
 } RayEvaluatedSceneSnapshot;
 
 typedef struct RayEvaluatedSceneSnapshotInputs {
+    bool rigid_subtick;
     RayEvaluatedSceneSource source;
     RayEvaluatedPlaybackMode playback_mode;
     bool reverse_direction;

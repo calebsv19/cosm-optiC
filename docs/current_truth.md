@@ -1,3 +1,57 @@
+## 2026-11-18 — Native V3 shutter workflow and sealed delivery
+
+The Render panel and MCP can select Off, Physical or Held World and apply
+per-job settings. Scene defaults survive Save and reopen. The desktop uses
+the same native capture request as headless and verifies both display and
+linear results. Foreground worker admission pins the renderer and transfers
+index, time and sampling witnesses. Local delivery proves sparse restart,
+archive readback and exact MP4 presentation timestamps. Linux PC equivalence
+remains a qualification gate. [Desktop and worker usage](v3_physical_shutter.md#render-panel-and-mcp).
+
+## 2026-11-18 — Recorded motion and participating media in the V3 shutter
+
+Local headless shutter consumes an authenticated rigid result at exact ticks,
+including a fixed recorded pose with a moving camera. Opt-in between-tick
+reconstruction qualifies a covered contact-free aperture. Ordinary V3
+integrates same-time surface and homogeneous volume caustics. The separate
+recorded-field estimator consumes pinned VF3D and water heightfields, with
+phase-table pins for Particle Sim Mie fields. Native plans and sparse seals
+bind the source bytes and clock. See [local shutter usage](v3_physical_shutter.md).
+
+## 2026-11-18 — V3 shutter mirror, glass and surface caustics
+
+Local headless shutter admits translating plane mirrors and the ordinary V3
+closed-mesh smooth-glass profile. A fresh surface photon map per exposure
+sample covers evaluated glass and matte receivers. Linear XYZ is integrated
+after camera-side gathering, and completed captures include native map and
+power readback. Sparse sequences pin the glass mesh with the scene.
+See [the authored optics workflow](v3_physical_shutter.md#mirrors-smooth-glass-and-surface-caustics).
+
+## 2026-11-17 — Sparse V3 shutter sequences and Held world
+
+Main Edit seals indexed captures and fills missing frames in any selected
+order while verifying and reusing completed frames. Held world pins one
+authored simulation time and evaluates the continuous camera across the
+presentation aperture. This local route covers the authored matte profile.
+See [the shutter sequence and Held world workflow](v3_physical_shutter.md).
+
+## 2026-11-17 — Local V3 physical shutter stills
+
+Main Edit adds opt-in physical shutter stills for self-contained authored matte
+scenes. The headless route resolves exact exposure times, evaluates authored
+camera and geometry for each sample, and integrates unexposed XYZ. The
+completion receipt binds the linear film and display image to the resolved plan.
+See [the Stage 1 command and admission contract](v3_physical_shutter.md).
+
+## 2026-11-17 — Mie phase tables with VF3D density
+
+The local spectral calibration renderer admits a shared Mie phase table with
+a metric VF3D density field in box reconstruction mode. Uniform-density native
+renders match the corresponding homogeneous Mie volume pixel for pixel.
+Particle Sim's recorded-water-spray qualification adds varying local density,
+grid refinement, time-bound frame identities and exact restart frames.
+See [the density and phase contract](spectral_volume_reconstruction.md#mie-phase-tables-with-metric-density-fields).
+
 ## November 14 — current HDR retained; lower-budget workflow qualified
 
 The user selected current signed HDR OIDN over guided restoration. A retrospective

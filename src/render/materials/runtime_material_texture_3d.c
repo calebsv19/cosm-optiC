@@ -38,7 +38,7 @@ static double runtime_material_texture_3d_smooth(double t) {
     return t * t * (3.0 - (2.0 * t));
 }
 
-static double runtime_material_texture_3d_hash(int ix, int iy, int seed) {
+static double runtime_material_texture_3d_hash(int ix, int iy, unsigned int seed) {
     unsigned int x = (unsigned int)ix;
     unsigned int y = (unsigned int)iy;
     unsigned int h = 2166136261u;
@@ -51,7 +51,7 @@ static double runtime_material_texture_3d_hash(int ix, int iy, int seed) {
     return (double)(h & 0x00FFFFFFu) / (double)0x01000000u;
 }
 
-static double runtime_material_texture_3d_value_noise(double u, double v, int seed) {
+static double runtime_material_texture_3d_value_noise(double u, double v, unsigned int seed) {
     int x0 = (int)floor(u);
     int y0 = (int)floor(v);
     int x1 = x0 + 1;
@@ -67,7 +67,7 @@ static double runtime_material_texture_3d_value_noise(double u, double v, int se
     return runtime_material_texture_3d_lerp(nx0, nx1, ty);
 }
 
-static double runtime_material_texture_3d_fbm(double u, double v, int seed) {
+static double runtime_material_texture_3d_fbm(double u, double v, unsigned int seed) {
     double sum = 0.0;
     double amp = 0.5;
     double norm = 0.0;
@@ -164,7 +164,7 @@ static double runtime_material_texture_3d_apply_threshold(double value,
 static double runtime_material_texture_3d_sample_speckle(double u,
                                                         double v,
                                                         double frequency,
-                                                        int seed) {
+                                                        unsigned int seed) {
     double cell_u = u * frequency;
     double cell_v = v * frequency;
     int ix = (int)floor(cell_u);
@@ -184,7 +184,7 @@ static double runtime_material_texture_3d_sample_speckle(double u,
 static double runtime_material_texture_3d_sample_patch(double u,
                                                       double v,
                                                       double frequency,
-                                                      int seed) {
+                                                      unsigned int seed) {
     double low = runtime_material_texture_3d_fbm(u * frequency * 0.45,
                                                 v * frequency * 0.45,
                                                 seed + 211);
@@ -198,7 +198,7 @@ static double runtime_material_texture_3d_sample_flow(double u,
                                                      double v,
                                                      double frequency,
                                                      double flow,
-                                                     int seed) {
+                                                     unsigned int seed) {
     double warp = runtime_material_texture_3d_fbm(u * frequency * 0.35,
                                                  v * frequency * 0.35,
                                                  seed + 401);
@@ -217,7 +217,7 @@ static double runtime_material_texture_3d_sample_rust_mask(double u,
                                                           double v,
                                                           double strength,
                                                           const RuntimeMaterialTexture3DParams* params,
-                                                          int seed) {
+                                                          unsigned int seed) {
     double grain = params ? params->grain : 0.5;
     double coverage = params ? params->coverage : 0.5;
     double edge_softness = params ? params->edgeSoftness : 0.5;
@@ -249,7 +249,7 @@ static double runtime_material_texture_3d_sample_fog_mask(double u,
                                                          double v,
                                                          double strength,
                                                          const RuntimeMaterialTexture3DParams* params,
-                                                         int seed) {
+                                                         unsigned int seed) {
     double grain = params ? params->grain : 0.5;
     double coverage = params ? params->coverage : 0.5;
     double flow = params ? params->flow : 0.0;
@@ -324,7 +324,7 @@ bool RuntimeMaterialTexture3D_SamplePlacedUV(const SceneObject* object,
     double rotated_v = 0.0;
     double cos_r = 1.0;
     double sin_r = 0.0;
-    int seed = 0;
+    unsigned int seed = 0;
     RuntimeMaterialTexture3DParams params = RuntimeMaterialTexture3DDefaultParams();
 
     if (!out_sample) return false;
@@ -364,11 +364,11 @@ bool RuntimeMaterialTexture3D_SamplePlacedUV(const SceneObject* object,
                                                  (placement ? placement->offsetU : object->textureOffsetU));
     sample.v = runtime_material_texture_3d_fract((rotated_v * scale) +
                                                  (placement ? placement->offsetV : object->textureOffsetV));
-    seed = seed_key * 73856093;
+    seed = (unsigned int)seed_key * 73856093u;
     params = placement ? placement->params : RuntimeMaterialTexture3DParamsFromObject(object);
     params = RuntimeMaterialTexture3DNormalizeParams(params);
     if (params.seed != 0) {
-        seed ^= params.seed * 83492791;
+        seed ^= (unsigned int)params.seed * 83492791u;
     }
     sample.colorDepth = params.colorDepth;
     sample.surfaceDamage = params.surfaceDamage;

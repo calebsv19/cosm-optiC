@@ -10,4 +10,10 @@ bool RuntimeEvaluatedScene3DApply(
     RuntimeScene3D* copied_scene,
     const RayEvaluatedSceneSnapshot* snapshot);
 
+/* V3 validates its actual source set after scene and profile preparation. */
+bool RuntimeEvaluatedScene3DApplyWithDeferredLighting(
+    RuntimeScene3D* copied_scene,
+    const RayEvaluatedSceneSnapshot* snapshot,
+    bool defer_lighting);
+
 #endif

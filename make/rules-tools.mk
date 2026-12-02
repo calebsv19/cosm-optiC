@@ -20,15 +20,15 @@ RAY_TRACE_TOOL_INCS := \
 
 $(CLI_BIN_DIR)/shape_asset_tool: build/tools/cli/shape_asset_tool.o build/import/shape_import.o build/geo/geolib/shape_asset.o build/geo/geolib/shape_library.o build/tools/ShapeLib/shape_json.o build/tools/ShapeLib/shape_flatten.o build/tools/ShapeLib/shape_core.o build/timer_hud_external/cJSON.o
 	@mkdir -p $(CLI_BIN_DIR)
-	$(CC) $^ -o $@ $(LDFLAGS)
+	$(CC) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS)
 
 $(CLI_BIN_DIR)/shape_import_tool: build/tools/cli/shape_import_tool.o build/import/shape_import.o build/tools/ShapeLib/shape_json.o build/tools/ShapeLib/shape_flatten.o build/tools/ShapeLib/shape_core.o build/timer_hud_external/cJSON.o
 	@mkdir -p $(CLI_BIN_DIR)
-	$(CC) $^ -o $@ $(LDFLAGS)
+	$(CC) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS)
 
 $(CLI_BIN_DIR)/shape_sanity_tool: build/tools/cli/shape_sanity_tool.o
 	@mkdir -p $(CLI_BIN_DIR)
-	$(CC) $^ -o $@ $(LDFLAGS)
+	$(CC) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS)
 
 ray_trace_tool: $(RAY_TRACE_TOOL_SRCS)
 	$(CC) $(CSTD) -Wall -Wextra -Wpedantic -g $(RAY_TRACE_TOOL_INCS) -o $(RAY_TRACE_TOOL_BIN) $(RAY_TRACE_TOOL_SRCS) -lm
@@ -136,7 +136,7 @@ transport-weight-audit: $(BUILD_DIR)/tests/tools/transport_weight_audit
 
 $(BUILD_DIR)/tests/tools/transport_weight_audit: $(BUILD_DIR)/tests/tools/transport_weight_audit.o $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $^ -o $@ $(LDFLAGS)
+	$(CC) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS)
 
 # Receiver energy and camera-estimator qualification, contained output only.
 .PHONY: photon-receiver-audit
@@ -144,7 +144,7 @@ photon-receiver-audit: $(BUILD_DIR)/tests/tools/photon_receiver_audit
 
 $(BUILD_DIR)/tests/tools/photon_receiver_audit: $(BUILD_DIR)/tests/tools/photon_receiver_audit.o $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $^ -o $@ $(LDFLAGS)
+	$(CC) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS)
 
 # BR1 research/admission tool: explicitly separate from the vendored renderer.
 # Override for a standalone shared checkout. No runtime subtree adoption implied.

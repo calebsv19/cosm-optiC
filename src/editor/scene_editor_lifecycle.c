@@ -1,5 +1,7 @@
 #include "editor/scene_editor_shared_ui.h"
+#include "scene_editor_animation_preview.h"
 #include "editor/scene_editor_lifecycle.h"
+#include "editor/scene_editor_session_runtime.h"
 #include "editor/scene_editor_chrome_actions.h"
 #include "editor/scene_editor_chrome_shell.h"
 #include "editor/scene_editor_document.h"
@@ -19,12 +21,13 @@ void SceneEditorLifecycleReset(void) { pending=false; error[0]=0; }
 bool SceneEditorLifecycleClosePending(void) { return pending; }
 void SceneEditorLifecycleRequestClose(SceneEditor* editor, const char* requested_reason) {
     if (!editor || pending) return;
-    if (SceneEditorTransformPanelInteractionActive() ||
+    if (SceneEditorPreviewBusy() || SceneEditorTransformPanelInteractionActive() ||
         MaterialEditorAuthoredTextureBindingPickerActive() ||
         RayTracingDeepRenderDesktopHost_HasActiveWork()) {
         SceneEditorChromeShellSetActionFeedback("Finish or cancel the active edit, import or render before closing",4000);
         return;
     }
+    SceneEditorSessionReleaseRenderInput();
     pending=true; error[0]=0; focus=2;
     snprintf(reason,sizeof(reason),"%s",requested_reason);
     fprintf(stderr,"[editor lifecycle] close requested: %s; document_dirty=%d\n",
@@ -40,7 +43,11 @@ bool SceneEditorLifecycleHandleEvent(SceneEditor* editor, SDL_Event* event) {
     if (!pending) return false;
     if (event->type==SDL_DROPFILE) { SDL_free(event->drop.file); event->drop.file=NULL; return true; }
     if (event->type==SDL_KEYDOWN && event->key.keysym.sym==SDLK_ESCAPE) {
-        pending=false; fprintf(stderr,"[editor lifecycle] close cancelled\n"); return true;
+        if (!event->key.repeat) {
+            pending = false;
+            fprintf(stderr, "[editor lifecycle] close cancelled\n");
+        }
+        return true;
     }
     SDL_Event keyboard_click;
     if (event->type==SDL_KEYDOWN) {

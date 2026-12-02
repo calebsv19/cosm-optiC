@@ -28,7 +28,13 @@ TimelineStatus
 RuntimeRigidResultCapture(const TimelineEvaluationContext *context,
                           RayEvaluatedObjectTransform *transforms,
                           size_t capacity, size_t *count);
+TimelineStatus RuntimeRigidResultCaptureSubtick(const TimelineEvaluationContext *,
+    RayEvaluatedObjectTransform *, size_t, size_t *);
+bool RuntimeRigidResultContactFreeInterval(const TimelineEvaluationContext *,
+    const TimelineEvaluationContext *);
 /* Returns false for invalid time. Unbound instances remain unchanged. */
+bool RuntimeRigidResultInstanceForShutter(RayTracingRuntimeMeshAssetInstance *,
+    const RayEvaluatedSceneSnapshot *);
 bool RuntimeRigidResultInstanceAtT(RayTracingRuntimeMeshAssetInstance *instance,
                                    double t);
 bool RuntimeRigidResultValidateReference(json_object *scene, char *diagnostic,

@@ -21,6 +21,7 @@
 #include "editor/scene_editor_agent_motion.h"
 #include "editor/scene_editor_agent_lighting.h"
 #include "editor/scene_editor_agent_render.h"
+#include "scene_editor_animation_preview.h"
 #include "editor/scene_editor_render_control.h"
 #include "editor/bezier_editor.h"
 #include "editor/scene_editor_camera_authoring.h"
@@ -47,6 +48,32 @@ json_object* SceneEditorAgentControlDispatch(json_object* request) {
     const char* name=json_object_get_string(method);
     unsigned long long revision=SceneEditorDocumentRevision();
     if(!strcmp(name,"scene.read")) {ok=true;goto done;}
+    if (!strncmp(name, "preview.", 8)) {
+        json_object *owner = get(request, "scene_path");
+        const char *action = name + 8;
+        const char *path = json_object_is_type(owner, json_type_string) ? json_object_get_string(owner) : "";
+        json_object *expected = get(params, "expected_revision");
+        if (strcmp(path, SceneEditorDocumentPath()) || strlen(path) != (size_t)json_object_get_string_len(owner))
+            snprintf(message, sizeof(message), "Editor changed scenes; read current state.");
+        else if (!strcmp(action, "status"))
+            ok = true;
+        else if (!json_object_is_type(expected, json_type_int) || json_object_get_int64(expected) < 0 ||
+                 json_object_get_uint64(expected) != revision)
+            snprintf(message, sizeof(message), "Scene changed; supply the current expected_revision.");
+        else if (strcmp(action, "cancel") && SceneEditorCommandInteractionActive())
+            snprintf(message, sizeof(message), "Finish the active editor interaction before changing a preview.");
+        else {
+            json_object *arguments = json_object_new_object();
+            json_object_object_foreach(params, key, value) {
+                if (strcmp(key, "expected_revision"))
+                    json_object_object_add(arguments, key, json_object_get(value));
+            }
+            ok = SceneEditorPreviewCommand(action, arguments, message, sizeof(message));
+            json_object_put(arguments);
+        }
+        if (ok) json_object_object_add(response, "preview", SceneEditorPreviewRead());
+        goto done;
+    }
     if(SceneEditorAgentRenderReadOnly(name)) {
         ok=SceneEditorAgentRenderDispatch(name,params,response,message,sizeof(message));goto done;
     }
@@ -161,7 +188,7 @@ done:
         json_object_object_add(response,"evaluated_cache",cache);
     } else json_object_object_add(response,"evaluated_cache",NULL);
     const char *feedback_method=json_object_get_string(method);
-    if(feedback_method && strcmp(feedback_method,"scene.read") && !SceneEditorAgentMaterialReadOnly(feedback_method) && !SceneEditorAgentObjectReadOnly(feedback_method) && !SceneEditorAgentCameraReadOnly(feedback_method) && !SceneEditorAgentLightingReadOnly(feedback_method) && !SceneEditorAgentRenderReadOnly(feedback_method) && !SceneEditorAgentAnimationReadOnly(feedback_method) && !SceneEditorAgentPathsReadOnly(feedback_method) && !SceneEditorAgentMotionReadOnly(feedback_method))
-        SceneEditorChromeShellSetActionFeedback(ok?((!strcmp(feedback_method,"scene.open") || !strcmp(feedback_method,"scene.create") || !strcmp(feedback_method,"scene.save_as"))?message:!strcmp(feedback_method,"motion_plan.preview")?"Movement preview ready; scene unchanged.":!strncmp(feedback_method,"render.",7)?"Render command accepted; scene unchanged.":"Agent scene command applied; shared Undo available."):message,6000);
+    if(feedback_method && strcmp(feedback_method,"preview.status") && strcmp(feedback_method,"scene.read") && !SceneEditorAgentMaterialReadOnly(feedback_method) && !SceneEditorAgentObjectReadOnly(feedback_method) && !SceneEditorAgentCameraReadOnly(feedback_method) && !SceneEditorAgentLightingReadOnly(feedback_method) && !SceneEditorAgentRenderReadOnly(feedback_method) && !SceneEditorAgentAnimationReadOnly(feedback_method) && !SceneEditorAgentPathsReadOnly(feedback_method) && !SceneEditorAgentMotionReadOnly(feedback_method))
+        SceneEditorChromeShellSetActionFeedback(ok?((!strcmp(feedback_method,"scene.open") || !strcmp(feedback_method,"scene.create") || !strcmp(feedback_method,"scene.save_as"))?message:!strcmp(feedback_method,"motion_plan.preview")?"Movement preview ready; scene unchanged.":(!strcmp(feedback_method,"render.shutter_set") || !strcmp(feedback_method,"render.profile_set"))?"Render settings updated. Save scene to persist.":!strncmp(feedback_method,"render.",7)?"Render command accepted.":"Agent scene command applied; shared Undo available."):message,6000);
     return response;
 }

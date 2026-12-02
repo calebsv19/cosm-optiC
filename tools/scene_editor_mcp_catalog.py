@@ -77,6 +77,7 @@ METHODS={
     'animation_track_read':('animation.track_read','Read one full retained channel including keys, units, interpolation and temporal handles.',{'track_id':{'type':'string'}}),
     'animation_activate':('animation.activate','Set up animation through the shared UI command. Existing valid timeline is preserved; malformed timelines are refused.',{}),
     'animation_object_channels':('animation.object_channels','Add XYZ position channels through Animate object. Activate first; visible unlocked object required. Existing channels are selected.',{'object_id':{'type':'string'}}),
+    'animation_key_focus':('animation.key_focus','Key the selected camera focus in meters at a render frame through the native Lens command. Requires saved Thin Lens defaults and an authored timeline.',{'frame':{'type':'integer'},'focus_distance_m':{'type':'number','minimum':1e-6,'maximum':1e6}}),
     'animation_add_channel':('animation.add_channel','Add camera yaw/pitch or light intensity from a matching existing channel through the UI command. Radians for yaw/pitch.',{'track_id':{'type':'string'},'property_id':{'enum':['camera/yaw','camera/pitch','light/intensity']}}),
     'animation_set_clock':('animation.set_clock','Set exact rational FPS and absolute start/frame_count through Timeline settings. Keeps key frames, refuses excluded keys (including disabled). No retiming. Playhead retained or clamped.',{'rate_numerator':{'type':'integer','minimum':1,'maximum':1000000},'rate_denominator':{'type':'integer','minimum':1,'maximum':1000000},'start_frame':{'type':'integer','minimum':-1000000000,'maximum':1000000000},'frame_count':{'type':'integer','minimum':1,'maximum':1000000001}}),
     'animation_set_channel_enabled':('animation.set_channel_enabled','Enable/disable retained channel through Timeline settings. Object XYZ axes act together. Refuses locked objects and required path bindings; keys and unknown metadata preserved.',{'track_id':{'type':'string'},'enabled':{'type':'boolean'}}),
@@ -158,14 +159,90 @@ METHODS['render_start_spectral_convergence']=('render.start','Render V3 with bal
 
 
 METHODS['render_start_v3']=('render.start','Render the saved/default ordinary V3 scene through the same native job as the UI. Zero camera_samples_override preserves the saved profile; no transport enable switches are needed.',{**METHODS['render_start'][2],'integrator':{'const':'disney_v3_spectral'},'temporal_frames':{'const':1},'camera_samples_override':{'type':'integer','minimum':0,'maximum':8192}})
+_shutter_time = {'type':'object','properties':{'numerator':{'type':'integer','minimum':0},
+                'denominator':{'type':'integer','minimum':1}},
+                 'required':['numerator','denominator'],'additionalProperties':False}
+_shutter_properties = {
+    'mode':{'enum':['off','physical','held_world']},'alignment':{'enum':['center','open']},
+    'duration_s':_shutter_time,'held_simulation_time_s':_shutter_time,
+    'time_strata':{'type':'integer','minimum':1,'maximum':128},
+    'camera_spp_per_stratum':{'type':'integer','minimum':1,'maximum':8192},
+    'seed':{'type':'integer','minimum':0,'maximum':2147483647},'rigid_subtick':{'type':'boolean'},
+}
+_shutter_settings = {'type':'object','properties':_shutter_properties,
+                     'required':list(_shutter_properties),'additionalProperties':False}
+_shutter_job = {key:METHODS['render_start'][2][key] for key in ('request_id','width','height','frame')}
+METHODS['render_shutter_read']=('render.shutter_read','Read the scene shutter defaults. Older scenes default to off.',{})
+METHODS['render_shutter_set']=('render.shutter_set','Change scene shutter defaults through Undo, Redo and Save.',{'shutter':_shutter_settings})
+METHODS['render_shutter_start']=('render.shutter_start','Render one V3 frame with the scene shutter defaults and authored shot camera.',_shutter_job)
+METHODS['render_shutter_start_override']=('render.shutter_start_override','Render one V3 frame with explicit per-job shutter settings. The scene defaults stay saved separately.',{**_shutter_job,'shutter':_shutter_settings})
 METHODS['render_profile_read']=('render.profile_read','Read the saved ordinary V3 profile or its pinned default without rendering or changing the scene.',{})
 METHODS['render_profile_set']=('render.profile_set','Replace the ordinary V3 optical profile through the shared Undo/Redo and Save owner. Opaque surface_path_v1 and explicit legacy_direct_v1 are supported; validation and source ownership are shared with native rendering.',{'profile':{'type':'object'}})
+
+_preview_frame = {'type':'integer','minimum':0,'maximum':1000000000}
+_preview_job = {'job_id':{'type':'string','minLength':32,'maxLength':32}}
+METHODS['preview_plan']=('preview.plan','Plan an inclusive Direct Light range on the saved scene. Poll preview_status for the plan ID and timing.',{
+    'first':_preview_frame,'last':_preview_frame,'step':{'type':'integer','minimum':1},
+    'pins':{'type':'array','items':_preview_frame},'width':{'type':'integer','minimum':16,'maximum':2048},
+    'height':{'type':'integer','minimum':16,'maximum':2048},
+    'ambient':{'description':'RGB ambient fill strength from 0 to 1, or null to inherit scene lighting.','minimum':0,'maximum':1}})
+METHODS['preview_start']=('preview.start','Start the current exact preview plan. Poll preview_status for progress, the operation ID and verified results.',{'plan_id':{'type':'string','minLength':64,'maxLength':64}})
+METHODS['preview_status']=('preview.status','Read current plan timing, progress and accepted or candidate video and receipt paths.',{})
+METHODS['preview_results']=('preview.results','Verify and read a retained preview by job ID. Poll preview_status for the result.',_preview_job)
+METHODS['preview_refresh']=('preview.refresh','Refresh verified results from disk and finish pending preview cleanup after reopening.',{})
+METHODS['preview_cancel']=('preview.cancel','Request cancellation of the active preview render by operation ID.',{'operation_id':{'type':'integer','minimum':1}})
+METHODS['preview_accept']=('preview.accept','Accept a verified candidate by job ID and retire the prior accepted preview.',_preview_job)
+METHODS['preview_discard']=('preview.discard','Discard the current verified candidate by job ID.',_preview_job)
+METHODS['preview_storage_inventory']=('preview.storage_inventory','Inventory retained preview media and dependencies without changing the review. Poll preview_status for the result.',{
+    'kind':{'enum':['motion','optics','transition']}})
+METHODS['preview_storage']=('preview.storage','Manage an exact accepted preview job. Use prune-plan before prune. Poll preview_status for the result.',{
+    'kind':{'enum':['motion','optics','transition']},
+    'operation':{'enum':['keep','unkeep','prune-plan','prune']},
+    **_preview_job})
+
+_preview_optical_settings = {
+    'frame':{'type':'integer','minimum':-1,'maximum':1000000000},
+    'mode':{'enum':['off','physical','both']},
+    'quality':{'enum':['quick','fine']},
+    'duration':{'type':'string','maxLength':45},
+    'alignment':{'enum':['saved','center','open']},
+    'crop':{'type':'array','items':{'type':'integer','minimum':0},'minItems':4,'maxItems':4},
+}
+METHODS['preview_optics_start']=('preview.optics_start','Render selected marked frames using the saved lens. A frame of -1 selects all marks. Empty duration inherits the saved shutter. Poll preview_status.',{
+    'plan_id':{'type':'string','minLength':64,'maxLength':64},
+    'options':{'type':'object','properties':_preview_optical_settings,
+               'required':['frame','mode','quality','duration','alignment'],'additionalProperties':False}})
+METHODS['preview_optics_results']=('preview.optics_results','Verify a retained optical comparison by job ID. Poll preview_status.',_preview_job)
+METHODS['preview_optics_refresh']=('preview.optics_refresh','Refresh the separate saved optical review and recover pending cleanup.',{})
+METHODS['preview_optics_accept']=('preview.optics_accept','Accept a verified optical comparison independently of the motion clip.',_preview_job)
+METHODS['preview_optics_discard']=('preview.optics_discard','Discard an optical candidate without changing the motion clip.',_preview_job)
+
+_preview_clip_settings = {
+    **{key:value for key,value in _preview_optical_settings.items() if key != 'frame'},
+    'mark':_preview_frame, 'before':_preview_frame, 'after':_preview_frame, 'step':{'type':'integer','minimum':1},
+}
+METHODS['preview_transition_start']=('preview.transition_start','Render a short V3 clip around a marked frame. The extent is clipped to the planned range. Poll preview_status.',{
+    'plan_id':{'type':'string','minLength':64,'maxLength':64},
+    'options':{'type':'object','properties':_preview_clip_settings,
+               'required':['mark','before','after','step','mode','quality','duration','alignment'],'additionalProperties':False}})
+METHODS['preview_transition_results']=('preview.transition_results','Verify a retained transition clip by job ID. Poll preview_status.',_preview_job)
+METHODS['preview_transition_refresh']=('preview.transition_refresh','Refresh the separate saved transition review.',{})
+METHODS['preview_transition_accept']=('preview.transition_accept','Accept a verified transition clip independently.',_preview_job)
+METHODS['preview_transition_discard']=('preview.transition_discard','Discard a transition candidate without changing the other reviews.',_preview_job)
+METHODS['preview_final_check']=('preview.final_check','Check the two accepted reviews against final V3 intent. Poll preview_status for the readback.',{
+    'options':{'type':'object','properties':{
+        'mode':{'enum':['off','physical']},'first':_preview_frame,'last':_preview_frame,
+        'width':{'type':'integer','minimum':16},'height':{'type':'integer','minimum':16},
+        'off_spp':{'type':'integer','minimum':1,'maximum':8192},
+        'strata':{'type':'integer','minimum':1,'maximum':128}, 'spp':{'type':'integer','minimum':1,'maximum':8192},
+        'duration':{'type':'string','maxLength':45},'alignment':{'enum':['center','open']}},
+        'required':['mode'],'additionalProperties':False}})
 
 def tool_list():
     result=[]
     for name,(method,description,fields) in METHODS.items():
         properties=dict(fields)
-        if method not in ('sequence.event_planner_read','sequence.event_pick','sequence.event_candidates','sequence.read','sequence.read_section','mesh.read','mesh.import_status','motion_plan.read','follower_orientation.read','path.list','path.read','animation.read','animation.track_read','scene.read','scene.connect','material.list','material.read','material.response_read','object.list','object.read','camera.read','lighting.read','render.read','render.profile_read','render.status','render.results'):properties['expected_revision']={'type':'integer','minimum':0}
+        if method not in ('preview.status','sequence.event_planner_read','sequence.event_pick','sequence.event_candidates','sequence.read','sequence.read_section','mesh.read','mesh.import_status','motion_plan.read','follower_orientation.read','path.list','path.read','animation.read','animation.track_read','scene.read','scene.connect','material.list','material.read','material.response_read','object.list','object.read','camera.read','lighting.read','render.read','render.profile_read','render.shutter_read','render.status','render.results'):properties['expected_revision']={'type':'integer','minimum':0}
         result.append({'name':name,'description':description,'inputSchema':{
             'type':'object','properties':properties,'required':list(properties),'additionalProperties':False}})
     return result

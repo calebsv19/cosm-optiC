@@ -3,12 +3,18 @@
 
 ## Selecting a qualified renderer
 
+For opt-in, single-image physical exposure using an authored continuous timeline, see
+[local V3 physical shutter stills](v3_physical_shutter.md). This route has its own
+versioned request and exposure receipt. The [desktop and sealed worker workflow](v3_physical_shutter.md#render-panel-and-mcp) uses that same native capture planner.
+
 For ordinary opaque spectral indirect lighting, see the [V3 surface path workflow](spectral_surface_path.md) and [backend contract](spectral_transport_backend.md). Native rendering, editor jobs and local headless v2 requests share the versioned quality default, scene policy and diagnostics. Explicit per-object spectra, native RGB adapters, mesh geometry and a homogeneous scattering medium are supported within the documented limits. The prism calibration and glass photon-map estimator remain separate routes.
 
 Disney V3 Spectral is available on the local headless route using a v2 request
 with a saved/default ordinary scene profile or explicit calibration spectra. Successful preflight returns
 `spectral_execution` with the effective film schedule and capabilities.
-The local film uses one serial pass for one static frame. The request may spell
+The local film uses one serial pass for one frame. An ordinary V3
+request can set `render.start_frame` to render an absolute authored frame
+address, including the camera's focus track at that time. The request may spell
 out `temporal_frames: 1`, `frame_count: 1`, `denoise_enabled: false` and
 `use_tiled_renderer: false`. Additional temporal passes, tiles, explicit worker
 scheduling, denoise and checkpoint/resume require a different route. Detached
@@ -98,7 +104,7 @@ with only matte planes. At least the named receiver plane is required.
 | `kind` | `homogeneous`, `vf3d_density` or `water_heightfield` |
 | `sigma_a_per_m`, `sigma_s_per_m` | Separate nonnegative piecewise-linear absorption and scattering coefficients in m⁻¹ at unit density. Each table has 2–32 increasing `[vacuum_nm, value]` pairs spanning exactly 380–780 nm. |
 | `g` | Henyey–Greenstein mean cosine in [−0.99, 0.99]. Zero is isotropic, positive is forward scattering. |
-| `mie_phase_path` | Full-angle phase table for a homogeneous volume with box reconstruction. Supply this field in place of `g`. Paths resolve relative to the request. |
+| `mie_phase_path` | Full-angle phase table for a homogeneous volume or VF3D density field with box reconstruction. Supply this field in place of `g`. Paths resolve relative to the request. |
 | `cell_m` | Base photon bucket and averaging scale; also the evaluation spacing unless `reconstruction_cell_m` is set. Adaptive support may widen to twice this scale. Refine it together with the photon budget. |
 | `reconstruction_cell_m` | Optional experimental continuous/adaptive evaluation spacing, from `cell_m / 2` through `cell_m`. Photon buckets, averaging widths and adaptive count selection retain `cell_m`. Omission preserves legacy behavior. Finer independent spacing currently requires rectangular occupied components, refuses intersecting mesh obstacles, normalizes each photon kernel over its component, and retains the 256 MiB reconstruction budget. |
 | `bounds_min_m`, `bounds_max_m` | World-space XYZ corners, required only for the homogeneous box. Density inside is one. |
@@ -823,6 +829,221 @@ The current D2.18 denoise ablation review set is:
 ```text
 ray_tracing/docs/render_review_sets/disney_v2_d218_denoise_on_off_visual_proof/
 ```
+
+## Local animation motion preview
+
+In the native **Render** workspace, open **Preview range**. Set inclusive
+**In** and **Out** by typing whole frame numbers or using the playhead
+buttons. Set **Step** to the number of authored frames between samples.
+**Pin playhead** adds or removes that frame from the sample plan.
+**Ambient fill** supplies temporary RGB lighting for a spectral-only scene.
+Click **Plan** to read duration, rate, sample count and estimated frame
+storage before **Start**. Progress reports rendering, encoding and verification.
+**Open clip** opens the verified candidate, or the accepted clip when no
+candidate is present. **Accept** and **Discard** apply to the current
+candidate. Reopening the panel refreshes the saved review beside the scene.
+
+The editor and MCP use the same local planner and review owner as the CLI
+below. The saved scene must match the open document for planning, starting or
+accepting. Preview jobs leave the scene and the single-frame Render settings
+and results intact. They require Python 3.11+, FFmpeg with H.264 support,
+ffprobe, and the matching native headless helper. Preview retains its
+accepted and candidate media in a scene-specific `.optic-preview-*` directory.
+
+
+Use the local Direct Light preview to review framing, camera motion and moving
+objects from a saved authored timeline. It outputs a small MP4 and a JSON
+receipt for review. This mode samples sharp poses with one Direct Light pass.
+Use the Lens and Physical shutter still routes for depth of field and optical
+motion blur.
+
+Build `ray-tracing-render-headless` and point `--cli` to the resulting native
+binary. The review tool uses Python 3.11+, FFmpeg and ffprobe. Use a fresh review
+directory with an existing parent.
+
+```sh
+python3 -B tools/animation_preview.py plan --scene scene.json \
+  --first 1 --last 47 --step 3 --pin 24 > preview-plan.json
+python3 -B tools/animation_preview.py render --plan preview-plan.json \
+  --cli /path/to/ray_tracing_render_headless --review shot-preview
+python3 -B tools/animation_preview.py status --review shot-preview
+python3 -B tools/animation_preview.py accept --review shot-preview --job CANDIDATE_ID
+```
+
+`plan` reports exact rational playback rate and duration, rendered sample count,
+estimated native frame bytes and the frame map. In and Out are inclusive
+absolute authored frame addresses. The image for frame `f` starts at
+`(f - In) / fps` in the clip. The planner adds the last frame, explicit event
+pins, and both sides of any cut inside the range. Each sample holds for its
+declared number of playback frames. The encoder emits every playback slot at
+the authored rate and the verifier checks the full decode and exact timestamps.
+
+The default is 256 × 144, a three-frame sample step and H.264 with `libx264`.
+Set even `--width` and `--height` to match the intended aspect.
+`--ambient 0.65` can supply temporary RGB ambient fill for a spectral-only
+scene. The optional `--encoder mpeg4` is an explicit format choice. Encoder
+admission runs before rendering. The first version supports nonnegative authored frame addresses, inline
+primitives and self-contained authored motion, including authored camera rigs and shot
+edits. External assets and recorded simulation attachments use their own
+delivery paths.
+
+Review directories keep one accepted result, one current candidate, and any
+older accepted results explicitly kept for comparison or held by a handoff. After a
+successful render, each result contains `preview.mp4` and `preview.json`. The
+receipt binds the original saved scene hash, exact plan, selected native frame
+hashes, renderer/configuration identity and verified video. Native frames,
+encoder staging, snapshots and defaults are removed before publication. A new
+verified candidate replaces the previous candidate. Accept replaces the prior
+accepted result and removes the prior one unless it has a keep or a handoff.
+Discard uses the same explicit job-ID guard.
+
+```sh
+python3 -B tools/animation_preview.py discard --review shot-preview --job CANDIDATE_ID
+```
+
+The owner serializes writers and commits the review pointer before retiring
+a replaced result. With no active writer, `status` also finishes interrupted
+cleanup. A scene change marks the clip stale and acceptance requires a fresh
+plan. A rendering or encoding failure leaves the previous review available.
+Status reports retained bytes, and mutations report bytes retired from working
+storage or superseded results. These commands affect only the selected preview
+review directory.
+
+### Manage preview storage
+
+In **Render → Preview range**, select motion, optical checks, or transition.
+The storage row shows the size of the selected accepted result. Click the
+result label to cycle through older retained results. **Keep** preserves it
+across revisions. Use it before opening a clip that another app needs to keep
+playing. optiC cannot track when an external player closes. Use **Release keep**
+when finished, then **Plan prune** and **Confirm prune**. The confirmation
+reports the selected result's size and applies to that job only.
+
+The same commands are available on the motion, optics and transition helpers.
+For example, for a motion review:
+
+```sh
+python3 -B tools/animation_preview.py inventory --review shot-preview
+python3 -B tools/animation_preview.py keep --review shot-preview --job JOB_ID
+python3 -B tools/animation_preview.py unkeep --review shot-preview --job JOB_ID
+python3 -B tools/animation_preview.py prune-plan --review shot-preview --job JOB_ID
+python3 -B tools/animation_preview.py prune --review shot-preview --job JOB_ID
+```
+
+`inventory` and `prune-plan` are read-only. They show exact retained bytes,
+approval slot, keep state and handoff references. Prune rechecks those guards
+and reports actual bytes deleted. A live render or handoff check holds the
+review lock. Untracked directories and the saved scene, final render inputs,
+and older render output roots are outside the deletion scope.
+
+### Marked V3 optical checks
+
+Plan a motion range with one or more **Pin playhead** marks. Open
+**Optical checks** from the same panel. Choose **All marks** or seek to a
+pinned frame and select **At playhead**. Choose **Shutter Off**, **Physical**,
+or **Off + Physical**. Both modes use the saved V3 lens and focus track.
+An empty duration field uses the saved shutter duration (1/48 s on older
+scenes). Set a positive fraction such as `1/24` to override it for the preview.
+**Saved align**, **Center align** and **Open align** select exposure alignment.
+
+**Quick** uses 24 spp for Off and 12 × 2 for Physical. **Fine** uses 96 spp
+for Off and 24 × 4 for Physical. The resolution and aspect come from the
+motion plan. A single-mark rerender can replace that row in a compatible
+comparison, keeping the other rows at their verified original quality.
+Compatibility includes the same motion plan, crop, shutter, modes,
+renderer and runtime configuration.
+
+Use **Open sheet** for the verified PNG. Rows follow ascending authored frame
+order. In a paired sheet Off is on the left and Physical is on the right.
+The native panel lists the retained frame order. The headless and MCP inputs
+also support the same explicit pixel crop for every column and row.
+
+```sh
+python3 -B tools/animation_preview_optics.py render --plan preview-plan.json \
+  --cli /path/to/ray_tracing_render_headless --review optical-preview \
+  --mode both --quality quick --duration 1/24
+python3 -B tools/animation_preview_optics.py render --plan preview-plan.json \
+  --cli /path/to/ray_tracing_render_headless --review optical-preview \
+  --mode both --quality fine --duration 1/24 --frame 24
+python3 -B tools/animation_preview_optics.py accept --review optical-preview --job CANDIDATE_ID
+```
+
+Optical acceptance has its own accepted result and candidate. The review
+retains `comparison.png` and `preview.json` with the exact plan, effective
+samples, lens and exposure timing for each row. Native still images,
+temporary scene copies and verified linear films retire after the
+comparison verifies. Physical preflights each selected frame. The error
+identifies the frame if the shutter interval crosses a cut, extends past the
+authored coverage or fails another native exposure check.
+
+### Transition clips and final handoff
+
+In **Optical checks**, choose **Transition clip** and seek to a pinned frame.
+The desktop clip takes up to two frames on either side within the planned
+range. The optical mode, quality, duration and alignment controls apply to
+the clip. In a paired clip Off is on the left and Physical is on the right.
+The CLI can change the extent and sample step. Sparse samples hold on the
+authored playback grid. The marked frame and endpoints remain sampled.
+
+```sh
+python3 -B tools/animation_preview_transition.py render --plan preview-plan.json \
+  --cli /path/to/ray_tracing_render_headless --review transition-preview \
+  --mark 24 --before 4 --after 4 --step 2 --duration 1/24
+python3 -B tools/animation_preview_transition.py accept --review transition-preview --job CANDIDATE_ID
+```
+
+Transition review keeps a verified MP4 and receipt under its own accepted and
+candidate slots. It retires native images, linear films and encoding staging
+after verifying the video. In, Out, exact rational duration and the source
+frame map are recorded. Physical preflights the sampled apertures before
+rendering. A refused frame is reported at its original authored address.
+
+**Check final plan** reads the accepted motion and optical reviews. Select
+Off or Physical in the optical controls to check that mode. The combined
+comparison uses the saved shutter mode for this check. The readback binds the
+exact accepted range and rational frame rate, the camera and shot edit, lens
+and focus track, aspect and reviewed shutter duration and alignment. It
+reports which marked frames have optical evidence. The CLI can additionally
+check an intended range, resolution and shutter settings, then export a
+frozen scene, configuration and exact native request definitions.
+
+```sh
+python3 -B tools/animation_preview_handoff.py export \
+  --motion-review shot-preview --optical-review optical-preview \
+  --mode physical --width 640 --height 360 --strata 24 --spp 4 --output final-draft
+python3 -B tools/animation_preview_handoff.py verify --handoff final-draft
+python3 -B tools/animation_preview_handoff.py seal --handoff final-draft \
+  --cli /path/to/ray_tracing_render_headless --output final-seals
+```
+
+Physical export supplies native schedules split at shot boundaries and at
+the existing shutter sequence capacity. The `seal` step reruns the accepted
+review checks and uses native preflight for every final aperture. An exposure
+crossing a cut or outside the source coverage blocks sealing. The seals
+carry the handoff digest and can enter the existing
+[foreground worker delivery workflow](v3_physical_shutter.md#portable-worker-delivery).
+
+For Shutter Off, export with `--mode off` and explicit dimensions. The saved
+V3 profile supplies the sample budget unless `--off-spp` is provided.
+`animation_preview_handoff.py frame --handoff final-draft --frame 24` emits a
+verified ordinary V3 still request with the exact authored camera and frame.
+Use the frozen handoff folder as the runtime program root for that request.
+Preparing, verifying or sealing a handoff creates no final image and submits
+no job. A changed scene, replaced accepted review or modified native request
+fails readback before the next preparation step.
+
+New handoff exports hold the two accepted job IDs. Replacing a review archives
+held media and requires a fresh handoff. Keep the draft at its export path
+until you explicitly release it:
+
+```sh
+python3 -B tools/animation_preview_handoff.py release --handoff final-draft
+```
+
+Release the draft when abandoning it, when Shutter Off requests have all been
+prepared, or when you have verified the standalone Physical seal. This releases
+preview retention without removing the draft or seal. Drafts exported by older
+builds can be covered by **Keep** on the referenced results before pruning.
 
 ## Request Schema
 
@@ -1959,3 +2180,18 @@ Ordinary V3 final jobs export unexposed float64 XYZ component films by default,
 with saved `surface_path_v1.linear_components: false` opt-out. The native editor
 and headless path share the export and scattering-order report. See
 [the format, exact recombination rule, storage cost, and qualification](spectral_linear_components.md).
+
+### Timestamped Particle Sim density replay
+
+The recorded-flow handoff renders one selected VF3D density frame per request.
+Each file carries its native completed-step index, physical time and step duration.
+The qualified 200 Hz particle clock uses two ticks per step. Exported samples
+occur every 0.1 seconds with native step indices 0, 10, 20, …, 300 over 0–3 s.
+The video uses 10 samples per second. Its ordinal frame 30 is native step 300.
+
+The current Mie density qualification uses `frame_count=1` and
+`temporal_frames=1`. The volume loader requires the requested exact frame index.
+The density grid is spatially reconstructed from accepted particle positions;
+this handoff supplies discrete time samples. Temporal exposure or interpolation
+requires its own explicit scene/camera/volume clock mapping and conservation
+checks.

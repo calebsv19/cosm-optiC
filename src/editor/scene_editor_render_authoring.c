@@ -52,6 +52,16 @@ void SceneEditorRenderButton(SDL_Renderer* r,SDL_Rect rect,const char* text,bool
     SceneEditorSharedUiPanelButton(r,199,1,rect,text,selected,enabled);
 }
 
+void SceneEditorRenderAuthoringReleaseFocus(void) {
+    if (editing >= 0) {
+        editing = -1;
+        scene_editor_shared_field_end(draft);
+        SDL_StopTextInput();
+    }
+    if (SceneEditorTimelineSettingsActive()) SceneEditorTimelineSettingsReset();
+    if (SceneEditorTimelineKeyInspectorActive()) SceneEditorTimelineKeyInspectorReset();
+}
+
 bool SceneEditorRenderAuthoringDraftActive(void) {return editing>=0 || SceneEditorTimelineSettingsActive();}
 bool SceneEditorRenderAuthoringTiming(void) {return timing;}
 void SceneEditorRenderAuthoringSetTiming(bool enabled) {SceneEditorTimelineSettingsReset();if(enabled) SceneEditorMotionPathPanelSelect(false);SceneEditorTimelineKeyInspectorReset();timing=enabled;editing=-1;do{scene_editor_shared_field_end(draft);SDL_StopTextInput();}while(0);SceneEditorCameraInspectorReset();}

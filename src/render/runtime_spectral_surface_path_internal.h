@@ -23,13 +23,13 @@ typedef struct {
 typedef struct {
     Vec3 direction;
     double distance, pdf, weight, selection_pdf, stratum_pdf;
-    bool valid, delta;
+    bool valid, delta, thermal, ember;
     int source_index;
 } SourceSample;
 typedef struct {
     double rho, diffuse, specular, probability;
     RuntimePrincipledBSDF3D ggx;
-    bool two_sided;
+    bool two_sided, mirror;
 } PathMaterial;
 typedef struct SpectralComponentWriter SpectralComponentWriter;
 SpectralComponentWriter *spectral_components_begin(const char *, int, int);
@@ -40,10 +40,18 @@ struct RuntimeSpectralSurfacePath {
     char component_path[4096];
     bool component_overwrite;
     SpectralComponentWriter *component_writer;
+    RuntimeSpectralPixelConsumer pixel_consumer;
+    void *pixel_consumer_context;
     const RuntimeSpectralPencil *profile;
     const RuntimeScene3D *scene;
     RuntimeSpectralProfile *spectrum;
-    int mapping[SPECTRAL_PATH_MATERIALS], source_count;
+    int mapping[SPECTRAL_PATH_MATERIALS], source_count, native_source_indices[32];
+    int emission_primitive;
+    RuntimePlane3D emission_plane;
+    double emission_area_m2, growth_burn_area_m2;
+    bool plane_emits, ember_emits;
+    Vec3 thermal_light_center;
+    double thermal_light_radius;
     double native_normalization;
     int glass_primitive;
     bool volume_caustics;
@@ -51,6 +59,30 @@ struct RuntimeSpectralSurfacePath {
     RuntimeSpectralSurfaceMap *caustic_map;
     RuntimeSpectralMapStats caustic_stats;
 };
+typedef struct {
+    double transmittance, radiance, collision_t;
+    double absorption_per_m, scattering_per_m;
+} SpectralThermalSegment;
+SpectralThermalSegment spectral_thermal_segment(const RuntimeSpectralThermalVolume *,
+    Ray3D, double distance, double nm, bool emission, double optical_depth);
+typedef struct {
+    Vec3 direction;
+    double pdf, radiance;
+    const char *occluder;
+} SpectralThermalLight;
+void spectral_thermal_prepare_light(RuntimeSpectralSurfacePath *);
+SpectralThermalLight spectral_thermal_sample_light(const RuntimeSpectralSurfacePath *,
+    Vec3 at, double nm, PathRandom *);
+bool spectral_path_prepare_sources(RuntimeSpectralSurfacePath *, char *, size_t);
+double spectral_path_thermal_pdf(const RuntimeSpectralSurfacePath *, Vec3, double);
+double spectral_path_thermal_radiance(const RuntimeSpectralSurfacePath *, Vec3, double);
+bool spectral_growth_prepare(RuntimeSpectralSurfacePath *, char *, size_t);
+double spectral_growth_reflectance(const RuntimeSpectralSurfacePath *, Vec3);
+double spectral_ember_intersection(const RuntimeSpectralSurfacePath *, Ray3D, double);
+double spectral_ember_pdf(const RuntimeSpectralSurfacePath *, Vec3, Vec3, double);
+double spectral_ember_radiance(const RuntimeSpectralSurfacePath *, double);
+SourceSample spectral_ember_sample(const RuntimeSpectralSurfacePath *, Vec3, double, PathRandom *);
+const char *spectral_path_source_id(const RuntimeSpectralSurfacePath *, const SourceSample *);
 typedef struct { double ballistic, scattered, distance, conditional_pdf; } SpectralMediumSplit;
 SpectralMediumSplit spectral_medium_split(double sigma_a,double sigma_s,double length,double u);
 void spectral_nonscattered_add(PathSignal *,double,int,int,bool,int,int);

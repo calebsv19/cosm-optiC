@@ -136,6 +136,9 @@ export CODEWORK_SHARED_FONT_DIR="${CODEWORK_SHARED_FONT_DIR:-$RUNTIME_DIR/shared
 export CODEWORK_FONT_PRESET="${CODEWORK_FONT_PRESET:-default}"
 export RENDER_METRICS_DATASET_PATH="${RENDER_METRICS_DATASET_PATH:-$RUNTIME_DIR/data/runtime/render_metrics_dataset.csv}"
 
+if [ -f "$TOOLS_DIR/animation_preview_editor.py" ]; then
+    export RAY_TRACING_ANIMATION_PREVIEW_HELPER="$TOOLS_DIR/animation_preview_editor.py"
+fi
 if [ -x "$TOOLS_DIR/ffmpeg" ] && [ -z "${RAY_TRACING_FFMPEG_BIN:-}" ]; then
     export RAY_TRACING_FFMPEG_BIN="$TOOLS_DIR/ffmpeg"
 fi

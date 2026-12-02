@@ -1,3 +1,4 @@
+#include "scene_editor_animation_preview.h"
 #include "scene_editor_retained_material_save.h"
 #include "editor/scene_editor_runtime_scene_persistence.h"
 #include "editor/scene_editor_atmosphere_preview.h"
@@ -395,6 +396,11 @@ bool document_finish_command(char* diagnostics, size_t diagnostics_size) {
     return true;
 }
 
+bool SceneEditorDocumentSavedSHA256(char out[65]) {
+    return s_document.root && !s_document.dirty && s_document.baseline_bytes &&
+        ray_tracing_sha256_bytes(s_document.baseline_bytes, s_document.baseline_size, out);
+}
+
 bool SceneEditorDocumentOpen(const char* path, char* diagnostics, size_t diagnostics_size) {
     char* bytes = NULL;
     size_t size = 0u;
@@ -484,6 +490,8 @@ bool SceneEditorDocumentOpenActive(char* diagnostics, size_t diagnostics_size) {
 }
 
 void SceneEditorDocumentClose(void) {
+    SceneEditorPreviewReset();
+    SceneEditorPreviewPanelClose();
     SceneEditorRetainedMaterialBaseline(NULL);
     SceneEditorAtmospherePreviewReset();
     SceneEditorAtmospherePreviewSetEnabled(false);
