@@ -37,6 +37,7 @@ include $(MAKE_DIR)/rules-sequence-clock.mk
 include $(MAKE_DIR)/rules-atmosphere.mk
 include $(MAKE_DIR)/rules-memory-check.mk
 include $(MAKE_DIR)/package-macos.mk
+include $(MAKE_DIR)/package-macos-intel-worker.mk
 include $(MAKE_DIR)/package-linux-worker.mk
 include $(MAKE_DIR)/package-linux-desktop.mk
 include $(MAKE_DIR)/release.mk
