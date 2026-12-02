@@ -10,6 +10,12 @@ bool RuntimeSpectralSurfacePath_ConfigureOutput(RuntimeSpectralSurfacePath *,con
 typedef bool (*RuntimeSpectralPixelConsumer)(const RuntimeSpectralPathProbe *, void *);
 void RuntimeSpectralSurfacePath_SetPixelConsumer(RuntimeSpectralSurfacePath *,
                                                 RuntimeSpectralPixelConsumer, void *);
+bool RuntimeSpectralThermalVolume_ProjectCell(const RuntimeSpectralReactingOptics *,
+    const double fields[4], bool solid, RuntimeSpectralThermalCell *);
+void RuntimeSpectralThermalVolume_CountCell(RuntimeSpectralThermalVolume *,
+    const double fields[4], const RuntimeSpectralThermalCell *);
+bool RuntimeSpectralThermalVolume_ReadAsset(const RuntimeSpectralThermalVolume *,
+    RuntimeSpectralThermalVolume *counts, RuntimeSpectralThermalCell *cells);
 void RuntimeSpectralSurfacePath_Defaults(RuntimeSpectralPencil *);
 RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpectralPencil *,
     const RuntimeScene3D *, int, int, char *, size_t);

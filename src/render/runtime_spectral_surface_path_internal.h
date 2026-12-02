@@ -36,6 +36,12 @@ SpectralComponentWriter *spectral_components_begin(const char *, int, int);
 bool spectral_components_pixel(SpectralComponentWriter *,const RuntimeSpectralPathProbe *);
 bool spectral_components_finish(SpectralComponentWriter *,const char *,bool,RuntimeSpectralSurfacePathReadout *);
 void spectral_components_abort(SpectralComponentWriter *);
+typedef struct {
+    RuntimePlane3D plane;
+    int primitive;
+    double area_m2, burn_area_m2;
+    bool emits;
+} SpectralThermalPlane;
 struct RuntimeSpectralSurfacePath {
     char component_path[4096];
     bool component_overwrite;
@@ -46,10 +52,11 @@ struct RuntimeSpectralSurfacePath {
     const RuntimeScene3D *scene;
     RuntimeSpectralProfile *spectrum;
     int mapping[SPECTRAL_PATH_MATERIALS], source_count, native_source_indices[32];
-    int emission_primitive;
-    RuntimePlane3D emission_plane;
-    double emission_area_m2, growth_burn_area_m2;
-    bool plane_emits, ember_emits;
+    SpectralThermalPlane thermal_planes[SPECTRAL_THERMAL_PLANES];
+    int emitting_plane_count;
+    bool ember_emits;
+    const RuntimeSpectralThermalCell *thermal_cells;
+    RuntimeSpectralThermalCell *owned_thermal_cells;
     Vec3 thermal_light_center;
     double thermal_light_radius;
     double native_normalization;
@@ -63,7 +70,7 @@ typedef struct {
     double transmittance, radiance, collision_t;
     double absorption_per_m, scattering_per_m;
 } SpectralThermalSegment;
-SpectralThermalSegment spectral_thermal_segment(const RuntimeSpectralThermalVolume *,
+SpectralThermalSegment spectral_thermal_segment(const RuntimeSpectralSurfacePath *,
     Ray3D, double distance, double nm, bool emission, double optical_depth);
 typedef struct {
     Vec3 direction;
@@ -74,10 +81,12 @@ void spectral_thermal_prepare_light(RuntimeSpectralSurfacePath *);
 SpectralThermalLight spectral_thermal_sample_light(const RuntimeSpectralSurfacePath *,
     Vec3 at, double nm, PathRandom *);
 bool spectral_path_prepare_sources(RuntimeSpectralSurfacePath *, char *, size_t);
-double spectral_path_thermal_pdf(const RuntimeSpectralSurfacePath *, Vec3, double);
-double spectral_path_thermal_radiance(const RuntimeSpectralSurfacePath *, Vec3, double);
-bool spectral_growth_prepare(RuntimeSpectralSurfacePath *, char *, size_t);
-double spectral_growth_reflectance(const RuntimeSpectralSurfacePath *, Vec3);
+double spectral_path_thermal_pdf(const RuntimeSpectralSurfacePath *, int, Vec3, double);
+double spectral_path_thermal_radiance(const RuntimeSpectralSurfacePath *, int, Vec3, double);
+int spectral_thermal_plane_index(const RuntimeSpectralSurfacePath *, int);
+bool spectral_growth_prepare(SpectralThermalPlane *, const RuntimeSpectralGrowthSurface *,
+                             const RuntimeSpectralSurfaceEmission *, char *, size_t);
+double spectral_growth_reflectance(const RuntimeSpectralGrowthSurface *, Vec3, double, double, double *);
 double spectral_ember_intersection(const RuntimeSpectralSurfacePath *, Ray3D, double);
 double spectral_ember_pdf(const RuntimeSpectralSurfacePath *, Vec3, Vec3, double);
 double spectral_ember_radiance(const RuntimeSpectralSurfacePath *, double);

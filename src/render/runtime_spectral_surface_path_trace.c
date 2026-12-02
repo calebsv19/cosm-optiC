@@ -38,10 +38,11 @@ static bool medium_interval(const RuntimeSpectralSurfacePathConfig *p, Ray3D ray
     return *lo < *hi;
 }
 
-static double transmission(const RuntimeSpectralSurfacePathConfig *p, Ray3D ray,
+static double transmission(const RuntimeSpectralSurfacePath *context, Ray3D ray,
                            double distance, double sigma_t) {
+    const RuntimeSpectralSurfacePathConfig *p = &context->profile->surface_path;
     if (p->thermal_volume.id[0])
-        return spectral_thermal_segment(&p->thermal_volume,ray,distance,0,false,INFINITY).transmittance;
+        return spectral_thermal_segment(context,ray,distance,0,false,INFINITY).transmittance;
     double a, b;
     return p->medium && medium_interval(p, ray, distance, &a, &b)
         ? exp(-sigma_t * (b - a)) : 1;
@@ -249,7 +250,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             /* Camera and delta edges own directly viewed volume emission.
              * Non-delta edges are reserved for explicit angular light sampling. */
             double flight=volume->scatters ? -log1p(-spectral_path_random(rng)) : INFINITY;
-            SpectralThermalSegment segment=spectral_thermal_segment(volume,ray,distance,nm,
+            SpectralThermalSegment segment=spectral_thermal_segment(context,ray,distance,nm,
                 event==0 || delta_tail,flight);
             if (segment.radiance>0) {
                 double value=beta*segment.radiance;
@@ -377,7 +378,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             if(visible) {
                 double f=spectral_volume_phase(phase_g,vec3_dot(ray.direction,light.direction));
                 double q=spectral_volume_direction_pdf(phase_g,ray.direction,light.direction,&proposal);
-                double tr=transmission(p,RuntimeRay3D_Make(position,light.direction),light.distance,sigma_t);
+                double tr=transmission(context,RuntimeRay3D_Make(position,light.direction),light.distance,sigma_t);
                 double weight=light.delta ? 1 : mis_weight(light.pdf,q);
                 double value=beta*tr*f/light.pdf*weight*light.weight;
                 nee_value=value;
@@ -446,10 +447,11 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             const char *id=scene->primitives[hit.primitiveIndex].source.objectId;
             Vec3 normal=HitInfo3D_BoundaryNormal(&hit),view=vec3_scale(ray.direction,-1);
             bool front=vec3_dot(normal,view)>0;
-            if (front && hit.primitiveIndex==context->emission_primitive && context->plane_emits) {
-                double pdf=spectral_path_thermal_pdf(context,ray.direction,hit.t);
+            int thermal = spectral_thermal_plane_index(context, hit.primitiveIndex);
+            if (front && thermal >= 0 && context->thermal_planes[thermal].emits) {
+                double pdf=spectral_path_thermal_pdf(context,thermal,ray.direction,hit.t);
                 double weight=event==0 || delta_tail ? 1 : mis_weight(previous_pdf,pdf);
-                double radiance=spectral_path_thermal_radiance(context,hit.position,nm);
+                double radiance=spectral_path_thermal_radiance(context,thermal,hit.position,nm);
                 double value=beta*radiance*weight;
                 spectral_nonscattered_add(&signal,value,previous_depth,volume_events,after_diffuse,gr,gt);
                 add_signal(&signal,value,previous_depth,volume_events);
@@ -528,7 +530,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             if(visible) {
                 spectral_surface_pdf_audit(context,stats,position,&light,volume_events);
                 double pdf=0,fcos=spectral_path_material_eval(&material,&hit,view,light.direction,&pdf);
-                double tr=transmission(p,RuntimeRay3D_Make(position,light.direction),light.distance,sigma_t);
+                double tr=transmission(context,RuntimeRay3D_Make(position,light.direction),light.distance,sigma_t);
                 double weight=depth+1==p->max_depth || light.delta ? 1 : mis_weight(light.pdf,pdf);
                 double value=beta*tr*fcos/light.pdf*weight*light.weight;
                 spectral_nonscattered_add(&signal,value,depth,volume_events,true,gr,gt);

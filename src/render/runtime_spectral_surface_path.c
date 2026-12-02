@@ -219,9 +219,31 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
     state->profile=profile;state->scene=scene;
     if(!supported(profile,scene,state->mapping,&state->glass_primitive,diag,size)) {free(state);return NULL;}
     if(!spectral_path_prepare_sources(state,diag,size)) {free(state);return NULL;}
+    const RuntimeSpectralThermalVolume *grid = &p->thermal_volume;
+    state->thermal_cells = grid->cells;
+    if (grid->asset_path[0]) {
+        size_t count = (size_t)grid->dimensions[0] * grid->dimensions[1] * grid->dimensions[2];
+        state->owned_thermal_cells = malloc(count * sizeof(*state->owned_thermal_cells));
+        if (!state->owned_thermal_cells ||
+            !RuntimeSpectralThermalVolume_ReadAsset(grid, NULL, state->owned_thermal_cells)) {
+            snprintf(diag, size, "surface_path_v1: thermal grid asset allocation or verification failed");
+            RuntimeSpectralSurfacePath_Free(state);
+            return NULL;
+        }
+        state->thermal_cells = state->owned_thermal_cells;
+    }
     spectral_thermal_prepare_light(state);
-    state->spectrum=RuntimeSpectral_Prepare(p->knots,p->knot_count,p->lines,p->line_count);
-    if(!state->spectrum) {snprintf(diag,size,"surface_path_v1: invalid spectrum or unrepresentable CDF mass");free(state);return NULL;}
+    const RuntimeSpectralReactingOptics *reacting = &p->thermal_volume.reacting_optics;
+    if (reacting->visible_gas_cells) {
+        const RuntimeSpectralCurve *band = &reacting->visible_gas_spectrum;
+        RuntimeSpectralKnot proposal[SPECTRAL_MAP_KNOTS];
+        for (int i = 0; i < band->count; ++i)
+            proposal[i] = (RuntimeSpectralKnot){band->points[i][0], 1 + 100 * band->points[i][1]};
+        state->spectrum = RuntimeSpectral_Prepare(proposal, band->count, NULL, 0);
+    } else {
+        state->spectrum = RuntimeSpectral_Prepare(p->knots, p->knot_count, p->lines, p->line_count);
+    }
+    if(!state->spectrum) {snprintf(diag,size,"surface_path_v1: invalid spectrum or unrepresentable CDF mass");RuntimeSpectralSurfacePath_Free(state);return NULL;}
     if (!setup_caustics(state,diag,size)) {RuntimeSpectralSurfacePath_Free(state);return NULL;}
     for(int i=380;i<780;++i)state->native_normalization+=RuntimeSpectral_CIE1931(i+.5).y;
     return state;
@@ -230,9 +252,11 @@ void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *st
     const RuntimeScene3D *scene,RuntimeSpectralReadout *out) {
     RuntimeSpectralSurfacePathReadout *s=&out->surface_path;
     s->source_count=state->profile->surface_path.native_sources?state->source_count:1;
-    s->surface_emission_area_m2=state->emission_area_m2;
-    s->growth_burn_area_m2=state->growth_burn_area_m2;
-    s->thermal_sources=state->plane_emits + state->ember_emits +
+    for (int i = 0; i < state->profile->surface_path.thermal_plane_count; ++i) {
+        s->surface_emission_area_m2[i] = state->thermal_planes[i].area_m2;
+        s->growth_burn_area_m2[i] = state->thermal_planes[i].burn_area_m2;
+    }
+    s->thermal_sources=state->emitting_plane_count + state->ember_emits +
         (state->profile->surface_path.thermal_volume.emitting_cells>0);
     for(int i=0;i<s->source_count;++i) {
         const RuntimeLightSource3D *source=state->profile->surface_path.native_sources?
@@ -248,6 +272,7 @@ void RuntimeSpectralSurfacePath_Free(RuntimeSpectralSurfacePath *state) {
         if (state->photon_profile)
             RuntimeSpectralVolume_Free(state->photon_profile->active_volume);
         free(state->photon_profile);
+        free(state->owned_thermal_cells);
         RuntimeSpectral_Free(state->spectrum);free(state);
     }
 }
@@ -295,7 +320,8 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
             unsigned long long hits_before=out->surface_path.source_hit,volume_before=out->surface_path.volume_events;
             PathSignal signal=spectral_path_trace(state,ray,draw.nm,draw.measure,&rng,&out->surface_path,traced?&out->surface_path:NULL);
             if(signal.failed) {snprintf(diag,size,"surface_path_v1: invalid material or dielectric crossing at pixel(%d,%d), sample %d",x,y,sample);ok=false;break;}
-            double weight=RuntimeSpectral_Value(state->spectrum,draw.nm,draw.measure)/draw.probability;
+            double spectrum = p->native_sources ? 1 : RuntimeSpectral_Value(state->spectrum, draw.nm, draw.measure);
+            double weight = spectrum / draw.probability;
             if(traced && out->surface_path.trace_count) {
                 RuntimeSpectralPathEvent *first=&out->surface_path.trace[0];
                 first->wavelength_pdf=draw.probability;first->wavelength_weight=weight;first->wavelength_is_line=draw.measure==SPECTRAL_LINE;

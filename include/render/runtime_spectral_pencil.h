@@ -135,7 +135,7 @@ typedef struct {
     char object_id[64];
     double temperature_k, emissivity;
 } RuntimeSpectralSurfaceEmission;
-enum { SPECTRAL_GROWTH_GRID_SIDE = 33 };
+enum { SPECTRAL_GROWTH_GRID_SIDE = 33, SPECTRAL_THERMAL_PLANES = 2 };
 typedef struct {
     int64_t time_us;
     char checkpoint_sha256[65];
@@ -144,10 +144,19 @@ typedef struct {
     double fuel, burn, char_fraction, ash, temperature_k;
 } RuntimeSpectralGrowthNode;
 typedef struct {
+    bool enabled, residue_palette;
+    Vec3 warm_rgb, char_rgb, ash_rgb;
+    double heating_start_k, heating_full_k;
+    double fuel_reflectance_scale, char_reflectance_scale, ash_reflectance_scale;
+    double ash_emission_scale;
+} RuntimeSpectralGrowthMaterialResponse;
+typedef struct {
     int width, height;
+    bool bilinear, solid_model_temperature;
     Vec3 origin_m;
     double cell_size_m;
     RuntimeSpectralAcceptedSource source;
+    RuntimeSpectralGrowthMaterialResponse material_response;
     RuntimeSpectralGrowthNode nodes[SPECTRAL_GROWTH_GRID_SIDE * SPECTRAL_GROWTH_GRID_SIDE];
 } RuntimeSpectralGrowthSurface;
 typedef struct {
@@ -157,17 +166,36 @@ typedef struct {
     RuntimeSpectralAcceptedSource source;
     bool airborne, landed, authored_temperature;
 } RuntimeSpectralEmber;
-enum { SPECTRAL_THERMAL_VOLUME_SIDE = 16, SPECTRAL_THERMAL_VOLUME_CELLS = 4096 };
+enum {
+    SPECTRAL_THERMAL_VOLUME_SIDE = 32,
+    SPECTRAL_THERMAL_VOLUME_ASSET_SIDE = 64,
+    SPECTRAL_THERMAL_VOLUME_ASSET_ROW_BYTES = 20,
+    SPECTRAL_THERMAL_VOLUME_CELLS = SPECTRAL_THERMAL_VOLUME_SIDE *
+        SPECTRAL_THERMAL_VOLUME_SIDE * SPECTRAL_THERMAL_VOLUME_SIDE
+};
 typedef struct {
     float absorption_per_m, scattering_per_m, emission_per_m, temperature_k;
+    float visible_gas_w_m3_sr;
 } RuntimeSpectralThermalCell;
+typedef struct {
+    bool enabled;
+    double reaction_emission_m2_per_w, soot_mass_absorption_m2_per_kg;
+    double smoke_mass_extinction_m2_per_kg, smoke_single_scatter_albedo;
+    double visible_gas_fraction;
+    RuntimeSpectralCurve visible_gas_spectrum; /* Normalized density per nm. */
+    char visible_gas_spectrum_id[64];
+    unsigned reaction_cells, hot_soot_cells, smoke_cells, visible_gas_cells;
+} RuntimeSpectralReactingOptics;
 typedef struct {
     char id[64];
     Vec3 lower, upper;
     int dimensions[3];
     double g;
     unsigned masked_cells, emitting_cells;
-    bool scatters;
+    bool scatters, interpolate_cells;
+    RuntimeSpectralAcceptedSource source;
+    RuntimeSpectralReactingOptics reacting_optics;
+    char asset_path[4096], asset_sha256[65];
     RuntimeSpectralThermalCell cells[SPECTRAL_THERMAL_VOLUME_CELLS];
 } RuntimeSpectralThermalVolume;
 typedef struct {
@@ -185,8 +213,9 @@ typedef struct {
     RuntimeSpectralLine lines[16];
     RuntimeSpectralKnot knots[32];
     RuntimeSpectralPathMaterial materials[SPECTRAL_PATH_MATERIALS];
-    RuntimeSpectralSurfaceEmission emission;
-    RuntimeSpectralGrowthSurface growth;
+    int thermal_plane_count;
+    RuntimeSpectralSurfaceEmission emission[SPECTRAL_THERMAL_PLANES];
+    RuntimeSpectralGrowthSurface growth[SPECTRAL_THERMAL_PLANES];
     RuntimeSpectralEmber ember;
     RuntimeSpectralThermalVolume thermal_volume;
     RuntimeSpectralPathProbeConfig probes[SPECTRAL_PATH_PROBES];
@@ -251,7 +280,9 @@ typedef struct {
     unsigned long long glass_reflections, glass_transmissions, glass_tir, replaced_source_hits;
     unsigned long long replaced_volume_source_hits;
     unsigned long long first_interface_splits;
-    double caustic_radius_m, surface_emission_area_m2, growth_burn_area_m2;
+    double caustic_radius_m;
+    double surface_emission_area_m2[SPECTRAL_THERMAL_PLANES];
+    double growth_burn_area_m2[SPECTRAL_THERMAL_PLANES];
     int thermal_sources;
     unsigned long long thermal_surface_hits;
     unsigned long long thermal_volume_segments, thermal_volume_scattering;

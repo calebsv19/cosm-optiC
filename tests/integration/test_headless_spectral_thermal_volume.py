@@ -3,12 +3,16 @@
 
 import argparse
 import copy
+import hashlib
 import json
 import math
 from pathlib import Path
+import struct
+import subprocess
 
 from test_headless_spectral_thermal_snapshots import bench, camera, ember, profile, run, save_profile
 from test_headless_spectral_thermal_surface import max_relative_error, probe, xyz_reference
+from test_headless_spectral_surface_path import cie
 
 
 def box(lower, upper, cells, dimensions=(1, 1, 1), g=0):
@@ -42,6 +46,177 @@ def sum_xyz(a, b):
 
 def scale_xyz(values, factor):
     return [v*factor for v in values]
+
+
+def qualify_reacting_optics(root, cli):
+    root.mkdir(parents=True)
+    view = camera((.02, 0, 0), (1, 0, 0))
+    room = [plane('dark-back', 2)]
+    spectrum = xyz_reference(1800,1)
+    grid = box((.3,-.4,-.4),(1.3,.4,.4),[[2e5,.001,.002,1800,False]])
+    keys = ('reaction_emission_m2_per_w', 'soot_mass_absorption_m2_per_kg',
+            'smoke_mass_extinction_m2_per_kg')
+    for name, scales, extinction, emitting in (
+        ('reaction', (2e-6,0.,0.), 0., .4),
+        ('soot', (0.,300.,0.), .3, .3),
+        ('smoke-attenuates', (2e-6,0.,200.), .4, .4),
+        ('combined', (2e-6,300.,200.), .7, .7),
+    ):
+        grid['reacting_optics_v1']=dict(zip(keys,scales,strict=True), smoke_single_scatter_albedo=0)
+        actual, report = render(root,cli,f'visible-reacting-{name}',view,room,grid)
+        assert max_relative_error(actual,scale_xyz(spectrum,emitting*factor(extinction,1)))<.002
+        info=report['thermal_volume']['reacting_optics_v1']
+        assert all(info[k]==1 for k in ('reaction_cells','hot_soot_cells','smoke_cells'))
+        assert [info[k] for k in keys]==list(scales)
+
+    grid['reacting_optics_v1'].update(smoke_single_scatter_albedo=.5)
+    smooth=copy.deepcopy(grid)
+    smooth['sampling']='cell_centered_trilinear'
+    result,report=render(root,cli,'visible-reacting-scattering',view,room,smooth)
+    equivalent=box((.3,-.4,-.4),(1.3,.4,.4),[[.5,.2,.7,1800,False]])
+    equivalent['sampling']='cell_centered_trilinear'
+    raw,_=render(root,cli,'visible-reacting-legacy-equivalent',view,room,equivalent)
+    assert result==raw
+    assert report['thermal_volume']['scattering_enabled']
+
+    for mutation in ('solid', 'nonfinite-scale', 'coefficient-overflow'):
+        invalid=copy.deepcopy(grid)
+        if mutation=='solid':
+            invalid['cells'][0][-1]=True
+        elif mutation=='nonfinite-scale':
+            invalid['reacting_optics_v1'][keys[1]]='NaN'
+        else:
+            invalid['cells'][0][0]=1e9
+            invalid['reacting_optics_v1'][keys[0]]=.001
+        options=profile(room,thermal_volume_v1=invalid)
+        run(root,cli,f'refuse-reacting-{mutation}',view,save_profile(bench.scene_root(room),options),
+            valid=False,render=False)
+    print('PASS separated reaction, hot-soot and smoke mapping, native transport parity and admission')
+
+
+def gas_profile(fraction=.002):
+    return dict(reaction_emission_m2_per_w=0, soot_mass_absorption_m2_per_kg=0,
+                smoke_mass_extinction_m2_per_kg=0, smoke_single_scatter_albedo=0,
+                visible_gas_emission_v1=dict(visible_fraction=fraction, spectrum_id='authored-CH-control',
+                    relative_spectrum=[[380, 0], [429, 0], [431, 1], [433, 0], [780, 0]]))
+
+
+def qualify_visible_gas(root, cli):
+    root.mkdir(parents=True)
+    view = camera((.02, 0, 0), (1, 0, 0))
+    room = [plane('dark-back', 2)]
+    grid = box((.3, -.4, -.4), (1.3, .4, .4), [[2e5, 0, .002, 300, False]])
+    grid['reacting_optics_v1'] = gas_profile()
+    # Independent triangular-band quadrature in radiometric spectral measure.
+    band_xyz = [math.fsum(cie(nm)[i] * (1-abs(nm-431)/2) * .001 / 2
+                 for nm in (429 + (j+.5)*.001 for j in range(4000))) for i in range(3)]
+    emission = 2e5 * .002 / (4 * math.pi)
+    for mode in ('constant', 'trilinear'):
+        grid['sampling'] = 'cell_centered_' + mode
+        actual, report = render(root, cli, f'visible-band-{mode}', view, room, grid)
+        assert max_relative_error(actual, scale_xyz(band_xyz, emission)) < .004, actual
+        assert report['thermal_volume']['reacting_optics_v1']['visible_gas_emission_v1']['emitting_cells'] == 1
+        assert report['sources'][-1]['id'] == 'flame'
+
+    grid['reacting_optics_v1']['smoke_mass_extinction_m2_per_kg'] = 200
+    attenuated, _ = render(root, cli, 'visible-band-under-smoke', view, room, grid)
+    assert max_relative_error(attenuated, scale_xyz(band_xyz, emission*factor(.4, 1))) < .004
+    grid['reacting_optics_v1'] = gas_profile(0)
+    off, _ = render(root, cli, 'visible-band-zero', view, room, grid)
+    grid['reacting_optics_v1'].pop('visible_gas_emission_v1')
+    old, _ = render(root, cli, 'visible-band-omitted', view, room, grid)
+    assert off == old == [0, 0, 0]
+    grid['reacting_optics_v1']['soot_mass_absorption_m2_per_kg'] = 400
+    grid['cells'] = [[2e5, .002, 0, 1800, False]]
+    old, _ = render(root, cli, 'visible-band-omitted-hot-soot', view, room, grid)
+    grid['reacting_optics_v1']['visible_gas_emission_v1'] = gas_profile(0)['visible_gas_emission_v1']
+    off, _ = render(root, cli, 'visible-band-disabled-hot-soot', view, room, grid)
+    assert off == old and old[1] > 0
+
+    grid = box((.8, -.22, -.16), (1.2, .22, .16), [[2e5, 0, 0, 300, False]])
+    grid['reacting_optics_v1'] = gas_profile()
+    receiver = [plane('receiver', 0, facing=1)]
+    view = camera((.3, 0, 0), (0, 0, 0))
+    lit, report = render(root, cli, 'band-illuminates-receiver', view, receiver, grid)
+    expected = scale_xyz(band_xyz, emission * volume_factor((.8, -.22, -.16), (1.2, .22, .16)))
+    assert max_relative_error(lit, expected) < .09, (lit, expected)
+    assert report['thermal_volume']['light_contributions'] > 0
+    blocked, _ = render(root, cli, 'band-blocked-by-wall', view, [*receiver, plane('wall', .5)], grid)
+    assert blocked == [0, 0, 0]
+    continued, _ = render(root, cli, 'band-diffuse-continuation', view, receiver, grid, depth=2)
+    assert continued == lit
+
+    for name, change in (
+        ('empty-band', lambda r: r['visible_gas_emission_v1'].update(relative_spectrum=[[380, 0], [780, 0]])),
+        ('double-reaction-model', lambda r: r.update(reaction_emission_m2_per_w=.0001)),
+        ('over-unity-fraction', lambda r: r['visible_gas_emission_v1'].update(visible_fraction=1.01)),
+    ):
+        invalid = copy.deepcopy(grid)
+        change(invalid['reacting_optics_v1'])
+        options = profile(receiver, thermal_volume_v1=invalid)
+        run(root, cli, name, view, save_profile(bench.scene_root(receiver), options), valid=False, render=False)
+    print('PASS visible gas slab, spectrum, smoke attenuation, receiver, shadow, off parity and admission')
+
+
+def qualify_asset(root, cli):
+    root.mkdir(parents=True)
+    view = camera((.02, 0, 0), (1, 0, 0))
+    objects = [plane('dark-back', 2)]
+    row = (2e5, 0, 0, 300, 0)
+    encoded = struct.pack('<ffffI', *row)
+    grid = box((.3, -.4, -.4), (1.3, .4, .4), [[*row[:4], False]])
+    grid['reacting_optics_v1'] = gas_profile()
+    reference, _ = render(root, cli, 'visible-asset-inline', view, objects, grid)
+    grid.pop('cells')
+    grid['dimensions'] = [48, 2, 2]
+    payload = encoded * math.prod(grid['dimensions'])
+    descriptor = dict(path='fields.bin', sha256=hashlib.sha256(payload).hexdigest(),
+                      encoding='f32le_fields_u32le_mask_v1')
+    grid['cells_asset_v1'] = descriptor
+
+    def attempt(name, obj, data, *, valid=False):
+        d = root / name
+        d.mkdir()
+        (d / 'config').symlink_to(bench.REPO / 'config', target_is_directory=True)
+        (d / 'fields.bin').write_bytes(data)
+        options = profile(objects, thermal_volume_v1=obj)
+        options['surface_path_v1']['max_depth'] = 1
+        options['surface_path_v1']['materials'][0]['reflectance'] = [[380, 0], [780, 0]]
+        scene = save_profile(bench.scene_root(objects), options)
+        # The saved spruce route also applies authored scene tables before
+        # rendering. Exercise that nested import with the spectral profile.
+        scene['extensions']['ray_tracing']['authoring'] = {'object_materials': []}
+        (d / 'scene.json').write_text(json.dumps(scene))
+        q = dict(view, scene={'runtime_scene_path': 'scene.json'}, output={'root': 'output', 'overwrite': False})
+        (d / 'request.json').write_text(json.dumps(q))
+        for operation in (('preflight', 'render') if valid else ('preflight',)):
+            result = subprocess.run([str(cli), '--request', 'request.json', '--' + operation,
+                '--summary', operation + '.json', '--summary-file-only'], cwd=d, capture_output=True, timeout=90)
+            assert (result.returncode == 0) == valid, (name, operation, result.stdout, result.stderr)
+        if not valid:
+            assert not (d / 'output').exists()
+            return
+        for filename in ('preflight.json', 'render.json'):
+            report = json.loads((d / filename).read_text())
+            volume = report['spectral_transport']['thermal_volume']
+            assert volume['cells_asset_sha256'] == descriptor['sha256']
+            assert volume['cells_asset_bytes'] == len(payload)
+            assert volume['dimensions'] == [48, 2, 2]
+        assert max_relative_error(probe(report), reference) < 1e-10
+
+    attempt('sealed-grid', grid, payload, valid=True)
+    attempt('changed-bytes', grid, payload[:-8] + struct.pack('<fI', 301, 0))
+    attempt('truncated-grid', grid, payload[:-1])
+    attempt('trailing-byte', grid, payload + b'\x00')
+    attempt('bad-mask', grid | {'cells_asset_v1': descriptor | {'sha256':
+        hashlib.sha256(payload[:-4] + struct.pack('<I', 2)).hexdigest()}}, payload[:-4] + struct.pack('<I', 2))
+    nonfinite = payload[:-8] + struct.pack('<fI', math.nan, 0)
+    attempt('nonfinite-cell', grid | {'cells_asset_v1': descriptor | {'sha256':
+        hashlib.sha256(nonfinite).hexdigest()}}, nonfinite)
+    attempt('escaping-path', grid | {'cells_asset_v1': descriptor | {'path': '../sealed-grid/fields.bin'}}, payload)
+    attempt('oversized-axis', grid | {'dimensions': [65, 1, 1]}, payload)
+    attempt('dual-storage', grid | {'cells': []}, payload)
+    print('PASS digest-bound 48-cell grid, inline radiometric parity, bounded admission and corrupt input refusal')
 
 
 def qualify_slab(root, cli):
@@ -89,13 +264,39 @@ def qualify_slab(root, cli):
     blocked,_=render(root,cli,'visible-wall-blocks-all',view,[plane('front',.23),*room],volume)
     assert blocked==[0,0,0]
 
+    smooth = copy.deepcopy(volume)
+    smooth['sampling']='cell_centered_trilinear'
+    smoothed, smooth_report = render(root,cli,'visible-smooth-uniform',view,room,smooth)
+    assert max_relative_error(smoothed,actual)<1e-13
+    assert smooth_report['thermal_volume']['sampling']=='cell_centered_trilinear'
+    smooth['cells'] = [[0,0,.3,1800,False],[0,0,.7,1500,False]]
+    smooth['dimensions'] = [2,1,1]
+    interpolated, _ = render(root,cli,'visible-smooth-spectral-transfer',view,room,smooth)
+    wanted = sum_xyz(scale_xyz(spectrum,.15),scale_xyz(xyz_reference(1500,1),.35))
+    assert max_relative_error(interpolated,wanted)<.002
+
+    stripe = box((.3,-.5,-.4),(1.3,.5,.4),[[0,0,0,300,False],[0,0,1,1800,False]],(1,2,1))
+    stripe['sampling']='cell_centered_trilinear'
+    near = camera((.02,-.1,0),(1,-.1,0))
+    far = camera((.02,.1,0),(1,.1,0))
+    low,_ = render(root,cli,'visible-smooth-low',near,room,stripe)
+    high,_ = render(root,cli,'visible-smooth-high',far,room,stripe)
+    assert max_relative_error(low,scale_xyz(spectrum,.3))<.002
+    assert max_relative_error(high,scale_xyz(spectrum,.7))<.002
+    assert max_relative_error(sum_xyz(low,high),spectrum)<.002
+    stripe['cells'][0][-1]=True
+    dark,_ = render(root,cli,'visible-smooth-solid',near,room,stripe)
+    full,_ = render(root,cli,'visible-smooth-solid-boundary',far,room,stripe)
+    assert dark==[0,0,0]
+    assert max_relative_error(full,spectrum)<.002
+
     (root/'slab-measurements.json').write_text(json.dumps(dict(
         uniform_xyz=actual,uniform_reference_xyz=expected,refinement_xyz=tiled,
         zero_extinction_xyz=thin,layered_xyz=layers,layered_reference_xyz=layer_reference,
         reverse_xyz=reverse,reverse_reference_xyz=reversed_reference,
         masked_xyz=result,clipped_xyz=clipped,blocked_xyz=blocked,
     ),indent=2)+'\n')
-    print('PASS camera slab, two-layer/reversed transfer, zero extinction, refinement, mask, and wall clipping')
+    print('PASS camera slab, two-layer/reversed transfer, zero extinction, refinement, trilinear conservation, mask and wall clipping')
 
 
 def smoke_fixture(scattering=50):
@@ -147,12 +348,29 @@ def qualify_smoke(root,cli):
     assert max_relative_error(visible_ember,expected)<.002
     assert readout['termination']['source_hit']==8192
 
+    smooth_absorber = copy.deepcopy(absorbing)
+    smooth_absorber.update(sampling='cell_centered_trilinear', dimensions=[2,1,1],
+                           cells=[[20,0,0,300,False],[100,0,0,300,False]])
+    smooth_transmitted,_=render(root,cli,'visible-ember-through-smooth-medium',view,
+                                [plane('back',.025)],smooth_absorber,ember_sphere_v1=through)
+    assert max_relative_error(smooth_transmitted,visible_ember)<1e-13
+
+    smooth_smoke=copy.deepcopy(grid)
+    smooth_smoke.update(sampling='cell_centered_trilinear',dimensions=[2,1,1],
+                        cells=[[5,20,0,300,False],[5,80,0,300,False]])
+    lit_smoke,smooth_report=render(root,cli,'visible-smooth-smoke-ember',view,[wall],
+                                  smooth_smoke,ember_sphere_v1=sphere)
+    blocked_smoke,_=render(root,cli,'visible-smooth-smoke-blocked',view,[wall,barrier],
+                           smooth_smoke,ember_sphere_v1=sphere)
+    assert lit_smoke[1]>0 and smooth_report['thermal_volume']['scattering_events']>0
+    assert blocked_smoke==[0,0,0]
+
     (root/'smoke-measurements.json').write_text(json.dumps(dict(
         surface_xyz=surface,ember_xyz=particle,both_xyz=both,ember_blocked_xyz=occluded,
         lower_scattering_xyz=light_smoke,absorbing_only_xyz=dark,
         transmitted_ember_xyz=visible_ember,transmitted_ember_reference_xyz=expected,
     ),indent=2)+'\n')
-    print('PASS surface and ember light nonemissive smoke, wall occlusion, density response, and visible ember attenuation')
+    print('PASS surface and ember light nonemissive smoke, wall occlusion, density response, and constant/trilinear ember attenuation')
 
 
 def volume_factor(lower,upper):
@@ -208,7 +426,23 @@ def qualify_flame(root,cli):
     shadow,_=render(root,cli,'visible-flame-smoke-shadow',along,[wall,barrier],turns)
     assert shadow==[0,0,0]
 
+    retained=copy.deepcopy(grid)
+    retained.update(temperature_provenance='physics_sim',source_time_us=1320000,
+                    checkpoint_sha256='ab'*32)
+    accepted, report=render(root,cli,'accepted-reacting-volume',view,objects,retained)
+    assert accepted == light
+    assert report['thermal_volume']['temperature_provenance']=='physics_sim'
+    assert report['thermal_volume']['source_time_us']==1320000
+    assert report['thermal_volume']['checkpoint_sha256']=='ab'*32
+    assert report['sources'][-1]['provenance']=='physics_sim'
+    assert report['sources'][-1]['checkpoint_sha256']=='ab'*32
+
     for name, mutate in (
+        ('unbound-physics-temperature',lambda v:v.update(temperature_provenance='physics_sim')),
+        ('authored-with-source-time',lambda v:v.update(source_time_us=1320000)),
+        ('invalid-physics-digest',lambda v:v.update(temperature_provenance='physics_sim',
+            source_time_us=1320000,checkpoint_sha256='not-a-digest')),
+        ('unsupported-sampling',lambda v:v.update(sampling='arbitrary')),
         ('number-mask',lambda v:v['cells'][0].__setitem__(4,0)),
         ('masked-emission',lambda v:v['cells'][0].__setitem__(4,True)),
         ('missing-temperature-provenance',lambda v:v.pop('temperature_provenance')),
@@ -233,7 +467,7 @@ if __name__=='__main__':
     args=argparse.ArgumentParser(description=__doc__)
     args.add_argument('--cli',type=Path,required=True)
     args.add_argument('--output',type=Path,required=True)
-    args.add_argument('--stage',choices=('slab','smoke','flame','all'),default='all')
+    args.add_argument('--stage',choices=('slab','smoke','flame','reacting','visible-gas','asset','all'),default='all')
     q=args.parse_args()
     if q.stage in ('slab','all'):
         qualify_slab(q.output.resolve()/'slab',q.cli.resolve())
@@ -241,3 +475,9 @@ if __name__=='__main__':
         qualify_smoke(q.output.resolve()/'smoke',q.cli.resolve())
     if q.stage in ('flame','all'):
         qualify_flame(q.output.resolve()/'flame',q.cli.resolve())
+    if q.stage in ('reacting','all'):
+        qualify_reacting_optics(q.output.resolve()/'reacting',q.cli.resolve())
+    if q.stage in ('visible-gas','all'):
+        qualify_visible_gas(q.output.resolve()/'visible-gas',q.cli.resolve())
+    if q.stage in ('asset','all'):
+        qualify_asset(q.output.resolve()/'asset',q.cli.resolve())

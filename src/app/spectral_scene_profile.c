@@ -385,7 +385,7 @@ static bool parse_diffuse(json_object *s, int64_t pixels, bool mixed, RuntimeSpe
 
 bool RuntimeSpectralProfile_ParseFilm(json_object *s,const char *dir,int width,int height,RuntimeSpectralPencil *out) {
     if (json_object_object_get_ex(s, "surface_path_v1", NULL))
-        return surface_path_parse(s, width,
+        return surface_path_parse(s, dir, width,
                                   height, out);
     if (!s) return true; /* Ordinary V3 resolves its saved/default profile during frame preparation. */
     bool mixed = json_object_object_get_ex(s, "surface_map", NULL);
@@ -439,7 +439,7 @@ bool RuntimeSpectralProfile_ParseFilm(json_object *s,const char *dir,int width,i
 
 bool RuntimeSpectralProfile_Parse(json_object *s, const char *dir, RuntimeSpectralPencil *out) {
     if (json_object_object_get_ex(s,"surface_path_v1",NULL))
-        return surface_path_parse(s,0,0,out);
+        return surface_path_parse(s,dir,0,0,out);
     if (ONLY(s,"quality_profile")) {
         const char *quality=NULL;
         if (!RayTracingJsonGetString(s,"quality_profile",&quality)) return false;

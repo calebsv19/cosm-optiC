@@ -94,7 +94,7 @@ static bool surface_caustics_parse(json_object *q, RuntimeSpectralPencil *out) {
 #include "spectral_thermal_snapshot_profile.h"
 #include "spectral_thermal_volume_profile.h"
 
-static bool surface_path_parse(json_object *s, int width, int height,
+static bool surface_path_parse(json_object *s, const char *dir, int width, int height,
                                RuntimeSpectralPencil *out) {
     RuntimeSpectralSurfacePathConfig *p = &out->surface_path;
     json_object *q = json_object_object_get(s, "surface_path_v1");
@@ -113,7 +113,7 @@ static bool surface_path_parse(json_object *s, int width, int height,
         strcmp(json_object_get_string(quality), "surface_path_v1") ||
         json_object_get_string_len(quality) != (int)sizeof("surface_path_v1") - 1)) return false;
     if (!ONLY(s, "surface_path_v1", "exposure", "display_transform", "quality_profile") ||
-        !ONLY(q, "samples", "max_depth", "seed", "light", "materials", "probes", "medium", "output_component", "path_trace", "caustics", "linear_components", "camera_sampler", "sample_audit", "medium_sampling", "continuation_roulette", "volume_direction_sampling", "camera_lens", "surface_emission_v1", "growth_surface_v1", "ember_sphere_v1", "thermal_volume_v1") ||
+        !ONLY(q, "samples", "max_depth", "seed", "light", "materials", "probes", "medium", "output_component", "path_trace", "caustics", "linear_components", "camera_sampler", "sample_audit", "medium_sampling", "continuation_roulette", "volume_direction_sampling", "camera_lens", "surface_emission_v1", "growth_surface_v1", "growth_surfaces_v1", "ember_sphere_v1", "thermal_volume_v1") ||
         !surface_lens_parse(q, p) ||
         !surface_volume_direction_choice(q,p) ||
         !surface_sampling_choice(q,"continuation_roulette","throughput","fog_survival",&p->fog_survival) ||
@@ -284,7 +284,7 @@ static bool surface_path_parse(json_object *s, int width, int height,
     if (!surface_caustics_parse(q, out) || (p->output_component >= 4 && !out->glass_id[0]) ||
         (p->output_component == 6 && !p->medium)) return false;
     if (!surface_thermal_parse(q, p, out->glass_id[0] != 0) ||
-        !thermal_volume_parse(q, p, out->glass_id[0] != 0)) return false;
+        !thermal_volume_parse(q, dir, p, out->glass_id[0] != 0)) return false;
     p->enabled = true;
     return true;
 }

@@ -131,27 +131,43 @@ static json_object *quality_json(const RuntimeSpectralPencil *profile) {
 fail:json_object_put(o);return NULL;
 }
 static json_object *thermal_source_json(const RuntimeSpectralSurfacePathConfig *p,
-                                        const RuntimeSpectralSurfacePathReadout *r) {
-    const RuntimeSpectralSurfaceEmission *emission=&p->emission;
-    const RuntimeSpectralGrowthSurface *grid=&p->growth;
+                                        const RuntimeSpectralSurfacePathReadout *r, int index) {
+    const RuntimeSpectralSurfaceEmission *emission=&p->emission[index];
+    const RuntimeSpectralGrowthSurface *grid=&p->growth[index];
     json_object *o=json_object_new_object();if(!o)return NULL;
     S(o,"id",emission->object_id);
     S(o,"representation",grid->width?"growth_grid_thermal_surface":"gray_diffuse_thermal_surface");
-    S(o,"provenance",grid->width?"authored_optical":"authored_uniform");
+    S(o,"provenance",grid->width?(grid->solid_model_temperature?"thermal_solid_model":"authored_optical"):"authored_uniform");
     S(o,"spectral_radiance_units","W m^-2 sr^-1 nm^-1");
     S(o,"sidedness","front");
     if (grid->width) {
         I(o,"width",grid->width);I(o,"height",grid->height);
         ADD(o,"origin_m",spectral_json_vec(grid->origin_m));N(o,"cell_size_m",grid->cell_size_m);
-        S(o,"sampling","node_centered_clipped_dual_area");
+        S(o,"sampling",grid->bilinear?"node_centered_bilinear":"node_centered_clipped_dual_area");
         I(o,"source_time_us",grid->source.time_us);S(o,"checkpoint_sha256",grid->source.checkpoint_sha256);
-        N(o,"burn_area_m2",r->growth_burn_area_m2);
+        N(o,"burn_area_m2",r->growth_burn_area_m2[index]);
+        const RuntimeSpectralGrowthMaterialResponse *response=&grid->material_response;
+        if (response->enabled) {
+            S(o,"material_response","material_response_v1");
+            N(o,"fuel_reflectance_scale",response->fuel_reflectance_scale);
+            N(o,"char_reflectance_scale",response->char_reflectance_scale);
+            N(o,"ash_reflectance_scale",response->ash_reflectance_scale);
+            N(o,"ash_emission_scale",response->ash_emission_scale);
+            if (response->residue_palette) {
+                S(o,"residue_palette","residue_palette_v1");
+                ADD(o,"warm_rgb",spectral_json_vec(response->warm_rgb));
+                ADD(o,"char_rgb",spectral_json_vec(response->char_rgb));
+                ADD(o,"ash_rgb",spectral_json_vec(response->ash_rgb));
+                N(o,"heating_start_k",response->heating_start_k);
+                N(o,"heating_full_k",response->heating_full_k);
+            }
+        }
     } else {
         N(o,"temperature_k",emission->temperature_k);
     }
     N(o,"emissivity",emission->emissivity);
-    N(o,"area_m2",r->surface_emission_area_m2);
-    B(o,"sampled",emission->emissivity>0 && (!grid->width || r->growth_burn_area_m2>0));
+    N(o,"area_m2",r->surface_emission_area_m2[index]);
+    B(o,"sampled",emission->emissivity>0 && (!grid->width || r->growth_burn_area_m2[index]>0));
     return o;
 fail:json_object_put(o);return NULL;
 }
@@ -168,6 +184,19 @@ static json_object *ember_source_json(const RuntimeSpectralEmber *ember) {
     return o;
 fail:json_object_put(o);return NULL;
 }
+static json_object *thermal_volume_source_json(const RuntimeSpectralThermalVolume *grid) {
+    json_object *o=json_object_new_object();if(!o)return NULL;
+    S(o,"id",grid->id);
+    S(o,"representation","emissive_grid_angular_integral");
+    S(o,"provenance",grid->source.checkpoint_sha256[0]?"physics_sim":"authored_optical");
+    if (grid->source.checkpoint_sha256[0]) {
+        I(o,"source_time_us",grid->source.time_us);
+        S(o,"checkpoint_sha256",grid->source.checkpoint_sha256);
+    }
+    return o;
+fail:json_object_put(o);return NULL;
+}
+
 static json_object *sources_json(const RuntimeSpectralPencil *profile,const RuntimeScene3D *scene,const RuntimeSpectralReadout *readout) {
     json_object *a=json_object_new_array();if(!a)return NULL;
     int count=profile->surface_path.native_sources ? (scene?RuntimeLightSet3D_EnabledCount(&scene->lightSet):readout?readout->surface_path.source_count:0):1;
@@ -183,10 +212,9 @@ static json_object *sources_json(const RuntimeSpectralPencil *profile,const Runt
                   !spectral_json_add(o,"native_kind",json_object_new_int(kind)))) ||
            json_object_array_add(a,o)!=0) {json_object_put(o);goto fail;}
     }
-    const RuntimeSpectralSurfaceEmission *emission=&profile->surface_path.emission;
-    if (emission->object_id[0]) {
+    for (int i = 0; i < profile->surface_path.thermal_plane_count; ++i) {
         if (!readout) goto fail;
-        json_object *o=thermal_source_json(&profile->surface_path,&readout->surface_path);
+        json_object *o=thermal_source_json(&profile->surface_path,&readout->surface_path,i);
         if (!o || json_object_array_add(a,o)!=0) {if(o)json_object_put(o);goto fail;}
     }
     if (profile->surface_path.ember.id[0]) {
@@ -195,11 +223,8 @@ static json_object *sources_json(const RuntimeSpectralPencil *profile,const Runt
     }
     const RuntimeSpectralThermalVolume *grid=&profile->surface_path.thermal_volume;
     if (grid->emitting_cells) {
-        json_object *o=json_object_new_object();
-        if (!o || !spectral_json_add(o,"id",json_object_new_string(grid->id)) ||
-            !spectral_json_add(o,"representation",json_object_new_string("emissive_grid_angular_integral")) ||
-            !spectral_json_add(o,"provenance",json_object_new_string("authored_optical")) ||
-            json_object_array_add(a,o)!=0) {if(o)json_object_put(o);goto fail;}
+        json_object *o=thermal_volume_source_json(grid);
+        if (!o || json_object_array_add(a,o)!=0) {if(o)json_object_put(o);goto fail;}
     }
     return a;
 fail:json_object_put(a);return NULL;
@@ -353,7 +378,7 @@ json_object *RuntimeSpectralSurfacePath_JSON(const RuntimeSpectralPencil *p,cons
     S(o,"estimator",mapped?(c->medium?"camera_path_MIS_and_disjoint_surface_volume_caustics":
       "camera_path_MIS_and_disjoint_surface_caustics"):
       c->thermal_volume.id[0]?"thermal_grid_segment_and_angular_light_sampling":
-      (c->emission.object_id[0] || c->ember.id[0])?"native_incident_NEE_and_thermal_surface_MIS":
+      (c->thermal_plane_count || c->ember.id[0])?"native_incident_NEE_and_thermal_surface_MIS":
       c->native_sources?"native_incident_NEE_and_camera_continuation":"camera_path_light_BSDF_MIS");
     B(o,"ordinary_indirect",c->max_depth>1);B(o,"elastic_wavelengths",true);B(o,"photon_maps_used",mapped);
     if (glass) ADD(o,"smooth_glass",RuntimeSpectralSurfacePath_GlassReadoutJSON(p,readout));
@@ -371,18 +396,48 @@ json_object *RuntimeSpectralSurfacePath_JSON(const RuntimeSpectralPencil *p,cons
         ADD(o,"scattering_orders",orders_json(&readout->surface_path));
         ADD(o,"linear_components",export_json(p,&readout->surface_path));
         ADD(o,"termination",termination_json(&readout->surface_path));
-        if(c->emission.object_id[0]) I(o,"thermal_surface_hit_events",readout->surface_path.thermal_surface_hits);
+        if(c->thermal_plane_count) I(o,"thermal_surface_hit_events",readout->surface_path.thermal_surface_hits);
         if (c->thermal_volume.id[0]) {
             const RuntimeSpectralThermalVolume *grid=&c->thermal_volume;
             const RuntimeSpectralSurfacePathReadout *r=&readout->surface_path;
             json_object *volume=json_object_new_object();
             ADD(o,"thermal_volume",volume);
-            S(volume,"id",grid->id);S(volume,"temperature_provenance","authored_optical");
+            S(volume,"id",grid->id);
+            S(volume,"temperature_provenance",grid->source.checkpoint_sha256[0]?"physics_sim":"authored_optical");
+            if (grid->source.checkpoint_sha256[0]) {
+                I(volume,"source_time_us",grid->source.time_us);
+                S(volume,"checkpoint_sha256",grid->source.checkpoint_sha256);
+            }
             ADD(volume,"bounds_min_m",spectral_json_vec(grid->lower));
             ADD(volume,"bounds_max_m",spectral_json_vec(grid->upper));
             ADD(volume,"dimensions",spectral_json_vec(vec3(grid->dimensions[0],grid->dimensions[1],grid->dimensions[2])));
+            S(volume,"sampling",grid->interpolate_cells?"cell_centered_trilinear":"cell_centered_constant");
+            if (grid->asset_sha256[0]) {
+                S(volume,"cells_asset_sha256",grid->asset_sha256);
+                I(volume,"cells_asset_bytes",(size_t)grid->dimensions[0] * grid->dimensions[1] *
+                    grid->dimensions[2] * SPECTRAL_THERMAL_VOLUME_ASSET_ROW_BYTES);
+            }
             I(volume,"masked_cells",grid->masked_cells);I(volume,"emitting_cells",grid->emitting_cells);
             N(volume,"anisotropy",grid->g);B(volume,"scattering_enabled",grid->scatters);
+            const RuntimeSpectralReactingOptics *reacting=&grid->reacting_optics;
+            if (reacting->enabled) {
+                json_object *optics=json_object_new_object();
+                ADD(volume,"reacting_optics_v1",optics);
+                N(optics,"reaction_emission_m2_per_w",reacting->reaction_emission_m2_per_w);
+                N(optics,"soot_mass_absorption_m2_per_kg",reacting->soot_mass_absorption_m2_per_kg);
+                N(optics,"smoke_mass_extinction_m2_per_kg",reacting->smoke_mass_extinction_m2_per_kg);
+                N(optics,"smoke_single_scatter_albedo",reacting->smoke_single_scatter_albedo);
+                I(optics,"reaction_cells",reacting->reaction_cells);
+                I(optics,"hot_soot_cells",reacting->hot_soot_cells);
+                I(optics,"smoke_cells",reacting->smoke_cells);
+                if (reacting->visible_gas_spectrum_id[0]) {
+                    json_object *gas=json_object_new_object();
+                    ADD(optics,"visible_gas_emission_v1",gas);
+                    S(gas,"spectrum_id",reacting->visible_gas_spectrum_id);
+                    N(gas,"visible_fraction",reacting->visible_gas_fraction);
+                    I(gas,"emitting_cells",reacting->visible_gas_cells);
+                }
+            }
             I(volume,"camera_or_delta_emission_events",r->thermal_volume_segments);
             I(volume,"scattering_events",r->thermal_volume_scattering);
             I(volume,"light_samples",r->thermal_volume_light_samples);

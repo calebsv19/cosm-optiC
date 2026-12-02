@@ -27,9 +27,10 @@ bool spectral_path_material(const RuntimeSpectralSurfacePath *context,
         m.ggx.specularF0R=m.ggx.specularF0G=m.ggx.specularF0B=m.rho;
         m.two_sided=material->two_sided;
     }
-    if (p->growth.width && hit->primitiveIndex == context->emission_primitive) {
-        double factor = spectral_growth_reflectance(context, hit->position);
-        m.rho *= factor;
+    int thermal = spectral_thermal_plane_index(context, hit->primitiveIndex);
+    if (thermal >= 0 && p->growth[thermal].width) {
+        double factor;
+        m.rho = spectral_growth_reflectance(&p->growth[thermal], hit->position, nm, m.rho, &factor);
         m.ggx.specularF0R *= factor;
         m.ggx.specularF0G *= factor;
         m.ggx.specularF0B *= factor;

@@ -54,8 +54,68 @@ def check(root, cli, name, cam, scene, options):
     return probe(report), report['spectral_transport']
 
 
+def qualify_layered_surfaces(root, cli):
+    xy = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+    beds = [bench.plane(name, (x, 0, 0), *xy, 1, 1)
+            for name, x in (('bed', 0), ('other-bed', 1))]
+    receive = bench.plane('receiver', (.5, 0, 1), (1, 0, 0), (0, -1, 0), (0, 0, -1), 3, 3)
+    objects = beds + [receive]
+    scene = bench.scene_root(objects)
+    left = grid(2)
+    right = dict(grid(2), object_id='other-bed', origin_m=[.5, -.5, 0],
+                 sampling='node_centered_bilinear', temperature_provenance='thermal_solid_model')
+    right['nodes'] = [[1, 1, 0, 0, 1800], [1, 1, 0, 0, 1400]] * 2
+    multi = profile(objects, growth_surfaces_v1=[left, right])
+    down = camera((1, 0, .4), (1, 0, 0))
+    midpoint, info = check(root, cli, 'two-growth-bilinear-midpoint', down, scene, multi)
+    hot, cool = xyz_reference(1800, .8), xyz_reference(1400, .8)
+    assert max_relative_error(midpoint, [(a + b) / 2 for a, b in zip(hot, cool)]) < .003
+    assert [(s['id'], s['burn_area_m2']) for s in info['sources']] == [('bed', .5), ('other-bed', 1.)]
+    assert info['sources'][1]['sampling'] == 'node_centered_bilinear'
+    assert info['sources'][1]['provenance'] == 'thermal_solid_model'
+
+    up = camera((.5, 0, .6), (.5, 0, 1))
+    jointly, _ = check(root, cli, 'two-growth-lights-receiver', up, scene, multi)
+    contributions = []
+    for i in range(2):
+        only = copy.deepcopy(multi)
+        only['surface_path_v1']['growth_surfaces_v1'][i]['emissivity'] = 0
+        alone, _ = check(root, cli, f'one-growth-lights-receiver-{i}', up, scene, only)
+        assert alone[1] > 0
+        contributions.append(alone)
+    assert max_relative_error(jointly, [sum(v) for v in zip(*contributions)]) < .04
+
+    # An absolute residue spectrum replaces the base diffuse term by coverage.
+    light_scene = copy.deepcopy(scene)
+    light_scene['lights'] = [dict(light_id='key', kind='point', position=bench.v(1, 0, .5),
+                            color=dict(r=1, g=1, b=1), intensity=3, falloff_distance=3, enabled=True)]
+    right['emissivity'] = 0
+    palette = dict(warm_rgb=[.55, .20, .05], char_rgb=[.02]*3, ash_rgb=[.35]*3,
+                   heating_start_k=400, heating_full_k=800)
+    right['material_response_v1'] = dict(fuel_reflectance_scale=1, char_reflectance_scale=.08,
+        ash_reflectance_scale=.4, ash_emission_scale=.15, residue_palette_v1=palette)
+    values = []
+    for name, node in (('cold', [1, 0, 0, 0, 300]), ('warm', [1, 0, 0, 0, 900]),
+                       ('char', [0, 0, 1, 0, 900]), ('ash', [0, 0, 1, 1, 300])):
+        right['nodes'] = [node] * 4
+        value, info = check(root, cli, f'layered-growth-{name}', down, light_scene, multi)
+        values.append(value[1])
+        assert info['sources'][-1]['residue_palette'] == 'residue_palette_v1'
+    cold, warm, char, ash = values
+    assert 0 < char < warm < ash < cold
+
+    palette['heating_full_k'] = 399
+    run(root, cli, 'refuse-growth-inverted-heating', down, save_profile(scene, multi),
+        valid=False, render=False)
+    palette['heating_full_k'] = 800
+    right['object_id'] = left['object_id']
+    run(root, cli, 'refuse-growth-duplicate-object', down, save_profile(scene, multi),
+        valid=False, render=False)
+
+
 def qualify(root, cli):
     root.mkdir(parents=True)
+    qualify_layered_surfaces(root, cli)
     bed = bench.plane('bed', (0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1), 1, 1)
     receiver = bench.plane('receiver', (0, 0, 1), (1, 0, 0), (0, -1, 0), (0, 0, -1), 2, 2)
     objects = [bed, receiver]
@@ -92,6 +152,35 @@ def qualify(root, cli):
     fuel, _ = check(root, cli, 'grid-fuel-reflection', down, light_scene, mirrored)
     assert math.isclose(char[1] / fuel[1], (.55+.45*.4)*(1-.7*.5)*(1-.2*.2), rel_tol=1e-12)
     active['surface_path_v1']['growth_surface_v1']['emissivity'] = .8
+
+    tuned = copy.deepcopy(active)
+    surface = tuned['surface_path_v1']['growth_surface_v1']
+    response = dict(fuel_reflectance_scale=.42, char_reflectance_scale=.10,
+                    ash_reflectance_scale=.97, ash_emission_scale=.12)
+    surface['material_response_v1'] = response
+    mixed, info = check(root, cli, 'grid-material-emission', down, scene, tuned)
+    weight = .8 + .2 * response['ash_emission_scale']
+    assert max_relative_error(mixed, [channel * weight for channel in hot]) < 1e-10
+    assert math.isclose(info['sources'][0]['burn_area_m2'], .25 * weight)
+    assert info['sources'][0]['material_response'] == 'material_response_v1'
+
+    # Equal illumination on pure ash, pure char, and legacy unburned fuel.
+    surface['emissivity'] = 0
+    for node in surface['nodes']:
+        node[2:4] = [1, 0]
+    tuned_char, _ = check(root, cli, 'grid-material-char', down, light_scene, tuned)
+    for node in surface['nodes']:
+        node[3] = 1
+    tuned_ash, _ = check(root, cli, 'grid-material-ash', down, light_scene, tuned)
+    surface['emissivity'] = .8
+    response['ash_emission_scale'] = 0
+    covered, info = check(root, cli, 'grid-material-ash-covers-burn', down, scene, tuned)
+    assert covered == [0, 0, 0] and not info['sources'][0]['sampled']
+    assert math.isclose(tuned_char[1] / fuel[1], .10, rel_tol=1e-12)
+    assert math.isclose(tuned_ash[1] / fuel[1], .97, rel_tol=1e-12)
+    response['char_reflectance_scale'] = 1.01
+    run(root, cli, 'refuse-grid-material-scale', down, save_profile(scene, tuned),
+        valid=False, render=False)
 
     panel = bench.plane('receiver', (0, 0, 0), (0, 1, 0), (0, 0, 1), (1, 0, 0), 2, 2)
     particle_scene = bench.scene_root([panel])
