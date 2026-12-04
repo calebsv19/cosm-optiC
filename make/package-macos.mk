@@ -32,7 +32,16 @@ package-desktop: $(SMOOTH_MESH_RUNTIME_COMPILE_TOOL_BIN)
 	else \
 		echo "warning: no app icon source found at $(PACKAGE_APP_ICON_SRC) or $(PACKAGE_APP_ICONSET_SRC)"; \
 	fi
-	@ffmpeg_src=""; \
+	@if [ "$(TARGET_ARCH)" = "arm64" ] && [ -z "$(PACKAGE_FFMPEG_SRC)" ]; then \
+		set -e; \
+		vendor="third_party/ffmpeg_macos_arm64"; \
+		source_dir="$(PACKAGE_RESOURCES_DIR)/ThirdParty/FFmpeg"; \
+		/usr/bin/install -m 0755 "$$vendor/ffmpeg" "$(PACKAGE_TOOLS_DIR)/ffmpeg"; \
+		mkdir -p "$$source_dir"; \
+		cp -R "$$vendor/corresponding-source/." "$$source_dir/"; \
+		exit 0; \
+	fi; \
+	ffmpeg_src=""; \
 	ffmpeg_archs=""; \
 	if [ -n "$(PACKAGE_FFMPEG_SRC)" ] && [ -x "$(PACKAGE_FFMPEG_SRC)" ]; then \
 		ffmpeg_src="$(PACKAGE_FFMPEG_SRC)"; \
@@ -153,6 +162,9 @@ package-desktop-smoke: package-desktop
 	@test -d "$(PACKAGE_RESOURCES_DIR)/data/runtime/videos" || (echo "Missing runtime videos dir"; exit 1)
 	@if [ "$(PACKAGE_REQUIRE_FFMPEG)" = "1" ]; then \
 		test -x "$(PACKAGE_TOOLS_DIR)/ffmpeg" || (echo "Missing bundled ffmpeg"; exit 1); \
+	fi
+	@if [ "$(PACKAGE_REQUIRE_FFMPEG)" = "1" ] && [ "$(TARGET_ARCH)" = "arm64" ]; then \
+		"$(PACKAGE_TOOLS_DIR)/ffmpeg" -version >/dev/null; \
 	fi
 	@test -f "$(PACKAGE_RESOURCES_DIR)/vk_renderer/shaders/textured.vert.spv" || (echo "Missing bundled vk_renderer shader"; exit 1)
 	@test -f "$(PACKAGE_RESOURCES_DIR)/shaders/textured.vert.spv" || (echo "Missing bundled runtime shader"; exit 1)
