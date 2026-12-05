@@ -68,9 +68,10 @@ bool ray_tracing_sequence_recovery_validate(
     }
     json_object *row = json_object_from_file(sidecar);
     SequenceEvaluation sample;
+    TimelineSample at = {frame,r->recorded_numerator,r->recorded_denominator ? r->recorded_denominator : 1};
     ok = row &&
-         SequenceClockEvaluate(&clock, (TimelineSample){frame, 0, 1},
-                               &sample) == SEQUENCE_OK &&
+         (ParticleRecordingBinding(scene) ? SequenceClockEvaluateHeldSample(&clock, at, &sample) :
+                                            SequenceClockEvaluate(&clock, at, &sample)) == SEQUENCE_OK &&
          ray_tracing_sha256_file(path, image_hash) &&
          text(row, "schema", "ray_sequence_frame_v1") &&
          text(row, "scene_sha256", scene_hash) &&
@@ -99,7 +100,7 @@ bool ray_tracing_sequence_recovery_validate(
       CameraSequenceSample c;
       ok = RuntimeCameraRigDeclaredClock(scene,
                                          r->camera_id[0] ? r->camera_id : NULL,
-                                         (TimelineSample){frame, 0, 1}, &c);
+                                         at, &c);
       if (ok) {
         json_object *camera = json_object_array_get_idx(get(rig, "cameras"),
                                                         c.camera_index),

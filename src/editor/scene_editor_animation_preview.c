@@ -253,8 +253,7 @@ static json_object **current_review(void) {
     return &preview.review;
 }
 
-static bool open_result(void) {
-    const char *path = word(preview.result, preview.kind == PREVIEW_OPTICS ? "image" : "video");
+bool SceneEditorPreviewOpenLocalFile(const char *path) {
     if (path[0] != '/' || strlen(path) >= PATH_MAX) return false;
     static const char hex[] = "0123456789ABCDEF";
     char url[3 * PATH_MAX + 8] = "file://";
@@ -270,6 +269,10 @@ static bool open_result(void) {
     }
     url[at] = 0;
     return SDL_OpenURL(url) == 0;
+}
+
+static bool open_result(void) {
+    return SceneEditorPreviewOpenLocalFile(word(preview.result, preview.kind == PREVIEW_OPTICS ? "image" : "video"));
 }
 
 static void read_helper_error(void) {

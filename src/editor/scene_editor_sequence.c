@@ -1,3 +1,4 @@
+#include "scene_editor_cloud_view.h"
 #include "import/particle_recording.h"
 #include "editor/scene_editor_event_planner.h"
 #include "editor/scene_editor_event_camera.h"
@@ -129,6 +130,7 @@ json_object *SceneEditorSequenceRead(void) {
             : NULL);
     if (ParticleRecordingActive() && r.snapshot.has_sequence)
       json_object_object_add(c,"recorded_sample",ParticleRecordingSample(ParticleRecordingActive(),r.snapshot.sequence.simulation_time));
+    if(ParticleRecordingActive())json_object_object_add(o,"cloud_preview",SceneEditorCloudRead());
     json_object_object_add(o, "clocks", c);
   }
   return o;
@@ -451,7 +453,7 @@ bool SceneEditorSequenceDispatch(const char *name, json_object *params,
     if (section) {
       const char *key = str(params, "section");
       if (strcmp(key, "sequence") && strcmp(key, "camera_rig") &&
-          strcmp(key, "inspection_moves") && strcmp(key, "sequence_volume") && strcmp(key,"event_cameras") && strcmp(key, "clocks")) {
+          strcmp(key, "inspection_moves") && strcmp(key, "sequence_volume") && strcmp(key,"event_cameras") && strcmp(key, "clocks") && strcmp(key,"cloud_preview")) {
         json_object_put(read);
         return false;
       }

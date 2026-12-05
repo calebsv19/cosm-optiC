@@ -258,8 +258,8 @@ RayTracingDeepRenderDesktopRenderUnit_Start(
     RayEvaluatedSceneServiceResult evaluated_scene = {0};
     TimelineSample evaluated_sample = {
         .absolute_frame = desc ? desc->absoluteFrameIndex : 0,
-        .subframe_numerator = 0,
-        .subframe_denominator = 1
+        .subframe_numerator = desc ? desc->subframeNumerator : 0,
+        .subframe_denominator = desc && desc->subframeDenominator ? desc->subframeDenominator : 1
     };
     RuntimeNative3DSamplingContext sampling;
     RuntimeSceneAcceleration3DDiagnostics accel =

@@ -1,3 +1,5 @@
+#include "import/particle_recording.h"
+#include "scene_editor_cloud_view.h"
 #include "scene_editor_animation_preview.h"
 #include "editor/scene_editor_document.h"
 #include "editor/scene_editor_shutter.h"
@@ -329,6 +331,12 @@ bool SceneEditorPreviewPanelEvent(SDL_Event *event) {
         if (SceneEditorPreviewBusy() && i != CANCEL) return true;
         ui.feedback[0] = 0;
         if (i >= STORED_RESULT) storage_action(i);
+        else if (ParticleRecordingActive() && i==PIN) {
+            TimelineSample t;
+            if (SceneEditorCloudPin(ui.feedback,sizeof(ui.feedback)) && SceneEditorTimelineCurrentSample(&t) && !t.subframe_numerator)
+                set_from_playhead(PIN);
+        }
+        else if (ParticleRecordingActive() && i==OPTICS) SceneEditorCloudCheck(ui.feedback,sizeof(ui.feedback));
         else if (i == OPTICS) toggle_optics();
         else if (ui.optics) {
             if (i == TRANSITION) {

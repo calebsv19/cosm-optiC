@@ -37,6 +37,7 @@ typedef struct RayTracingAgentRenderRequest {
     char summary_path[PATH_MAX];
     char progress_path[PATH_MAX];
     int start_frame;
+    uint32_t recorded_numerator, recorded_denominator; /* Optional exact sharp recording sample. */
     int frame_count;
     int width;
     int height;

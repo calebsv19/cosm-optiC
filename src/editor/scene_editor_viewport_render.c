@@ -1,3 +1,4 @@
+#include "scene_editor_cloud_view.h"
 #include "editor/scene_editor_viewport_render.h"
 #include "editor/scene_editor_atmosphere_preview.h"
 
@@ -105,7 +106,9 @@ void SceneEditorViewportRenderDraw(SDL_Renderer* renderer,
         use_clip = true;
     }
 
-    if (use_clip && SceneEditorAtmospherePreviewDraw(renderer,pane_layout.viewport_rect)) {
+    if (use_clip && SceneEditorCloudOwnsViewport(pane_layout.viewport_rect)) {
+        /* The orthographic projection below owns this viewport. */
+    } else if (use_clip && SceneEditorAtmospherePreviewDraw(renderer,pane_layout.viewport_rect)) {
         /* Native scene-camera presentation owns this view. */
     } else if (lane == SCENE_EDITOR_VIEWPORT_RENDER_LANE_PLANAR_2D) {
         scene_editor_viewport_render_active_mode_layer(renderer, current_mode);
@@ -117,6 +120,7 @@ void SceneEditorViewportRenderDraw(SDL_Renderer* renderer,
     }
 
     if (use_clip) {
+        SceneEditorCloudDraw(renderer,pane_layout.viewport_rect);
         if (had_clip) {
             SDL_RenderSetClipRect(renderer, &previous_clip);
         } else {

@@ -117,6 +117,17 @@ static bool agent_render_request_parse_caustic_lens_traversal_profile(
     return true;
 }
 
+static bool parse_recorded_subframe(json_object *fraction, RayTracingAgentRenderRequest *request) {
+    if (!json_object_is_type(fraction, json_type_array) || json_object_array_length(fraction) != 2) return false;
+    json_object *num = json_object_array_get_idx(fraction, 0), *den = json_object_array_get_idx(fraction, 1);
+    if (!json_object_is_type(num, json_type_int) || !json_object_is_type(den, json_type_int)) return false;
+    int64_t a = json_object_get_int64(num), b = json_object_get_int64(den);
+    if (a < 0 || a >= b || b > UINT32_MAX) return false;
+    request->recorded_numerator = (uint32_t)a;
+    request->recorded_denominator = (uint32_t)b;
+    return true;
+}
+
 bool ray_tracing_agent_render_request_load_file(const char *request_path,
                                                 RayTracingAgentRenderRequest *out_request,
                                                 char *out_diagnostics,
@@ -307,6 +318,14 @@ bool ray_tracing_agent_render_request_load_file(const char *request_path,
     }
 
     if (RayTracingJsonGetObject(root, "render", &render)) {
+        json_object *fraction = NULL;
+        if (json_object_object_get_ex(render, "recorded_subframe", &fraction) &&
+            !parse_recorded_subframe(fraction, &request)) {
+            agent_render_request_set_diagf(out_diagnostics, out_diagnostics_size,
+                "recorded_subframe needs [numerator, denominator] in the range [0,1)");
+            json_object_put(root);
+            return false;
+        }
         if (RayTracingJsonGetInt(render, "start_frame", &int_value)) request.start_frame = int_value;
         if (RayTracingJsonGetInt(render, "frame_count", &int_value)) request.frame_count = int_value;
         if (RayTracingJsonGetInt(render, "width", &int_value)) request.width = int_value;

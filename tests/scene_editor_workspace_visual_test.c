@@ -483,6 +483,7 @@ static void verify_viewport_gestures(SceneEditor *editor) {verify_viewport_gestu
 #include "app/evaluated_scene_service.h"
 #include "scene_editor_scene_lifecycle_acceptance.h"
 #include "scene_editor_particle_recording_acceptance.h"
+#include "scene_editor_cloud_view_acceptance.h"
 #include "scene_editor_l5_input_acceptance.h"
 #include "scene_editor_l5_closeout_acceptance.h"
 #include "scene_editor_cross_save_as_acceptance.h"
@@ -528,6 +529,10 @@ int main(int argc, char** argv) {
      * only after the actual native window has settled and painted. */
     for(int i=0;i<3;i++) {SDL_Delay(40);SDL_PumpEvents();SceneEditorSessionRuntimeRender(&editor);}
     assert(SceneEditorDocumentIsOpen());
+    if (argc==4 && (!strcmp(argv[3],"--cloud-view") || !strcmp(argv[3],"--cloud-fraction"))) {
+        cloud_acceptance(&editor,!strcmp(argv[3],"--cloud-fraction"));
+        DestroySceneEditor(&editor);TTF_Quit();SDL_Quit();return 0;
+    }
     if (argc>=4 && !strcmp(argv[3],"--particle-recording")) {
         particle_recording_acceptance(&editor,argc==5?argv[4]:NULL);
         DestroySceneEditor(&editor);TTF_Quit();SDL_Quit();return 0;

@@ -17,6 +17,7 @@ bool SceneEditorPreviewPanelEvent(SDL_Event *event);
 bool SceneEditorPreviewPanelControl(const char *name, SDL_Rect *out);
 bool SceneEditorPreviewPanelDraft(void);
 bool SceneEditorPreviewPanelOpen(void);
+bool SceneEditorPreviewOpenLocalFile(const char *path);
 void SceneEditorPreviewPanelClose(void);
 void SceneEditorPreviewPanelReleaseFocus(void);
 

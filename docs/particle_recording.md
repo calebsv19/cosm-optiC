@@ -18,8 +18,27 @@ Ordinary inspection resolves the latest recorded time at or before the mapped si
 
 The importer reads `particle_sim_density_grid_replay_v1` and its sealed per-frame handoffs. It supports the producer’s fixed-population, fixed-material, metric VF3D density profile. It checks file and checkpoint identities, sample ordering and timestamps, grid dimensions and spacing, probe IDs and positions, and integrated represented count. V3 uses the relative number-density field and the optical coefficients supplied at its reference concentration. The producer’s smoothing width, native grid spacing, and the renderer’s integration settings retain their respective meanings.
 
-Save the full shot directory, including `source/`. Changed or missing dependencies prevent admission. Keep the original producer replay for independent reimport or export with a different physical reconstruction. The inspection marks in this work order describe recorded states. Spatial probe overlays and the density visualization are the next work order.
+Save the full shot directory, including `source/`. Changed or missing dependencies prevent admission. Keep the original producer replay for independent reimport or export with a different physical reconstruction.
+
+## Inspect the cloud
+
+In the Render workspace, choose **Both** to see the producer’s sampled particle positions on the density grid. Click a marker to inspect its stable ID, velocity, radius and optical multiplicity. A repeat click cycles coincident markers. The selection follows that ID as you scrub. Enable **Trail** to connect its positions over the preceding three recorded intervals. The trail uses the source history even after a backward seek. Marker sizes stay constant on screen. The dust recording contains eight probes, each representing 30,000 physical particles.
+
+**Density** shows the column density summed along the viewing axis. **Probes** shows only the sampled positions. Click **XZ**, **XY** or **YZ** to cycle to the next plane. The axes run right and up, in the order shown. Each grid node occupies the centre of one displayed cell. All samples and planes use the same logarithmic colour scale. The dark end is zero and the bright end is the displayed saturation value in particles per square metre. This display measures the saved field. Use an optical check to see how the shot’s lights illuminate it.
+
+During a scrub, **Visible** identifies the field on screen and **Requested** identifies the recording sample at the playhead. The reader can skip intermediate requests. **Scene view** returns to the ordinary camera and lighting editor. **Cloud view** restores the inspection plane.
+
+## Render a pinned observation
+
+1. Seek to a recording mark and wait for the visible and requested times to agree.
+2. Choose **Pin playhead**. The pin keeps the exact authored frame and subframe. You can move the playhead before rendering.
+3. Choose **Optical check** to render a single sharp Disney V3 frame at the frame panel’s dimensions with the shot’s saved transport settings. **Open still** opens the verified image. Editing the shot requires a fresh pin.
+4. Inspect the job under `.optic-renders/` beside the shot. Its `recorded_observation` records the native step, replay, field, population and phase identities, camera pose and spectral sources.
+
+For a matching native headless still, use the same saved scene, dimensions and V3 profile. For example, at 24 fps, `"start_frame": 2, "recorded_subframe": [2, 5]` lands at exactly 0.1 seconds. The numerator must be nonnegative and less than the positive denominator. This option is supported for one recorded frame and one temporal sample. The output frame retains the integer frame number. Use separate output directories for different subframes of that frame.
 
 ## Verify a recording
 
 Run `python3 -B tests/integration/test_particle_recording_import.py /path/to/replay.json` against the three-second ParticleSim dust recording to exercise sparse import and failed-import cleanup. The native workspace acceptance runner also provides `--particle-recording` for File import, timeline marks, Hold, Undo and fresh-process reopening. Set `OPTIC_PARTICLE_RENDER_PROOF=1` during the reopen check to render frame 30. Supplying `OPTIC_PARTICLE_REFERENCE_BMP` checks its bytes against the producer’s retained one-second frame.
+
+The native workspace runner accepts `--cloud-view` for spatial selection, three full-window captures, two projection controls, scrub measurements and two pinned optical checks. Run it in a writable test directory on a copy of the three-second shot. Compare its captured projection pixels with the source through `python3 -B tests/integration/check_particle_cloud_view.py <shot>/source <capture-directory>`. Use `--cloud-fraction` with a 24 fps import of the same recording to check the 0.1 s pin.

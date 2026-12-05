@@ -1,3 +1,4 @@
+#include "scene_editor_cloud_view.h"
 #include "editor/scene_editor_shared_ui.h"
 #include "scene_editor_rigid_panel.h"
 #include "scene_editor_animation_preview.h"
@@ -125,6 +126,7 @@ void SceneEditorSessionRuntimeHandleEvent(SceneEditor* editor, SDL_Event* event)
         if(close_requested) SceneEditorRenderShutdown(); /* Continue through the ordinary unsaved-scene close flow. */
         else return;
     }
+    if (SceneEditorCloudEvent(event)) return;
     scene_timeline_sync_tool_selection(editor);
     if(SceneEditorAtmosphereViewportEvent(event,editor->window)) return;
     if(SceneEditorAtmosphereInspectorEvent(event)) return;

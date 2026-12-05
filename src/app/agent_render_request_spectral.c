@@ -13,7 +13,7 @@ bool agent_render_request_parse_spectral(json_object *root, const char *dir, Run
         (progress && !ONLY(progress, "summary_path", "progress_path")) ||
         (inspection && !ONLY(inspection, "camera_position", "camera_look_at", "camera_zoom")) ||
         !ONLY(r, "integrator_3d", "width", "height", "temporal_frames", "denoise_enabled",
-              "use_tiled_renderer", "frame_count", "start_frame"))
+              "use_tiled_renderer", "frame_count", "start_frame", "recorded_subframe"))
         return false;
 
     /* The common RGB parser accepts partial vectors and coerces dimensions.

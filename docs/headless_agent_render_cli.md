@@ -21,6 +21,8 @@ scheduling, denoise and checkpoint/resume require a different route. Detached
 submission rejects spectral requests before creating a job. Worker protocol v1
 reserves optional capability bit 7 for spectral transport.
 
+For an imported ParticleSim recording, a sharp V3 still can specify an exact fractional presentation frame with `render.recorded_subframe`. At 24 fps, `"start_frame": 2, "recorded_subframe": [2, 5]` selects 0.1 s. Use the same saved shot and image dimensions as the desktop optical check. [Recorded observations and the cloud inspector](particle_recording.md#render-a-pinned-observation)
+
 The scene snapshot and worker export tools can prepare an ordinary V3 still
 with a saved `surface_path_v1` profile and raw linear components. They
 preserve the selected camera and use the same pinned dependency manifest as

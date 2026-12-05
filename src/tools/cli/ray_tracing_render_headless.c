@@ -1,3 +1,4 @@
+#include "import/particle_recording.h"
 #include "render/runtime_spectral_transport.h"
 #include "tools/ray_tracing_headless_spectral.h"
 #include "tools/ray_tracing_headless_shutter.h"
@@ -176,8 +177,8 @@ static int run_preflight(const RayTracingAgentRenderRequest *request,
     RayEvaluatedSceneServiceResult evaluated_scene = {0};
     TimelineSample evaluated_sample = {
         .absolute_frame = request ? request->start_frame : 0,
-        .subframe_numerator = 0,
-        .subframe_denominator = 1
+        .subframe_numerator = request ? request->recorded_numerator : 0,
+        .subframe_denominator = request && request->recorded_denominator ? request->recorded_denominator : 1
     };
     RayTracingHeadlessPreflight preflight = {0};
     struct timespec preflight_started_at = {0};
@@ -275,7 +276,7 @@ static int run_preflight(const RayTracingAgentRenderRequest *request,
     runtime_scene_motion_bridge_get_last_summary(&preflight.object_motion_summary);
     preflight.light_timeline_sampled =
         RuntimeSceneLightTimelineInspectLast(
-            (TimelineSample){request->start_frame, 0u, 1u},
+            evaluated_sample,
             &preflight.light_timeline_sample) == TIMELINE_STATUS_OK;
     preflight.runtime_scene_apply_ms = ray_tracing_elapsed_ms_since(&stage_started_at);
     ray_tracing_runtime_mesh_assets_timing_snapshot(&preflight.mesh_asset_timing_stats);
@@ -283,7 +284,7 @@ static int run_preflight(const RayTracingAgentRenderRequest *request,
     bool scene_validated = runtime_scene_bridge_preflight_file(
         request->runtime_scene_path, &preflight.scene_summary);
     preflight.runtime_scene_preflight_ms = ray_tracing_elapsed_ms_since(&stage_started_at);
-    if (!preflight.scene_applied) {
+    if (!preflight.scene_applied || (request->recorded_denominator && !ParticleRecordingActive())) {
         snprintf(preflight.diagnostics,
                  sizeof(preflight.diagnostics),
                  "failed to apply runtime scene%s%s",
@@ -873,8 +874,8 @@ static int run_render(const RayTracingAgentRenderRequest *request,
         RayEvaluatedSceneServiceResult evaluated_scene = {0};
         TimelineSample evaluated_sample = {
             .absolute_frame = request->start_frame + i,
-            .subframe_numerator = 0,
-            .subframe_denominator = 1
+            .subframe_numerator = request ? request->recorded_numerator : 0,
+            .subframe_denominator = request && request->recorded_denominator ? request->recorded_denominator : 1
         };
         RuntimeNative3DRenderStats stats = {0};
         RayTracingHeadlessCompoundIngestion compound_ingestion;

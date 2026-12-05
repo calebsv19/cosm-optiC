@@ -1,3 +1,5 @@
+#include "import/particle_recording.h"
+#include "scene_editor_cloud_view.h"
 #include "render/runtime_spectral_transport.h"
 #include "render/runtime_spectral_scene_profile.h"
 #include "render/runtime_ray_3d.h"
@@ -52,6 +54,7 @@ static struct {
     bool adaptiveGather;
     unsigned long long scatterEvents;
     char volumeFrameSHA[65];
+    json_object *recording;
     int completed_subpasses,total_subpasses;
     size_t completed_tiles,total_tiles;
 } render;
@@ -190,6 +193,7 @@ static json_object* receipt(void) {
         if(!SceneEditorReceiptJsonAdd(o,"volume_scatter_events",json_object_new_int64(render.scatterEvents)))goto failure;
         if(!SceneEditorReceiptJsonAdd(o,"spectral_volume_frame_sha256",json_object_new_string(render.volumeFrameSHA)))goto failure;
     }
+    if (render.recording && !SceneEditorReceiptJsonAdd(o,"recorded_observation",json_object_get(render.recording))) goto failure;
     if (render.reports_lens &&
         !SceneEditorReceiptJsonAdd(o, "camera_lens", RuntimeSpectralCameraLens_JSON(render.lens))) goto failure;
     if (render.settings.shutter.mode != EDITOR_SHUTTER_OFF &&
@@ -285,7 +289,7 @@ static bool start_shutter(json_object *request, const char *helper, char *messag
     return render.active || refuse(message, size, render.diagnostic);
 }
 
-bool SceneEditorRenderStart(const char* id,const SceneEditorRenderOptions* o,unsigned long long revision,char* message,size_t size) {
+static bool start_frame(const char* id,const SceneEditorRenderOptions* o,unsigned long long revision,const TimelineSample *pin,char* message,size_t size) {
     if(render.receipt_pending && !persist()) return refuse(message,size,"Prior render receipt publication is pending; repair its destination before another render.");
     if(!SceneEditorDocumentIsOpen() || revision!=SceneEditorDocumentRevision() || !valid_id(id) || !SceneEditorRenderOptionsValid(o)) return refuse(message,size,"Invalid render identity/settings or stale scene revision.");
     if(render.active || RayTracingDeepRenderDesktopHost_HasActiveWork()) return refuse(message,size,"A native render already owns the exclusive render context.");
@@ -344,10 +348,11 @@ bool SceneEditorRenderStart(const char* id,const SceneEditorRenderOptions* o,uns
     if(mkdir(root,0700)!=0) return refuse(message,size,"Render ID already exists or output is unavailable; inspect that ID rather than resubmitting.");
     release();
     free(render.focus_depths);
+    if (render.recording) json_object_put(render.recording);
     memset(&render,0,sizeof(render));
     render.settings = *o;
     if (!o->lens_preview) {
-        options = *o;
+        if (!pin) options = *o;
         strcpy(final_id, id);
         strcpy(final_scene, SceneEditorDocumentPath());
     }
@@ -382,6 +387,7 @@ bool SceneEditorRenderStart(const char* id,const SceneEditorRenderOptions* o,uns
     RayTracingDeepRenderSession_Init(&render.session);RayTracingDeepRenderListener_Init(&render.listener);RayTracingDeepRenderDesktopRenderUnit_Init(&render.unit);render.job=RuntimeNative3DAsyncRenderJob_Create();
     RayTracingDeepRenderSessionDesc session={.startFrameIndex=o->frame,.frameCount=1,.initialGeneration=render.generation};
     RayTracingDeepRenderDesktopStartDesc desc={.generation=render.generation,.fixedSampleSequence=o->sample_sequence,.absoluteFrameIndex=o->frame,.frameCount=1,.outputWidth=o->width,.outputHeight=o->height,.outputRoot=root,.frameDirectory=root,.finalFramePath=render.image,.spectralProfile=o->integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL?&profile:NULL};
+    if (pin) { desc.subframeNumerator=pin->subframe_numerator;desc.subframeDenominator=pin->subframe_denominator; }
     const char* reason="Native render allocation/session failed.";
     if(!render.job || !RayTracingDeepRenderSession_Begin(&render.session,&session) || RayTracingDeepRenderDesktopRenderUnit_Start(&render.unit,&render.session,render.job,&desc,&reason)!=RAY_TRACING_DEEP_RENDER_DESKTOP_START_READY) {
         snprintf(render.diagnostic,sizeof(render.diagnostic),"%s",reason);strcpy(render.state,"failed");release();persist();return refuse(message,size,render.diagnostic);
@@ -390,6 +396,11 @@ bool SceneEditorRenderStart(const char* id,const SceneEditorRenderOptions* o,uns
     render.sample_sequence=snapshot->sampling.sampleSequence;
     render.primitive_count=snapshot->preparedPrimitiveCount;render.triangle_count=snapshot->preparedTriangleCount;render.enabled_lights=snapshot->enabledLightCount;render.volume_enabled=snapshot->volumeEnabled;render.volume_attached=snapshot->volumeAttached;
     const RuntimeSpectralFrame *spectral=render.session.frameRequest.preparedFrame.spectralFrame;
+    if (pin) {
+        render.recording=SceneEditorCloudObservation(&render.session.frameRequest.preparedFrame.evaluatedScene);
+        if (!render.recording) { RuntimeNative3DAsyncRenderJob_ShutdownCancelFirst(render.job);release();
+            strcpy(render.state,"failed");persist();return refuse(message,size,"Recorded observation unavailable."); }
+    }
     if (spectral) {
         if (render.reports_lens) render.lens.focus_distance_m = spectral->profile.surface_path.lens_focus_distance_m;
         if(!RuntimeSpectralTransport_Capture(&render.session.frameRequest.preparedFrame,false,&render.transport)) {
@@ -409,6 +420,20 @@ bool SceneEditorRenderStart(const char* id,const SceneEditorRenderOptions* o,uns
             spectral->profile.volume.kind!=SPECTRAL_VOLUME_NONE;
     }
     render.active=true;render.total_subpasses=render.unit.temporalFrames;strcpy(render.state,"rendering");if(!persist()) {RuntimeNative3DAsyncRenderJob_ShutdownCancelFirst(render.job);release();strcpy(render.state,"failed");return refuse(message,size,render.diagnostic);}return true;
+}
+bool SceneEditorRenderStart(const char* id,const SceneEditorRenderOptions* o,unsigned long long revision,char* message,size_t size) {
+    return start_frame(id,o,revision,NULL,message,size);
+}
+bool SceneEditorCloudRender(const char *id, TimelineSample sample, unsigned long long revision,
+                            char *message,size_t size) {
+    if (!ParticleRecordingActive() || !sample.subframe_denominator || sample.subframe_numerator>=sample.subframe_denominator ||
+        sample.absolute_frame<0 || sample.absolute_frame>INT_MAX)
+        return refuse(message,size,"Choose a recorded sample.");
+    SceneEditorRenderOptions current=SceneEditorRenderOptionsGet();
+    SceneEditorRenderOptions o={.width=current.width, .height=current.height,
+        .frame=(int)sample.absolute_frame, .temporal_frames=1,
+        .integrator=RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL};
+    return start_frame(id,&o,revision,&sample,message,size);
 }
 bool SceneEditorRenderCancel(const char* id,char* message,size_t size) {
     if(!render.active || !valid_id(id) || strcmp(id,render.id)) return refuse(message,size,"Only the current active render ID can be canceled.");
@@ -484,6 +509,7 @@ void SceneEditorRenderShutdown(void) {
         (void)RuntimeSpectralTransport_Capture(&render.session.frameRequest.preparedFrame,true,&render.transport);
         render.cancel_requested=true;strcpy(render.state,"canceled");strcpy(render.diagnostic,"Editor session closed; render canceled.");release();persist();}
     else release();
+    if (render.recording) json_object_put(render.recording);render.recording=NULL;
     free(render.focus_depths);
     render.focus_depths = NULL;
 }

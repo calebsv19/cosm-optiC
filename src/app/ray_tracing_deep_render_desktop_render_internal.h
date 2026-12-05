@@ -22,6 +22,7 @@ typedef struct RayTracingDeepRenderDesktopStartDesc {
     uint32_t fixedSampleSequence; /* Zero retains automatic sampling. */
     int localFrameIndex;
     int absoluteFrameIndex;
+    uint32_t subframeNumerator, subframeDenominator;
     int frameCount;
     double frameDurationSeconds;
     double animationTimeSeconds;

@@ -1,3 +1,4 @@
+#include "scene_editor_cloud_view.h"
 #include "editor/scene_editor_shared_ui.h"
 #include "scene_editor_rigid_job.h"
 #include "editor/scene_editor_runtime_scene_persistence.h"
@@ -1078,6 +1079,7 @@ void ResetSceneEditor(SceneEditor* editor) {
 
 
 void DestroySceneEditor(SceneEditor* editor) {
+    SceneEditorCloudShutdown();
     SceneEditorRigidJobShutdown();
     SceneEditorSharedUiReset();
     SceneEditorRenderShutdown();

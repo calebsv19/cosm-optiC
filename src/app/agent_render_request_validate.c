@@ -28,6 +28,12 @@ bool agent_render_request_finalize_loaded(RayTracingAgentRenderRequest* request,
         }
     }
 
+    if (request->recorded_denominator && (request->frame_count != 1 || request->temporal_frames != 1 ||
+        request->integrator_3d != RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL)) {
+        json_object_put(root);
+        agent_render_request_set_diagf(out_diagnostics,out_diagnostics_size,"recorded_subframe requires one sharp V3 still");
+        return false;
+    }
     if (request->start_frame < 0 || request->frame_count <= 0 ||
         request->width <= 0 || request->height <= 0 ||
         request->temporal_frames <= 0) {
