@@ -1635,6 +1635,7 @@ test-headless-spectral-compatibility: $(RAY_TRACING_RENDER_HEADLESS_BIN) $(RAY_T
 .PHONY: test-headless-spectral-volume
 test-headless-spectral-volume: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 	python3 tests/integration/test_headless_spectral_volume.py --cli $(RAY_TRACING_RENDER_HEADLESS_BIN)
+	python3 -B tests/integration/test_direct_single_scatter.py --cli $(RAY_TRACING_RENDER_HEADLESS_BIN)
 
 .PHONY: test-headless-spectral-optics
 test-headless-spectral-optics: $(RAY_TRACING_RENDER_HEADLESS_BIN)

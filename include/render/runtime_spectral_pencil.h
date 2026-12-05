@@ -71,6 +71,7 @@ typedef struct {
     RuntimeSpectralVolumeKind kind;
     bool content_identity; /* Explicit authenticated shutter pins provide path-independent identity. */
     RuntimeSpectralReconstructionMode reconstruction;
+    bool direct_single_scatter;
     bool disable_camera_cache; /* Reference camera traversal/source switch; false preserves exact reuse. */
     double phase_tolerance; /* Relative HG bound; zero requests exact per-ray evaluation. */
     RuntimeSpectralCurve absorption, scattering;
@@ -359,6 +360,7 @@ typedef struct {
     bool reused;
     char volume_digest[65], volume_source_sha[65], volume_frame_sha[65];
     int volume_frame;
+    bool direct_single_scatter;
     double volume_time, volume_dt;
     unsigned long long reconstruction_bytes, reconstruction_peak_bytes;
     unsigned long long reconstruction_nodes, reconstruction_links;

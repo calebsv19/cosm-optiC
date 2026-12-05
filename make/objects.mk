@@ -239,6 +239,7 @@ NATIVE3D_AUDIT_DEPS = \
 	$(BUILD_DIR)/render/runtime_spectral_transport.o \
 	$(BUILD_DIR)/render/runtime_spectral_profile.o \
 	$(BUILD_DIR)/render/runtime_spectral_volume.o \
+	$(BUILD_DIR)/render/runtime_spectral_direct_scatter.o \
 	$(BUILD_DIR)/render/runtime_spectral_volume_field.o \
 	$(BUILD_DIR)/render/runtime_spectral_phase.o \
 	$(BUILD_DIR)/render/runtime_spectral_reconstruction.o \
@@ -728,6 +729,7 @@ TEST_DEPS := \
 	$(BUILD_DIR)/render/runtime_spectral_transport.o \
 	$(BUILD_DIR)/render/runtime_spectral_profile.o \
 	$(BUILD_DIR)/render/runtime_spectral_volume.o \
+	$(BUILD_DIR)/render/runtime_spectral_direct_scatter.o \
 	$(BUILD_DIR)/render/runtime_spectral_volume_field.o \
 	$(BUILD_DIR)/render/runtime_spectral_phase.o \
 	$(BUILD_DIR)/render/runtime_spectral_reconstruction.o \

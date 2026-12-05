@@ -98,9 +98,9 @@ void RayTracingHeadlessSpectralMap_Write(FILE *f, const RuntimeSpectralMapStats 
     if (st->volume_digest[0]) {
         fprintf(
             f,
-            "  \"spectral_volume\":{\"field_sha256\":\"%s\",\"source_sha256\":\"%s\",\"frame_sha256\":\"%s\",\"frame_index\":%d,\"time_s\":%.17g,\"dt_s\":%.17g,\"bands\":[",
+            "  \"spectral_volume\":{\"field_sha256\":\"%s\",\"source_sha256\":\"%s\",\"frame_sha256\":\"%s\",\"frame_index\":%d,\"time_s\":%.17g,\"dt_s\":%.17g,\"direct_single_scatter\":%s,\"bands\":[",
             st->volume_digest, st->volume_source_sha, st->volume_frame_sha, st->volume_frame,
-            st->volume_time, st->volume_dt);
+            st->volume_time, st->volume_dt, st->direct_single_scatter ? "true" : "false");
         for (int b = 0; b < st->band_count; ++b) {
             const RuntimeSpectralBand *r = &st->bands[b];
             fprintf(

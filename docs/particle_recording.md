@@ -48,3 +48,25 @@ The native workspace runner accepts `--cloud-view` for spatial selection, three 
 In the Render workspace, choose **Beam lamp** to see the origin of a recorded collimated beam in metres. The axis buttons move it by 1 cm. Hold Shift for a 10 cm step. The control moves all co-located strata together and preserves their spectra, directions and aperture. The edit participates in Undo, Save and the usual pin invalidation. For a receiver comparison, place a matte plane across the beam, keep the camera and exposure fixed, and compare the same receiver patch with clear air. Use a second camera on the held field to inspect the effect of view direction.
 
 The linear V3 recorded-volume exposure gives separate XYZ values for total radiance, direct light, light scattered onto the receiver and light scattered towards the camera. Compare receiver transmission using the direct Y channel divided by the same pixel in clear air. A false-colour loss image can make small physical changes visible. Keep its scale fixed, label it, and retain the native beauty frame alongside it.
+
+## Render a ParticleSim statistical population
+
+ParticleSim can deposit a weighted trajectory population onto a number-density grid.
+Pair each native density export with the exact checkpoint used to produce it. To
+combine synchronized layers of the same optical material, repeat the layer argument.
+
+```bash
+python3 tools/import_population_density.py \
+  --layer near.density near.psa --layer far.density far.psa \
+  --reference-number-density 476190.476190476 --output overlap.vf3d > overlap.json
+```
+
+The example reference value is in grains per cubic metre. Choose the value at
+which the scene's spectral extinction and scattering coefficients were calculated.
+The VF3D density multiplies those coefficients. Use the same grain size and optical
+material for every layer. The importer checks each checkpoint digest, grid spacing,
+metric axes, sample time, diameter, material density and integrated particle count
+and mass. Supply a fresh output path. The JSON receipt binds the output grid to
+the contributing checkpoints. Point the saved spectral profile at the VF3D and
+its native frame index. This per-frame workflow also supports saved inspection
+requests for independent camera poses.

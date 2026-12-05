@@ -25,6 +25,7 @@ unsigned spectral_volume_bucket(uint64_t cell, int band) {
     return (unsigned)((k ^ (k >> 29)) & (BUCKETS - 1));
 }
 static bool store_point(RuntimeSpectralVolume *v, Vec3 p, Vec3 dir, int band, double watts, bool first) {
+    if (first && v->config.direct_single_scatter) return true;
     if(!spectral_reconstruction_accepting(v))return false;
     if (!v->heads) {
         v->heads = calloc(BUCKETS, sizeof(int));

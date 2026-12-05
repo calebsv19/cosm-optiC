@@ -23,6 +23,9 @@ struct RuntimeSpectralSurfaceMap {
 };
 
 
+void spectral_direct_scatter(const RuntimeSpectralPencil *, const RuntimeSpectralSurfaceMap *,
+                             const RuntimeScene3D *, Ray3D, double, const RuntimeSpectralMapStats *, double *);
+
 size_t spectral_surface_bucket(const RuntimeSpectralSurfaceMap *,int,int,int64_t,int64_t);
 bool spectral_surface_cell(const RuntimePlane3D *,Vec3,double,int64_t *,int64_t *);
 bool spectral_surface_wide_prepare(RuntimeSpectralSurfaceMap *,const RuntimeSpectralPencil *,const RuntimeScene3D *,int *);

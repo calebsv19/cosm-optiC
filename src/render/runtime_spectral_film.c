@@ -3,6 +3,7 @@
 #include "import/runtime_mesh_asset_loader.h"
 #include "render/runtime_spectral_observer.h"
 #include "render/runtime_spectral_volume.h"
+#include "runtime_spectral_surface_map_internal.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -134,6 +135,7 @@ static bool spectral_film_region(const RuntimeSpectralPencil *p, const RuntimeSp
                 double sx = px + ((tap % grid + .5) / grid - .5);
                 double sy = py + ((tap / grid + .5) / grid - .5);
                 Ray3D ray = RuntimeCameraProjector3D_MakePrimaryRay(&frame->projector, sx, sy);
+                double first_scatter[SPECTRAL_MAP_MAX_BANDS];
                 int samples = p->fresnel_camera_samples;
                 if (!samples) samples = p->glass_roughness > 0 ? 16 : 1;
                 for (int j = 0; j < samples; ++j) {
@@ -159,6 +161,15 @@ static bool spectral_film_region(const RuntimeSpectralPencil *p, const RuntimeSp
                             RuntimeSpectralCameraCache_Free(camera_cache, NULL);
                             RuntimeSpectralSkyLighting_Free(sky);
                             return false;
+                        }
+                        if (p->volume.direct_single_scatter) {
+                            if (!b) {
+                                memset(first_scatter, 0, sizeof(first_scatter));
+                                double limit = hit.receiver ? vec3_length(vec3_sub(hit.position, ray.origin)) : INFINITY;
+                                spectral_direct_scatter(p, cached, scene, ray, limit, st, first_scatter);
+                            }
+                            hit.single_scatter += first_scatter[b];
+                            hit.inscattered += first_scatter[b];
                         }
                         /* A direct camera path never samples a rough interface. */
                         if (!b && !hit.interfaces)

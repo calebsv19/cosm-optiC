@@ -310,3 +310,27 @@ VF3D field reproduces the matching homogeneous Mie volume through the
 native headless transport. The Particle Sim recorded-water-spray
 qualification additionally exercises spatially varying number density,
 grid refinement and exact checkpoint replay.
+
+## Direct single scattering for collimated dust lighting
+
+Set `direct_single_scatter` to `true` inside `participating_volume_v1` to integrate
+light scattered once from each finite collimated beam into the camera.
+Use `vf3d_density`, the Mie phase table matching the optical curves, and the
+default box reconstruction for the remaining photon collisions. This option supports
+the surface-map spectral profile with zero angular source radius and deterministic
+spectral bands. Glass and sampled spectral profiles are outside its supported scope.
+
+The camera ray stops at the nearest visible surface. For each illuminated segment,
+V3 integrates trilinear density times the per-band scattering coefficient, phase
+function and irradiance. It applies extinction along the light and camera paths
+and tests the light path for occlusion. The first-scatter radiance is independent
+of photon count and gather-cell width. Four-point quadrature integrates each
+density interval within the beam. The particle size, reference density and
+wavelength range must agree across the field, phase table and optical coefficients.
+
+Photon paths still propagate through every scattering event. Later volume events
+and scattered deposits on receiver surfaces use the existing estimators. The normal
+headless summary reports the selected mode, first and higher-order scattered watts,
+and their separate center-pixel radiances. The linear component film retains its
+first- and multiple-scatter channels. Run `make test-headless-spectral-volume` for
+the analytic slab, light and camera occlusion, forward energy and admission checks.

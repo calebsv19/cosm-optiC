@@ -234,7 +234,7 @@ static bool volume_config(json_object *obj, const char *dir, RuntimeSpectralVolu
         v->kind = SPECTRAL_VOLUME_BOX;
     } else {
         const char *source;
-        if (!ONLY(obj, "kind", "source_path", "frame_index", "sigma_a_per_m", "sigma_s_per_m", "g", "mie_phase_path",
+        if (!ONLY(obj, "kind", "source_path", "frame_index", "sigma_a_per_m", "sigma_s_per_m", "g", "mie_phase_path", "direct_single_scatter",
                   "cell_m", "reconstruction", "phase_tolerance", "camera_spatial_cache", "reconstruction_cell_m", "higher_scatter_support_m", "local_refinement_v1") ||
             !RayTracingJsonGetString(obj, "source_path", &source) || !*source ||
             strlen(source) !=
@@ -249,6 +249,10 @@ static bool volume_config(json_object *obj, const char *dir, RuntimeSpectralVolu
         else
             return false;
     }
+    json_object *direct = NULL;
+    if (json_object_object_get_ex(obj, "direct_single_scatter", &direct) &&
+        !json_object_is_type(direct, json_type_boolean)) return false;
+    v->direct_single_scatter = direct && json_object_get_boolean(direct);
     v->reconstruction = SPECTRAL_RECONSTRUCTION_BOX;
     json_object *mode = json_object_object_get(obj, "reconstruction");
     if (mode) {
@@ -497,10 +501,18 @@ bool RuntimeSpectralProfile_Parse(json_object *s, const char *dir, RuntimeSpectr
             (!out->fresnel_camera_samples ||
              !integer(s, "glass_camera_samples", 1, 64, &out->fresnel_camera_samples)))
             return false;
+        if (json_object_object_get_ex(s, "participating_volume_v1", &volume)) {
+            if (!out->map.enabled || !volume_config(volume, dir, &out->volume)) return false;
+            if (out->volume.direct_single_scatter) {
+                if (!no_glass || out->volume.kind != SPECTRAL_VOLUME_VF3D ||
+                    !out->volume.mie_phase_path[0] || out->volume.reconstruction != SPECTRAL_RECONSTRUCTION_BOX ||
+                    json_object_object_get(s, "sampling")) return false;
+                for (int i = 0; i < out->map.source_count; ++i)
+                    if (out->map.sources[i].angular_radius_rad != 0) return false;
+            }
+        }
         return RuntimeSpectralSampling_Parse(json_object_object_get(s, "sampling"), &out->sampling) &&
-               (!out->map.scattered_support_m || (out->map.scattered_support_m>=out->receiver_radius_m && out->map.scattered_support_m<=64*out->receiver_radius_m)) &&
-               (!json_object_object_get_ex(s, "participating_volume_v1", &volume) ||
-                (volume_config(volume, dir, &out->volume) && out->map.enabled));
+               (!out->map.scattered_support_m || (out->map.scattered_support_m>=out->receiver_radius_m && out->map.scattered_support_m<=64*out->receiver_radius_m));
     }
     json_object *a = json_object_object_get(s, "lines");
     if (!json_object_is_type(a, json_type_array)) return false;
