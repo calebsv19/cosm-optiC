@@ -285,7 +285,8 @@ bool RuntimeSpectralFilm_Region(const RuntimeSpectralPencil *p, const RuntimeSpe
     const RuntimeNative3DPreparedFrame *frame, int x0, int y0, int x1, int y1,
     uint8_t *pixels, float *radiance, int stride, RuntimeSpectralReadout *out, char *diag, size_t size) {
     return spectral_film_region(p, map, frame, x0, y0, x1, y1, pixels, radiance, stride,
-                                out, diag, size, 0, 0, NULL, false, NULL, NULL, NULL);
+                                out, diag, size, 0, 0, NULL,
+                                frame->spectralFrame && frame->spectralFrame->recorded_volume_film, NULL, NULL, NULL);
 }
 bool RuntimeSpectralFilm_ConsumeVolume(const RuntimeSpectralPencil *p,
     const RuntimeSpectralSurfaceMap *map, const RuntimeNative3DPreparedFrame *frame,

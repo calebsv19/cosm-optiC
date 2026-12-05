@@ -13,6 +13,7 @@ NATIVE3D_AUDIT_DEPS = \
 	$(BUILD_DIR)/import/event_camera_retained.o \
 	$(BUILD_DIR)/import/event_camera_authoring.o \
 	$(BUILD_DIR)/import/runtime_inspection.o \
+	$(BUILD_DIR)/import/particle_recording.o \
 	$(BUILD_DIR)/import/runtime_sequence_source.o \
 	$(BUILD_DIR)/import/runtime_inspection_dependencies.o \
 	$(BUILD_DIR)/animation/camera_sequence.o \

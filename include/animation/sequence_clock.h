@@ -70,6 +70,8 @@ SequenceStatus SequenceClockDuration(const SequenceClock *clock, SequenceTime *o
 SequenceStatus SequenceClockEvaluate(const SequenceClock *clock,
                                     TimelineSample sample,
                                     SequenceEvaluation *out);
+/* Preserve continuous mapped time while selecting the preceding integer tick. */
+SequenceStatus SequenceClockEvaluateHeldSample(const SequenceClock *clock, TimelineSample sample, SequenceEvaluation *out);
 SequenceStatus SequenceClockEvaluateChunk(const SequenceClock *clock,
     int64_t chunk_start, uint64_t chunk_offset, uint32_t subframe_numerator,
     uint32_t subframe_denominator, SequenceEvaluation *out);

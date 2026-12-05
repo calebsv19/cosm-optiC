@@ -104,7 +104,7 @@ void SceneEditorWorkspaceProfileSelectMode(SceneEditor* editor, int mode) {
 }
 static int menu_count(void) {
     if (document_menu==3) return SCENE_EDITOR_MESH_DISPLAY_COUNT;
-    if (document_menu==0) return 5;
+    if (document_menu==0) return 6;
     if (document_menu==1) return 2;
     if (document_menu==2) return 8;
     return add_menu ? 4 : SCENE_WORKSPACE_PROFILE_COUNT;
@@ -115,7 +115,7 @@ static SDL_Rect menu_row(const SceneEditorWorkspaceChrome* chrome,int i) {
     return (SDL_Rect){document_menu==3 ? anchor.x+anchor.w-140 : anchor.x,anchor.y+anchor.h+4+i*(anchor.h+4),document_menu==3 ? 140 : 230,anchor.h+4};
 }
 static const char* menu_label(int i) {
-    static const char* file[]={"Save", "Leave editor...", "Open scene...", "Create scene...", "Save As..."};
+    static const char* file[]={"Save", "Leave editor...", "Open scene...", "Create scene...", "Save As...", "Import ParticleSim recording..."};
     static const char* edit[]={"Undo", "Redo"};
     static const char* view[]={"Frame all", "Frame selected", "Expand / restore viewport", "Reset layout",
         "World / Local label", "Toggle snapping", "Light path (Render)", "Light animation (Render)"};
@@ -161,7 +161,7 @@ static void select_menu(SceneEditor* editor,int i) {
         return;
     }
     if(document_menu==3) { SceneEditorMeshPreviewModeSet(i);return; }
-    if(document_menu==0 && i>=2) {SceneEditorSceneDialogOpen(i==2?"open":i==3?"create":"save_as");return;}
+    if(document_menu==0 && i>=2) {SceneEditorSceneDialogOpen(i==2?"open":i==3?"create":i==4?"save_as":"recording");return;}
     SceneEditorChromeAction action={0};
     if(document_menu==0) action.kind=i==0 ? SCENE_EDITOR_CHROME_ACTION_SAVE : SCENE_EDITOR_CHROME_ACTION_BACK_TO_MENU;
     else if(document_menu==1) { SceneEditorTransformPanelHistory(i==1); return; }

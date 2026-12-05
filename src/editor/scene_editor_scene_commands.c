@@ -1,5 +1,7 @@
 #define _XOPEN_SOURCE 700
 #include "scene_editor_animation_preview.h"
+#include "scene_editor_particle_recording.h"
+#include "import/particle_recording.h"
 #include "editor/scene_editor_scene_commands.h"
 #include "editor/scene_editor_save_as_assets.h"
 #include "editor/scene_editor_document.h"
@@ -48,6 +50,17 @@ bool SceneEditorSceneCommand(const char* operation,const char* path,unsigned lon
     if(!SceneEditorDocumentIsOpen() || revision!=SceneEditorDocumentRevision()) return refuse(message,size,"Read the current scene revision before switching.");
     if(SceneEditorCommandInteractionActive() || SceneEditorPreviewBusy()) return refuse(message,size,"Finish or cancel the active editor operation first.");
     bool opening=!strcmp(operation,"open"),creating=!strcmp(operation,"create"),saving=!strcmp(operation,"save_as");
+    if(!strcmp(operation,"recording")) {
+        char imported[PATH_MAX];
+        if(SceneEditorDocumentIsDirty()) return refuse(message,size,"Save the current scene before importing.");
+        if(!SceneEditorParticleImport(path,imported,sizeof(imported),message,size)) return false;
+        char reason[256];
+        if(SceneEditorSceneCommand("open",imported,revision,reason,sizeof(reason))) {
+            snprintf(message,size,"Imported ParticleSim recording.");return true;
+        }
+        snprintf(message,size,"Shot created at %.260s. Open failed: %.180s",imported,reason);
+        return false;
+    }
     if(!opening && !creating && !saving) return refuse(message,size,"Unknown scene lifecycle command.");
     if(!saving && SceneEditorDocumentIsDirty()) return refuse(message,size,"Save the current scene before opening or creating another scene.");
     char target[PATH_MAX],parent[PATH_MAX];
@@ -66,7 +79,15 @@ bool SceneEditorSceneCommand(const char* operation,const char* path,unsigned lon
     bool published=false;
     bool directory_synced=true;
     if(!opening) {
-        const char* bytes=saving?json_object_to_json_string_ext(document_authoring_root(),JSON_C_TO_STRING_PRETTY|JSON_C_TO_STRING_NOSLASHESCAPE):
+        json_object *save_copy=NULL;
+        if(saving && ParticleRecordingBinding(document_authoring_root())) {
+            if(json_object_deep_copy(document_authoring_root(),&save_copy,NULL)!=0) {
+                SceneEditorSaveAsAssetsFinish(asset_stage,false,message,size);
+                SceneEditorAgentControlReleaseReservedPath();return false;
+            }
+            SceneEditorParticleStoreCursor(save_copy);
+        }
+        const char* bytes=saving?json_object_to_json_string_ext(save_copy?save_copy:document_authoring_root(),JSON_C_TO_STRING_PRETTY|JSON_C_TO_STRING_NOSLASHESCAPE):
             "{\"schema_family\":\"codework_scene\",\"schema_variant\":\"scene_runtime_v1\",\"schema_version\":1,\"scene_id\":\"new_scene\",\"space_mode_default\":\"3d\",\"unit_system\":\"meters\",\"world_scale\":1,\"objects\":[],\"lights\":[{\"light_id\":\"main_light\",\"kind\":\"point\",\"position\":{\"x\":1,\"y\":-2,\"z\":3},\"intensity\":7.5,\"radius\":0}],\"extensions\":{\"ray_tracing\":{\"authoring\":{\"camera_path\":{\"mode\":\"BEZIER_CUBIC\",\"points\":[{\"x\":0,\"y\":-4,\"rotation\":3.141592653589793,\"handleLink\":false}]},\"camera_path_depth\":{\"points\":[{\"z\":2,\"lookPitch\":-0.463647609}]}}}}}";
         json_object* seed=NULL;
         if(creating) {
@@ -80,6 +101,7 @@ bool SceneEditorSceneCommand(const char* operation,const char* path,unsigned lon
             bytes=json_object_to_json_string_ext(seed,JSON_C_TO_STRING_PRETTY);
         }
         bool saved=publish(target,bytes,&directory_synced,message,size);if(seed) json_object_put(seed);
+        if(save_copy) json_object_put(save_copy);
         if(!saved) {
             char recovery[512];if(!SceneEditorSaveAsAssetsFinish(asset_stage,false,recovery,sizeof(recovery))) snprintf(message,size,"%s",recovery);
             SceneEditorAgentControlReleaseReservedPath();return false;
@@ -97,7 +119,9 @@ bool SceneEditorSceneCommand(const char* operation,const char* path,unsigned lon
         if(!SceneEditorSaveAsAssetsFinish(asset_stage,false,recovery,sizeof(recovery))) snprintf(message,size,"%s",recovery);
         SceneEditorAgentControlReleaseReservedPath();return false;
     }
-    SceneEditorTimelinePause();SceneEditorTimelineClearSelection();SceneEditorRenderPanelReset();
+    SceneEditorTimelinePause();
+    if(ParticleRecordingBinding(document_authoring_root())) SceneEditorTimelineSeekSample(SceneEditorParticleSavedCursor(document_authoring_root()));
+    SceneEditorTimelineClearSelection();SceneEditorRenderPanelReset();
     if(!SceneEditorSaveAsAssetsFinish(asset_stage,true,message,size)) {
         /* Scene and assets remain valid; retained staging is a cleanup condition,
            never report an unapplied command and invite replay. */

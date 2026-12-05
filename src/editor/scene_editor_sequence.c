@@ -1,3 +1,4 @@
+#include "import/particle_recording.h"
 #include "editor/scene_editor_event_planner.h"
 #include "editor/scene_editor_event_camera.h"
 #include "editor/scene_editor_sequence.h"
@@ -126,6 +127,8 @@ json_object *SceneEditorSequenceRead(void) {
             ? ratio(r.snapshot.camera.inspection_time.numerator,
                     r.snapshot.camera.inspection_time.denominator)
             : NULL);
+    if (ParticleRecordingActive() && r.snapshot.has_sequence)
+      json_object_object_add(c,"recorded_sample",ParticleRecordingSample(ParticleRecordingActive(),r.snapshot.sequence.simulation_time));
     json_object_object_add(o, "clocks", c);
   }
   return o;

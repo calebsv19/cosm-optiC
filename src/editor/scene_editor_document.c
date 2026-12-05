@@ -1,4 +1,6 @@
+#include "import/particle_recording.h"
 #include "scene_editor_animation_preview.h"
+#include "scene_editor_particle_recording.h"
 #include "scene_editor_retained_material_save.h"
 #include "editor/scene_editor_runtime_scene_persistence.h"
 #include "editor/scene_editor_atmosphere_preview.h"
@@ -1082,7 +1084,13 @@ bool SceneEditorDocumentSave(char* diagnostics, size_t diagnostics_size) {
         document_diag(diagnostics, diagnostics_size, "scene changed concurrently; reopen before saving");
         goto done;
     }
-    serialized = document_serialize_root(s_document.root, &serialized_size);
+    json_object *with_cursor=NULL;
+    if(ParticleRecordingBinding(s_document.root)) {
+        if(json_object_deep_copy(s_document.root,&with_cursor,NULL)!=0) goto done;
+        SceneEditorParticleStoreCursor(with_cursor);
+    }
+    serialized = document_serialize_root(with_cursor ? with_cursor : s_document.root, &serialized_size);
+    if(with_cursor) json_object_put(with_cursor);
     if (!serialized) {
         document_diag(diagnostics, diagnostics_size, "failed to serialize runtime scene");
         goto done;
@@ -1127,6 +1135,7 @@ bool SceneEditorDocumentSave(char* diagnostics, size_t diagnostics_size) {
     }
     owns_temp = false;
     s_document.last_save_published = true;
+    SceneEditorParticleStoreCursor(s_document.root);
     free(s_document.baseline_bytes);
     s_document.baseline_bytes = new_baseline;
     new_baseline = NULL;

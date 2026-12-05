@@ -43,7 +43,7 @@ bool RuntimeRigidResultValidateReference(json_object *scene, char *d,
   bool physical = get(get(scene, "extensions"), "rigid_scene") != NULL;
   json_object *r = reference(scene);
   json_object *a=get(get(get(scene,"extensions"),"ray_tracing"),"authoring"),*sequence=NULL;
-  if(a && json_object_object_get_ex(a,"sequence",&sequence) && !r && !get(a,"sequence_volume"))
+  if(a && json_object_object_get_ex(a,"sequence",&sequence) && !r && !get(a,"sequence_volume") && !get(a,"particle_recording"))
     return fail(d,n,"sequence requires an authenticated rigid result");
   if (!physical && !r)
     return true;

@@ -1,3 +1,4 @@
+#include "render/runtime_spectral_film.h"
 #include "render/runtime_native_3d_render_unit.h"
 
 #include <stdlib.h>
@@ -551,6 +552,23 @@ static void runtime_native_3d_render_unit_record_denoise_diagnostics(
         diagnostics->reconstructedRadianceLumaTotal;
 }
 
+/* Match the producer's spectral display after averaging linear tile samples. */
+static bool resolve_recorded_film(const RuntimeNative3DRenderUnit *unit, uint8_t *pixels, int stride) {
+    if (!RuntimeNative3DTemporalAccumulation_ResolveRegionToRadianceBuffer(
+            &unit->accumulation, unit->resolvedRadiance, unit->width, 0, 0, unit->width, unit->height))
+        return false;
+    for (int y = 0; y < unit->height; ++y) {
+        for (int x = 0; x < unit->width; ++x) {
+            const float *rgb = unit->resolvedRadiance +
+                ((size_t)y * unit->width + x) * RUNTIME_NATIVE_3D_RADIANCE_CHANNELS;
+            uint8_t *pixel = pixels + ((size_t)(unit->startY + y) * stride + unit->startX + x) * 4;
+            RuntimeSpectral_DisplayPixelWithTransform(pixel, vec3(rgb[0], rgb[1], rgb[2]),
+                unit->frame->spectralFrame->profile.soft_display);
+        }
+    }
+    return true;
+}
+
 bool RuntimeNative3DRenderUnit_ResolveCurrentToPixelsWithStats(
     const RuntimeNative3DRenderUnit* unit,
     uint8_t* pixel_buffer,
@@ -562,6 +580,8 @@ bool RuntimeNative3DRenderUnit_ResolveCurrentToPixelsWithStats(
         return false;
     }
 
+    if (unit->frame && unit->frame->spectralFrame && unit->frame->spectralFrame->recorded_volume_film)
+        return resolve_recorded_film(unit, pixel_buffer, pixel_width);
     if (!unit->useDenoise) {
         RuntimeNative3DTemporalAccumulation_ResolveToPixelBufferAtOffset(&unit->accumulation,
                                                                          pixel_buffer,

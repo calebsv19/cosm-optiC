@@ -105,8 +105,8 @@ SequenceStatus SequenceClockDuration(const SequenceClock *clock, SequenceTime *o
     return SequenceTimeMultiply((SequenceTime){clock->range.frame_count,1},
                                 seconds_per_frame(clock->rate),out);
 }
-SequenceStatus SequenceClockEvaluate(const SequenceClock *clock,
-    TimelineSample sample, SequenceEvaluation *out) {
+static SequenceStatus evaluate(const SequenceClock *clock,
+    TimelineSample sample, bool allow_fractional_tick, SequenceEvaluation *out) {
     if (!out) return SEQUENCE_INVALID_ARGUMENT;
     TRY(SequenceClockValidate(clock));
     SequenceEvaluation result;
@@ -128,13 +128,19 @@ SequenceStatus SequenceClockEvaluate(const SequenceClock *clock,
     SequenceTime tick;
     TRY(tick_at(clock,result.simulation_time,&tick));
     TRY(in_envelope(clock,tick));
-    if (tick.denominator!=1) return SEQUENCE_UNSUPPORTED_SOURCE_SAMPLE;
+    if (!allow_fractional_tick && tick.denominator!=1) return SEQUENCE_UNSUPPORTED_SOURCE_SAMPLE;
     result.version=SEQUENCE_CLOCK_VERSION;
     result.segment_index=index;
-    result.source_tick=tick.numerator;
+    result.source_tick=tick.numerator/tick.denominator;
     result.source=clock->source;
     *out=result;
     return SEQUENCE_OK;
+}
+SequenceStatus SequenceClockEvaluate(const SequenceClock *clock,TimelineSample sample,SequenceEvaluation *out) {
+    return evaluate(clock,sample,false,out);
+}
+SequenceStatus SequenceClockEvaluateHeldSample(const SequenceClock *clock,TimelineSample sample,SequenceEvaluation *out) {
+    return evaluate(clock,sample,true,out);
 }
 SequenceStatus SequenceClockEvaluateChunk(const SequenceClock *clock,
     int64_t start, uint64_t offset, uint32_t numerator, uint32_t denominator,

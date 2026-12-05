@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
+#include "scene_editor_particle_recording.h"
 static TimelineUI ui;
 bool SceneEditorTimelineInteractionActive(void) {return ui.numeric || ui.dragging || ui.scrubbing || ui.panning || SceneEditorTimelineCurveActive() || SceneEditorTimelineKeyInspectorActive();}
 void SceneEditorTimelineUIFocus(void) {ui.focused=true;}
@@ -22,7 +23,7 @@ void SceneEditorTimelineUIReleaseFocus(void) {
     ui.numeric=0;ui.focused=ui.dragging=ui.scrubbing=ui.panning=ui.menu=false;
     SceneEditorTimelineCurveCancel();
 }
-void SceneEditorTimelineUIReset(void) {SceneEditorTimelineUIReleaseFocus();memset(&ui,0,sizeof(ui));}
+void SceneEditorTimelineUIReset(void) {SceneEditorParticleTrackReset();SceneEditorTimelineUIReleaseFocus();memset(&ui,0,sizeof(ui));}
 static bool collapsed(const char* target) {
     for(size_t i=0;i<ui.collapsed_count;++i) if(!strcmp(target,ui.collapsed[i])) return true;
     return false;
@@ -31,6 +32,7 @@ static void prepare(const SceneEditorPaneLayout* pane,const TimelineDocument* do
     if(memcmp(&ui.layout.panel,&pane->timeline_rect,sizeof(SDL_Rect))) SceneEditorTimelineUIReleaseFocus();
     ui.layout=SceneEditorTimelineLayout(pane->timeline_rect);ui.row_count=0;
     if(!doc) return;
+    SceneEditorParticleTrackLayout(&ui.layout);
     if(!ui.view.valid) TimelineViewFit(&ui.view,doc->range);
     SceneEditorTimelineKeySelection keys;
     if(SceneEditorTimelineSelectionRead(&keys)) {
@@ -164,6 +166,7 @@ bool SceneEditorTimelineUIEvent(SDL_Event* e,const SceneEditorPaneLayout* pane,c
         if(!hit(l->panel,x,y)) {SceneEditorTimelineUIReleaseFocus();return false;}
         ui.focused=true;ui.feedback[0]=0;
         if(!d) {if(e->button.button==SDL_BUTTON_LEFT && y<l->panel.y+38) SceneEditorTimelineActivate();return true;}
+        if(e->button.button==SDL_BUTTON_LEFT && SceneEditorParticleTrackClick(l,&ui.view,x,y,s->transport.sample)) return true;
         if(e->button.button==SDL_BUTTON_MIDDLE && x>=l->ruler.x) {ui.panning=true;ui.pan_x=x;return true;}
         if(e->button.button==SDL_BUTTON_RIGHT && !ui.curves && hit(l->body,x,y) && x>=l->ruler.x) {
             size_t row=ui.row_offset+(size_t)((y-l->body.y)/l->row_height);
@@ -277,6 +280,7 @@ bool SceneEditorTimelineUIEvent(SDL_Event* e,const SceneEditorPaneLayout* pane,c
 }
 void SceneEditorTimelineUIDraw(SDL_Renderer* r,const SceneEditorPaneLayout* l,const TimelineDocument* d,const SceneTimelineSession* s,size_t selected) {
     if(!r || !l || !l->timeline_visible) return;prepare(l,d,selected);SceneEditorTimelineDrawDock(r,&ui,d,s,selected);
+    if(d) SceneEditorParticleTrackDraw(r,&ui.layout,&ui.view,s->transport.sample);
     if(ui.numeric) {
         int control=ui.numeric==1?TL_FRAME:ui.numeric==3?TL_KEY_FRAME:TL_VALUE;
         scene_editor_shared_field_draw(r,ui.draft,sizeof(ui.draft),ui.layout.controls[control],NULL);

@@ -1,3 +1,4 @@
+#include "import/particle_recording.h"
 #include "app/ray_tracing_sequence_recovery.h"
 #include "animation/sequence_time.h"
 #include "app/ray_tracing_request_utils.h"
@@ -53,7 +54,7 @@ bool ray_tracing_sequence_recovery_validate(
   } /* legacy frame recovery unchanged */
   SequenceClock clock;
   char scene_hash[65];
-  bool ok = SequenceClockFromJson(seq, &clock) &&
+  bool ok = SequenceClockFromJson(seq, &clock) && ParticleRecordingValidate(scene,r->runtime_scene_path,d,n) &&
             ray_tracing_sha256_file(r->runtime_scene_path, scene_hash);
   for (int i = 0; ok && i < count; i++) {
     char path[PATH_MAX], sidecar[PATH_MAX], image_hash[65];
@@ -81,7 +82,11 @@ bool ray_tracing_sequence_recovery_validate(
          ratio(row, "simulation_time", sample.simulation_time) &&
          number(row, "source_tick", sample.source_tick) &&
          text(row, "source_revision", clock.source.revision);
-    if (ok && !get(a, "sequence_volume")) {
+    if(ok && ParticleRecordingBinding(scene)) {
+      json_object *expected=ParticleRecordingSample(ParticleRecordingBinding(scene),sample.simulation_time);
+      ok=expected && json_object_equal(expected,get(row,"recorded_sample"));
+      if(expected) json_object_put(expected);
+    } else if (ok && !get(a, "sequence_volume")) {
       json_object *bodies = get(row, "bodies");
       ok = json_object_is_type(bodies, json_type_array) &&
            json_object_array_length(bodies) > 0;

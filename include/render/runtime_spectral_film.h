@@ -45,6 +45,7 @@ typedef struct RuntimeSpectralFrame {
     char diagnostic[256];
     RuntimeSpectralExecutionStatus execution_status;
     bool preview;
+    bool recorded_volume_film; /* The saved optical instrument owns the display transform. */
     int requested_samples;
 } RuntimeSpectralFrame;
 RuntimeSpectralFrame *RuntimeSpectralFrame_Create(const RuntimeSpectralPencil *profile,

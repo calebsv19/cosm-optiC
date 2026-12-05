@@ -997,7 +997,7 @@ bool runtime_scene_bridge_writeback_ray_overlay_json(const char *runtime_scene_j
             json_object_object_get_ex(orr,"authoring",&oa) &&
             json_object_is_type(oa,json_type_object)) {
             const char *keys[]={"scene_timeline","motion_paths","motion_plans","atmosphere_attachment",
-                                "camera_focus_target","sequence","camera_rig","inspection_moves","sequence_volume","event_cameras","shutter_volume"};
+                                "camera_focus_target","sequence","camera_rig","inspection_moves","sequence_volume","event_cameras","shutter_volume","particle_recording"};
             for(size_t i=0;i<sizeof(keys)/sizeof(keys[0]);++i) {
                 json_object *value=NULL;
                 json_object_object_del(oa,keys[i]);

@@ -2,6 +2,7 @@
 #include "editor/scene_editor_agent_control.h"
 #include <sys/wait.h>
 #include <signal.h>
+#include "import/particle_recording.h"
 static void lifecycle_ui(SceneEditor* editor,int row,const char* path) {
     choose_menu(editor,0,row);assert(SceneEditorSceneDialogActive());
     SDL_Event event={0};event.type=SDL_KEYDOWN;event.key.keysym.sym=SDLK_a;event.key.keysym.mod=KMOD_GUI;
@@ -9,7 +10,8 @@ static void lifecycle_ui(SceneEditor* editor,int row,const char* path) {
     size_t length=strlen(path);
     for(size_t i=0;i<length;i+=24) {event=(SDL_Event){0};event.type=SDL_TEXTINPUT;snprintf(event.text.text,sizeof(event.text.text),"%.*s",(int)(length-i>24?24:length-i),path+i);SceneEditorSessionRuntimeHandleEvent(editor,&event);}
     key(editor,SDLK_RETURN);assert(!SceneEditorSceneDialogActive());
-    assert(!strcmp(SceneEditorDocumentPath(),path));
+    if(row==5) assert(ParticleRecordingActive());
+    else assert(!strcmp(SceneEditorDocumentPath(),path));
 }
 static void scene_lifecycle_acceptance(SceneEditor* editor,const char* scene) {
     char parent[4096],created[4096],copy[4096];snprintf(parent,sizeof(parent),"%s",scene);*strrchr(parent,'/')=0;

@@ -2,6 +2,9 @@
 #include "editor/scene_editor_render_authoring.h"
 #include "editor/scene_editor_object_timeline.h"
 #include "scene_editor_timeline_ui.h"
+#include "scene_editor_particle_recording.h"
+#include "scene_editor_document_transaction.h"
+#include "import/particle_recording.h"
 #include "scene_editor_timeline_commands.h"
 #include "editor/scene_editor_timeline_selection.h"
 #include "editor/scene_editor_timeline.h"
@@ -82,6 +85,8 @@ static bool sync_document(void) {
         memcmp(&session.transport.range, &document.range, sizeof(document.range)))
         SceneTimelineSessionInit(&session, document.rate, document.range, revision, revision);
     else SceneTimelineSessionReconcile(&session, &bindings, revision, revision);
+    if(changed_scene && ParticleRecordingBinding(document_authoring_root()))
+        SceneTimelineSessionSeek(&session,SceneEditorParticleSavedCursor(document_authoring_root()));
     selected = SIZE_MAX;
     for (size_t i=0;i<document.track_count;++i)
         if (!strcmp(selected_track,document.tracks[i].track_id)) {selected=i;break;}

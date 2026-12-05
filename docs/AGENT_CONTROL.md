@@ -277,3 +277,5 @@ is visible and its durability is uncertain. A Save As that switched scenes
 returns the new path and a warning in the command message. Its dependencies
 stay with the new scene. A stale-baseline refusal preserves the externally
 changed file and the current working edits.
+
+[Import, scrub and save a ParticleSim density-grid recording](particle_recording.md).

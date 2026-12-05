@@ -2,6 +2,7 @@
 #include "render/runtime_spectral_scene_profile.h"
 #include "runtime_spectral_json.h"
 #include <stdlib.h>
+#include "import/particle_recording.h"
 #include <string.h>
 
 RuntimeSpectralTransportRoute RuntimeSpectralTransport_Route(const RuntimeSpectralPencil *p) {
@@ -60,6 +61,8 @@ bool RuntimeSpectralTransport_Prepare(RuntimeNative3DPreparedFrame *frame,const 
         requested=&saved;
     }
     if(requested)saved=*requested;
+    if (!ParticleRecordingApply(frame->evaluatedSceneBound && frame->evaluatedScene.has_sequence ?
+            &frame->evaluatedScene.sequence : NULL,scene_path,&saved.volume,diag,size)) return false;
     if(RuntimeSpectralTransport_Route(&saved)==RUNTIME_SPECTRAL_UNRESOLVED)
         RuntimeSpectralSurfacePath_Defaults(&saved);
     RuntimeSpectralTransportRoute selected=RuntimeSpectralTransport_Route(&saved);
@@ -84,6 +87,7 @@ bool RuntimeSpectralTransport_Prepare(RuntimeNative3DPreparedFrame *frame,const 
     }
     frame->spectralFrame=RuntimeSpectralFrame_CreateForFilm(&saved,&frame->scene,frame->width,frame->height,diag,size);
     if(!frame->spectralFrame)return false;
+    frame->spectralFrame->recorded_volume_film = ParticleRecordingActive() && saved.volume.kind && saved.map.enabled;
     frame->spectralFrame->preview=purpose==RUNTIME_SPECTRAL_PREVIEW;
     frame->spectralFrame->requested_samples=requested_samples;
     frame->tileOccupancyConservativeAllTiles=true;

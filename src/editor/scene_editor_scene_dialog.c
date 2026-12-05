@@ -41,12 +41,12 @@ void SceneEditorSceneDialogDraw(SDL_Renderer* renderer) {
     int width=layout.workspace_header_rect.w-40;if(width>680)width=680;if(width<240)width=240;
     SDL_Rect box={layout.workspace_header_rect.x+20,100,width,220};
     SDL_SetRenderDrawColor(renderer,p.panel_fill.r,p.panel_fill.g,p.panel_fill.b,255);SDL_RenderFillRect(renderer,&box);
-    static const char* open_title="Open scene";const char* title=!strcmp(operation,"open")?open_title:!strcmp(operation,"create")?"Create scene":"Save scene as";
+    static const char* open_title="Open scene";const char* title=!strcmp(operation,"open")?open_title:!strcmp(operation,"recording")?"Import ParticleSim recording":!strcmp(operation,"create")?"Create scene":"Save scene as";
     SceneEditorLabelLeft(renderer,(SDL_Rect){box.x+16,box.y+12,box.w-32,24},title,p.text_primary);
     SDL_Rect field={box.x+16,box.y+52,box.w-32,32};
     SDL_SetRenderDrawColor(renderer,p.background_fill.r,p.background_fill.g,p.background_fill.b,255);SDL_RenderFillRect(renderer,&field);
     SDL_SetRenderDrawColor(renderer,p.accent_primary.r,p.accent_primary.g,p.accent_primary.b,255);SDL_RenderDrawRect(renderer,&field);
     scene_editor_shared_text_draw(&draft,renderer,field,p.text_primary);
-    SceneEditorLabelWrapped(renderer,(SDL_Rect){box.x+16,box.y+90,box.w-32,110},feedback[0]?feedback:"Absolute runtime JSON path. Cmd/Ctrl+A selects the path. Enter applies; Escape cancels. Open/Create require saved edits. Save As copies contained dependencies into a different directory.",p.text_primary);
+    SceneEditorLabelWrapped(renderer,(SDL_Rect){box.x+16,box.y+90,box.w-32,110},feedback[0]?feedback:!strcmp(operation,"recording")?"Enter the absolute path to replay.json. The editable shot is created beside the current scene.":"Absolute runtime JSON path. Cmd/Ctrl+A selects the path. Enter applies; Escape cancels. Open/Create require saved edits. Save As copies contained dependencies into a different directory.",p.text_primary);
     SDL_RenderSetClipRect(renderer,clipped?&previous:NULL);
 }

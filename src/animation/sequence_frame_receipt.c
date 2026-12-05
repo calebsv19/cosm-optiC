@@ -1,3 +1,4 @@
+#include "import/particle_recording.h"
 #include "animation/sequence_frame_receipt.h"
 #include <inttypes.h>
 #include "import/runtime_event_camera.h"
@@ -39,6 +40,12 @@ bool SequenceFrameReceiptWrite(const char *path,const RayEvaluatedSceneSnapshot 
         fputs("],",f);
         if(s->camera.inspection_id[0]){fprintf(f,"\"inspection_id\":\"%s\",",s->camera.inspection_id);ratio(f,"inspection_time",s->camera.inspection_time);fputs(",",f);}
         ratio(f,"camera_motion_time",s->camera.motion_time);fputs(",",f);
+    }
+    if(ParticleRecordingActive()) {
+        json_object *sample=ParticleRecordingSample(ParticleRecordingActive(),q->simulation_time);
+        if(!sample) {fclose(f);remove(sidecar);return false;}
+        fprintf(f,"\"recorded_sample\":%s,",json_object_to_json_string_ext(sample,JSON_C_TO_STRING_PLAIN));
+        json_object_put(sample);
     }
     ratio(f,"presentation_time",q->presentation_time);fputs(",",f);ratio(f,"simulation_time",q->simulation_time);
     fprintf(f,",\"segment\":%zu,\"source_tick\":%" PRIu64 ",\"source_revision\":\"%s\",\"camera\":[%.17g,%.17g,%.17g],\"bodies\":[",

@@ -1,5 +1,6 @@
 /* Pinned complete VF3D frames are a source adapter, never a solver. */
 #include "import/runtime_sequence_source.h"
+#include "import/particle_recording.h"
 #include "app/ray_tracing_sha256.h"
 #include "app/scene_atmosphere_assets.h"
 #include "app/scene_atmosphere_runtime.h"
@@ -47,6 +48,7 @@ bool RuntimeSequenceValidate(json_object *scene, const char *path, char *d,
                              size_t n) {
   json_object *a = author(scene), *binding = get(a, "sequence_volume"),
               *seq = get(a, "sequence");
+  if (ParticleRecordingBinding(scene)) return ParticleRecordingValidate(scene,path,d,n);
   if (!binding)
     return true;
   SequenceClock c;
@@ -158,11 +160,17 @@ void RuntimeSequenceReset(void) {
   if (pins)
     json_object_put(pins);
   pins = NULL;
+  ParticleRecordingSet(NULL);
   memset(&clock_value, 0, sizeof(clock_value));
 }
 bool RuntimeSequenceLoad(json_object *scene) {
   RuntimeSequenceReset();
   json_object *a = author(scene), *binding = get(a, "sequence_volume");
+  if (ParticleRecordingBinding(scene)) {
+    if (!SequenceClockFromJson(get(a,"sequence"),&clock_value)) return false;
+    ParticleRecordingSet(ParticleRecordingBinding(scene));
+    return true;
+  }
   if (!binding)
     return true;
   if (!RuntimeSequenceValidate(scene, NULL, NULL, 0) ||
@@ -173,11 +181,11 @@ bool RuntimeSequenceLoad(json_object *scene) {
 }
 bool RuntimeSequenceVolumeActive(void) { return pins != NULL; }
 uint64_t RuntimeSequenceRevision(void) {
-  return pins ? SequenceClockFingerprint(&clock_value)
+  return (pins || ParticleRecordingActive()) ? SequenceClockFingerprint(&clock_value)
               : RuntimeRigidResultSequenceRevision();
 }
 bool RuntimeSequenceClock(TimelineRate *r, TimelineRange *g) {
-  if (!pins)
+  if (!pins && !ParticleRecordingActive())
     return RuntimeRigidResultClock(r, g);
   if (!r || !g)
     return false;
@@ -187,7 +195,7 @@ bool RuntimeSequenceClock(TimelineRate *r, TimelineRange *g) {
 }
 TimelineStatus RuntimeSequenceEvaluate(const TimelineEvaluationContext *c,
                                        SequenceEvaluation *out, bool *present) {
-  if (!pins)
+  if (!pins && !ParticleRecordingActive())
     return RuntimeRigidResultSequence(c, out, present);
   if (!c || !out || !present)
     return TIMELINE_STATUS_INVALID_ARGUMENT;
@@ -199,7 +207,9 @@ TimelineStatus RuntimeSequenceEvaluate(const TimelineEvaluationContext *c,
       c->range.frame_count != clock_value.range.frame_count)
     return TIMELINE_STATUS_INVALID_SNAPSHOT;
   SequenceEvaluation e;
-  if (SequenceClockEvaluate(&clock_value, c->sample, &e) != SEQUENCE_OK)
+  SequenceStatus status = ParticleRecordingActive() ? SequenceClockEvaluateHeldSample(&clock_value,c->sample,&e) :
+      SequenceClockEvaluate(&clock_value,c->sample,&e);
+  if (status != SEQUENCE_OK)
     return TIMELINE_STATUS_INVALID_SNAPSHOT;
   *out = e;
   *present = true;
