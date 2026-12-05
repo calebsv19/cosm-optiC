@@ -70,7 +70,17 @@ static int test_registry_foundation_defaults(void) {
     assert_true("registry_defaults_init",
                 TimelinePropertyRegistryInitFoundationDefaults(&registry) ==
                     TIMELINE_STATUS_OK);
-    assert_true("registry_defaults_count", registry.descriptor_count == 16u);
+    assert_true("registry_defaults_count", registry.descriptor_count == 17u);
+    assert_true("registry_find_camera_focus",
+                TimelinePropertyRegistryFind(&registry, "camera/focus_distance",
+                                             &descriptor) == TIMELINE_STATUS_OK);
+    assert_true("registry_camera_focus_contract",
+                descriptor && descriptor->target_kind == TIMELINE_PROPERTY_TARGET_CAMERA &&
+                descriptor->value_type == TIMELINE_VALUE_SCALAR &&
+                descriptor->unit == TIMELINE_UNIT_WORLD_DISTANCE &&
+                descriptor->has_minimum && descriptor->minimum.as.scalar == 1e-6 &&
+                descriptor->has_maximum && descriptor->maximum.as.scalar == 1e6 &&
+                descriptor->invalidation_domains == TIMELINE_INVALIDATION_CAMERA);
     assert_true("registry_find_light_route",
                 TimelinePropertyRegistryFind(&registry, "light/route_progress", &descriptor) == TIMELINE_STATUS_OK);
     assert_true("registry_light_route_bounds",
