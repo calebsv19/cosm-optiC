@@ -1,4 +1,5 @@
 #include "scene_editor_cloud_view.h"
+#include "scene_editor_recorded_lamp.h"
 #include "editor/scene_editor_document.h"
 #include "editor/scene_editor_render_control.h"
 #include "editor/scene_editor_shared_ui.h"
@@ -26,6 +27,7 @@ enum {
   TRAIL,
   OPEN_STILL,
   SCENE,
+  LAMP, LAMP_X_MINUS, LAMP_X_PLUS, LAMP_Y_MINUS, LAMP_Y_PLUS, LAMP_Z_MINUS, LAMP_Z_PLUS,
   BUTTON_COUNT
 };
 static const int axes[][2] = {{1, 2}, {0, 2}, {0, 1}};
@@ -36,7 +38,7 @@ static struct {
   bool job_checked;
   char *selected;
   int mode, axis, ordinal;
-  bool scene, valid, pinned, trail;
+  bool scene, valid, pinned, trail, lamp_open;
   TimelineSample time, pin;
   unsigned long long revision, pin_revision;
   SDL_Rect buttons[BUTTON_COUNT], plot;
@@ -494,6 +496,25 @@ bool SceneEditorCloudDraw(SDL_Renderer *r, SDL_Rect vp) {
   json_object *row = requested();
   update(row);
   int x = vp.x + 8, y = vp.y + 77;
+  double lamp[3];
+  if (SceneEditorRecordedLampPosition(lamp)) {
+    view.buttons[LAMP]=(SDL_Rect){vp.x+104,vp.y+44,83,25};
+    SceneEditorSharedUiPanelButton(r,19,LAMP+1,view.buttons[LAMP],"Beam lamp",view.lamp_open,true);
+    if (view.lamp_open) {
+      char pos[128];
+      snprintf(pos,sizeof(pos),"Origin (m)   X %.3f   Y %.3f   Z %.3f",lamp[0],lamp[1],lamp[2]);
+      label(r,(SDL_Rect){x,y,vp.w-16,20},pos,(SDL_Color){221,233,238,255});
+      y+=23;
+      const char *buttons[]={"X−","X+","Y−","Y+","Z−","Z+"};
+      for (int i=0;i<6;i++) {
+        view.buttons[LAMP_X_MINUS+i]=(SDL_Rect){x+i*39,y,36,24};
+        SceneEditorSharedUiPanelButton(r,19,LAMP_X_MINUS+i+1,view.buttons[LAMP_X_MINUS+i],buttons[i],false,true);
+      }
+      y+=27;
+      label(r,(SDL_Rect){x,y,vp.w-16,18},"Step 1 cm   ·   Shift 10 cm",(SDL_Color){158,183,197,255});
+      y+=21;
+    }
+  }
   if (view.job[0] && !view.job_checked && !SceneEditorRenderActive()) {
     char why[256] = {0};
     json_object *job =
@@ -570,7 +591,12 @@ bool SceneEditorCloudEvent(const SDL_Event *e) {
   SDL_Point at = {e->button.x, e->button.y};
   for (int i = 0; i < BUTTON_COUNT; i++)
     if (SDL_PointInRect(&at, &view.buttons[i])) {
-      if (i <= BOTH)
+      if (i == LAMP) view.lamp_open=!view.lamp_open;
+      else if (i>=LAMP_X_MINUS && i<=LAMP_Z_PLUS) {
+        int k=i-LAMP_X_MINUS;
+        double step=(SDL_GetModState() & KMOD_SHIFT) ? .10 : .01;
+        SceneEditorRecordedLampMove(k/2,(k%2 ? step : -step),SceneEditorDocumentRevision(),view.feedback,sizeof(view.feedback));
+      } else if (i <= BOTH)
         view.mode = i;
       else if (i == AXIS) {
         view.axis = (view.axis + 1) % 3;

@@ -1,4 +1,5 @@
 #include "editor/scene_editor_cloud_view.h"
+#include "../src/editor/scene_editor_recorded_lamp.h"
 #include "editor/scene_editor_lighting.h"
 #include <sys/resource.h>
 
@@ -177,4 +178,26 @@ static void cloud_acceptance(SceneEditor *editor, bool fractional) {
   assert(SceneEditorTimelineSeek(30));
   json_object_put(cloud_visible(editor, 100));
   cloud_check_job(editor, "one.json", 100, (TimelineSample){30, 0, 1});
+}
+
+static void recorded_lamp_acceptance(SceneEditor *editor) {
+    choose_menu(editor,-1,SCENE_WORKSPACE_RENDER);
+    assert(SceneEditorTimelineSeek(30));
+    json_object_put(cloud_visible(editor,100));
+    SceneEditorPaneLayout layout;
+    assert(SceneEditorGetPaneLayout(&layout));
+    SDL_Rect vp=layout.viewport_rect;
+    cloud_ui_click(editor,vp.x+140,vp.y+55);
+    double before[3],after[3];char why[256];
+    assert(SceneEditorRecordedLampPosition(before));
+    cloud_ui_click(editor,vp.x+64,vp.y+110);
+    assert(SceneEditorRecordedLampPosition(after) && fabs(after[0]-before[0]-.01)<1e-12);
+    assert(SceneEditorDocumentUndo(why,sizeof(why)));
+    assert(SceneEditorRecordedLampPosition(after) && after[0]==before[0]);
+    unsigned long long rev=SceneEditorDocumentRevision();
+    assert(!SceneEditorRecordedLampMove(0,.14,rev-1,why,sizeof(why)));
+    assert(SceneEditorRecordedLampMove(0,.14,rev,why,sizeof(why)));
+    assert(SceneEditorDocumentSave(why,sizeof(why)));
+    json_object_put(cloud_visible(editor,100));
+    capture(editor,"beam-controls.ppm");
 }

@@ -529,6 +529,9 @@ int main(int argc, char** argv) {
      * only after the actual native window has settled and painted. */
     for(int i=0;i<3;i++) {SDL_Delay(40);SDL_PumpEvents();SceneEditorSessionRuntimeRender(&editor);}
     assert(SceneEditorDocumentIsOpen());
+    if (argc==4 && !strcmp(argv[3],"--recorded-lamp")) {
+        recorded_lamp_acceptance(&editor);DestroySceneEditor(&editor);TTF_Quit();SDL_Quit();return 0;
+    }
     if (argc==4 && (!strcmp(argv[3],"--cloud-view") || !strcmp(argv[3],"--cloud-fraction"))) {
         cloud_acceptance(&editor,!strcmp(argv[3],"--cloud-fraction"));
         DestroySceneEditor(&editor);TTF_Quit();SDL_Quit();return 0;
