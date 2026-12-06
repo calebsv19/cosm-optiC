@@ -91,8 +91,15 @@ static bool project(CloudSample *s, const unsigned char *bytes, size_t size) {
   memcpy(&h, bytes, sizeof(h));
   if (h.magic != 0x56463344 || h.version != 1 ||
       h.frame_index != (uint64_t)s->request.step || h.grid_w < 3 ||
-      h.grid_w > 129 || h.grid_h < 3 || h.grid_h > 129 || h.grid_d < 3 ||
-      h.grid_d > 129 || !isfinite(h.voxel_size) || h.voxel_size <= 0)
+      h.grid_h < 3 || h.grid_d < 3 || !isfinite(h.voxel_size) || h.voxel_size <= 0)
+    return false;
+  /* Preserve the cell and projection storage of the original 129-cubed
+   * limit while allowing an elongated recorded volume. Check the product
+   * before casting any untrusted dimension or adding pairwise products. */
+  uint64_t xy = (uint64_t)h.grid_w * h.grid_h;
+  if (xy > (129u * 129u * 129u) / h.grid_d ||
+      xy + (uint64_t)h.grid_w * h.grid_d + (uint64_t)h.grid_h * h.grid_d >
+          3u * 129u * 129u)
     return false;
   int nx = h.grid_w, ny = h.grid_h, nz = h.grid_d;
   if (size != sizeof(h) + (size_t)nx * ny * nz * 21)

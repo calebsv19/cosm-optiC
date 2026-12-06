@@ -102,3 +102,12 @@ For a direct-light inspection, set both `direct_single_scatter` and
 This view retains extinction, directly lit surfaces and light scattered once
 toward the camera. It skips photon deposition. Omit `single_scatter_only` to
 include the usual photon estimate for indirect light.
+
+Elongated VF3D recordings can use more than 129 samples on an individual
+axis. Each dimension must have at least three samples. The total field is
+limited to 129³ samples, and the combined size of the XY, XZ and YZ density
+projections is limited to 3 × 129² pixels. These budgets apply to the
+recording importer and the editor's cloud inspector. The per-file byte and
+sequence limits also apply. For direct single-scattering inspection, the
+`box` photon reconstruction setting avoids allocating a continuous photon
+lattice. The direct light integration still samples the recorded density.

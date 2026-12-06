@@ -38,13 +38,19 @@ def ratio(x):
     return dict(numerator=x.numerator, denominator=x.denominator)
 
 
+def grid_shape_fits(dims):
+    nx, ny, nz = dims
+    return (min(dims) >= 3 and math.prod(dims) <= 129**3
+            and nx*ny + nx*nz + ny*nz <= 3*129**2)
+
+
 def checked_grid(data, pop, step, seconds):
     magic, version, nx, ny, nz, t, index, dt, x, y, z, spacing, *_ = HEADER.unpack_from(data)
     grid = pop['grid']
     dims = [nx, ny, nz]
     require(magic == 0x56463344 and version == 1 and index == step and t == seconds
             and dt > 0 and math.isclose(t, step * dt, abs_tol=1e-12)
-            and dims == grid['dimensions'] and all(3 <= n <= 129 for n in dims)
+            and dims == grid['dimensions'] and grid_shape_fits(dims)
             and len(data) == HEADER.size + math.prod(dims) * 21, 'invalid VF3D clock or dimensions')
     origin = grid['origin_m']
     require(len(origin) == len(pop['bounds_max_m']) == 3 and spacing > 0
