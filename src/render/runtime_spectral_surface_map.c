@@ -28,6 +28,8 @@ static void surface_map_key(const RuntimeSpectralPencil *p, const RuntimeScene3D
         ray_tracing_sha256_update(&h,&p->map.scattered_support_m,sizeof(double));
         ray_tracing_sha256_update(&h,&p->map.scattered_neighbors,sizeof(int));
     }
+    if (p->volume.single_scatter_only)
+        ray_tracing_sha256_update(&h, "single_scatter_only", sizeof("single_scatter_only"));
     if (include_volume && p->active_volume)
         ray_tracing_sha256_update(&h, RuntimeSpectralVolume_Digest(p->active_volume), 64);
     if (p->floor.n) {
@@ -435,6 +437,9 @@ RuntimeSpectralSurfaceMap *RuntimeSpectralSurfaceMap_Build(const RuntimeSpectral
         m->band_nm[b] = st->bands[b].nm;
     if (!cfg->enabled) return m;
     spectral_prepare_axis_column(p, m);
+    /* The direct-only recorded-volume view integrates lamp-to-camera paths
+     * and lamp-to-matte-to-camera paths over the saved density. */
+    if (p->volume.single_scatter_only) return m;
     size_t n = (size_t)cfg->source_count * cfg->samples, capacity = 1;
     while (capacity < n)
         capacity *= 2;
@@ -474,9 +479,11 @@ static double direct_direction(const RuntimeSpectralPencil *p, double nm, Vec3 d
                                const RuntimeSpectralLamp *s, double watts, const RuntimeScene3D *scene,
                                const RuntimeSpectralPathReadout *hit, const RuntimePlane3D *plane) {
     if (!watts) return 0;
-    double cosine = vec3_dot(direction, plane->normal);
+    bool ball = hit->floor_ball_hit;
+    Vec3 normal = ball ? vec3_normalize(vec3_sub(hit->position,p->floor.center)) : plane->normal;
+    double cosine = vec3_dot(direction, normal);
     double projected = vec3_dot(s->direction, direction);
-    if ((cosine < 0) != hit->receiver_front) return 0;
+    if ((cosine < 0) != (ball || hit->receiver_front)) return 0;
     Vec3 delta = vec3_sub(hit->position, s->origin);
     double t = vec3_dot(delta, s->direction) / projected;
     if (t <= 0) return 0;
@@ -484,11 +491,12 @@ static double direct_direction(const RuntimeSpectralPencil *p, double nm, Vec3 d
     if (vec3_dot(offset, offset) > s->aperture_m * s->aperture_m) return 0;
     Ray3D ray = RuntimeRay3D_Make(vec3_add(s->origin, offset), direction);
     HitInfo3D first;
-    if (!RuntimeRay3D_TraceSceneFirstHit(scene, &ray, 1e-8, RUNTIME_RAY_3D_UNBOUNDED_SCENE_DISTANCE,
-                                         &first) ||
-        first.primitiveIndex != hit->primitive)
-        return 0;
-    if (FloorReplayBallHit(&p->floor,ray)<t) return 0;
+    if (ball) {
+        if (RuntimeRay3D_TraceSceneFirstHit(scene,&ray,1e-8,t-1e-8,&first)) return 0;
+    } else {
+        if (!RuntimeRay3D_TraceSceneFirstHit(scene,&ray,1e-8,RUNTIME_RAY_3D_UNBOUNDED_SCENE_DISTANCE,&first) ||
+            first.primitiveIndex != hit->primitive || FloorReplayBallHit(&p->floor,ray)<t) return 0;
+    }
     if (p->active_volume) watts *= RuntimeSpectralVolume_Transmission(p->active_volume, ray, t, nm);
     return watts * fabs(cosine) / projected / (M_PI * M_PI * s->aperture_m * s->aperture_m);
 }
@@ -497,7 +505,7 @@ double RuntimeSpectralSurfaceMap_Gather(const RuntimeSpectralSurfaceMap *m,
                                           const RuntimeSpectralPathReadout *hit, int band,
                                           unsigned long long *candidates, double *direct,
                                           RuntimeSpectralDepositProbe *probe, RuntimeSpectralDepositColor *color) {
-    const RuntimePlane3D *plane = &scene->primitives[hit->primitive].shape.plane;
+    const RuntimePlane3D *plane = hit->floor_ball_hit ? NULL : &scene->primitives[hit->primitive].shape.plane;
     double L = 0, r = p->receiver_radius_m;
     /* Ordinary area direct illumination belongs solely to camera NEE/MIS. */
     for (int i = 0; !p->surface_path.enabled && i < p->map.source_count; ++i) {
@@ -514,6 +522,10 @@ double RuntimeSpectralSurfaceMap_Gather(const RuntimeSpectralSurfaceMap *m,
                                       hit, plane);
             }
         }
+    }
+    if (hit->floor_ball_hit) {
+        if (direct) *direct=L;
+        return L;
     }
     if (direct) *direct = L;
     int64_t u, v;

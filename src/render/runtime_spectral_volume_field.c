@@ -168,6 +168,7 @@ void RuntimeSpectralVolume_Identity(const RuntimeSpectralVolume *v, RuntimeSpect
     memcpy(st->volume_frame_sha, v->frame_sha, 65);
     st->volume_frame = v->frame;
     st->direct_single_scatter = v->config.direct_single_scatter;
+    st->single_scatter_only = v->config.single_scatter_only;
     st->volume_time = v->time;
     st->volume_dt = v->dt;
 }

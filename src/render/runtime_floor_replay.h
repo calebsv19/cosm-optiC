@@ -8,14 +8,16 @@
 static inline double FloorReplayReflectance(const RuntimeSpectralFloor *f,
                                             Vec3 p) {
   double u = (p.x - f->x) / f->dx, v = (p.y - f->y) / f->dy;
-  double base = fmod(fabs(floor(u * 2) + floor(v * 2)), 2) < 1 ? .16 : .38;
+  double base = f->base_reflectance;
+  if (!f->uniform_substrate)
+    base = fmod(fabs(floor(u * 2) + floor(v * 2)), 2) < 1 ? .16 : .38;
   if (!(u >= 0 && v >= 0 && u < f->n && v < f->n))
     return base;
   double load = f->loading[(int)v * f->n + (int)u];
   return base + (.82 - base) * (-expm1(-load));
 }
 
-/* Prescribed black sphere, with metre-scale coordinates and unit ray direction.
+/* Prescribed opaque sphere, with metre-scale coordinates and unit ray direction.
  */
 static inline double FloorReplayBallHit(const RuntimeSpectralFloor *f,
                                         Ray3D ray) {

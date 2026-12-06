@@ -87,3 +87,18 @@ Open the resulting `scene.json` and expand the ParticleSim track. The cloud insp
 The reference scene uses a fixed grazing camera and a broad collimated light. The moving black sphere is an opaque optical reference in the V3 photon-map path. Its radius and center come from the selected saved state. The floor uses neutral checker reflectances of 0.16 and 0.38, blended toward 0.82 by `1 − exp(−local_loading / initial_loading)`. These are synthetic display parameters. The airborne surrogate uses the producer's spherical-grain Mie calculation, a 20 µm diameter for the reference run and a complex index of 1.5 + 0.01i. Cloud-in-cell deposition conserves represented grain count on the 1 mm metric grid. A height comparable to one grid interval has limited optical resolution.
 
 A single clock selects the coating, field and ball. Regular observations are held until the next saved observation. The importer keeps every fourth millisecond of the reference run, the five review times and both sides of each impact. The pre-impact observation ends at the first microsecond tick at or after impact. The first post-impact sample starts at that tick. The exact producer time is retained in the population document. Sharp stills, backward seeks and physical shutter strata all select from this table. A simulation-domain shutter requires the evaluated sequence time to agree with the requested world time at every stratum. The example's 200 fps timeline puts 41 ms at frame 8 plus 1/5. The reference importer supports a horizontal Z-up floor, a single uniform rectangular patch, one native sphere and the synthetic powder material.
+
+
+For a shaded sphere in a recorded floor scene, a population's `floor_state` can provide
+`ball_albedo_rgb` as three linear reflectance values from 0 to 1. The spectral
+map evaluates collimated direct light on the sphere normal and attenuates
+both light and camera rays through the recorded field. The sphere remains
+opaque to mapped photons. Omitting the color retains the black reference.
+An optional `substrate_reflectance` from 0 to 1 replaces the checker base with
+a uniform floor. Both controls are part of the sealed population snapshot.
+
+For a direct-light inspection, set both `direct_single_scatter` and
+`single_scatter_only` to true in the recorded VF3D participating volume.
+This view retains extinction, directly lit surfaces and light scattered once
+toward the camera. It skips photon deposition. Omit `single_scatter_only` to
+include the usual photon estimate for indirect light.

@@ -234,7 +234,7 @@ static bool volume_config(json_object *obj, const char *dir, RuntimeSpectralVolu
         v->kind = SPECTRAL_VOLUME_BOX;
     } else {
         const char *source;
-        if (!ONLY(obj, "kind", "source_path", "frame_index", "sigma_a_per_m", "sigma_s_per_m", "g", "mie_phase_path", "direct_single_scatter",
+        if (!ONLY(obj, "kind", "source_path", "frame_index", "sigma_a_per_m", "sigma_s_per_m", "g", "mie_phase_path", "direct_single_scatter", "single_scatter_only",
                   "cell_m", "reconstruction", "phase_tolerance", "camera_spatial_cache", "reconstruction_cell_m", "higher_scatter_support_m", "local_refinement_v1") ||
             !RayTracingJsonGetString(obj, "source_path", &source) || !*source ||
             strlen(source) !=
@@ -253,6 +253,11 @@ static bool volume_config(json_object *obj, const char *dir, RuntimeSpectralVolu
     if (json_object_object_get_ex(obj, "direct_single_scatter", &direct) &&
         !json_object_is_type(direct, json_type_boolean)) return false;
     v->direct_single_scatter = direct && json_object_get_boolean(direct);
+    json_object *single = NULL;
+    if (json_object_object_get_ex(obj, "single_scatter_only", &single) &&
+        !json_object_is_type(single, json_type_boolean)) return false;
+    v->single_scatter_only = single && json_object_get_boolean(single);
+    if (v->single_scatter_only && !v->direct_single_scatter) return false;
     v->reconstruction = SPECTRAL_RECONSTRUCTION_BOX;
     json_object *mode = json_object_object_get(obj, "reconstruction");
     if (mode) {

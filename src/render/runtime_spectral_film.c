@@ -190,11 +190,16 @@ static bool spectral_film_region(const RuntimeSpectralPencil *p, const RuntimeSp
                         RuntimeSpectralDepositColor color = {0};
                         bool exact = p->exact_surface_observer && st->bands[b].width_nm > 0;
                         if (probe) deposit = (RuntimeSpectralDepositProbe){0};
+                        double ball_albedo = hit.floor_ball_hit ? RuntimeSpectral_RGBBasis(p->floor.ball_albedo,line.vacuum_nm) : 0;
                         double radiance =
-                            hit.receiver
+                            (hit.receiver || ball_albedo > 0)
                                 ? RuntimeSpectralSurfaceMap_Gather(cached, p, scene, &hit, b, &st->candidates,
                                     probe || consumer ? &direct : NULL, probe ? &deposit : NULL, exact ? &color : NULL)
                                 : 0;
+                        if (hit.floor_ball_hit) {
+                            reflectance=ball_albedo;
+                            radiance*=reflectance;
+                        }
                         if (hit.receiver && (p->reflectance.count || p->use_scene_texture) &&
                             !strcmp(scene->primitives[hit.primitive].source.objectId, p->receiver_id)) {
                             reflectance = RuntimeSpectralCurve_Value(&p->reflectance, line.vacuum_nm) *

@@ -290,6 +290,18 @@ static bool decode_floor(json_object *state, RuntimeSpectralFloor *floor) {
   for (int i=0;i<3;i++)
     if (!finite_number(json_object_array_get_idx(center,i),pos+i)) return false;
   floor->center=vec3(pos[0],pos[1],pos[2]);
+  json_object *base=get(state,"substrate_reflectance");
+  floor->uniform_substrate=base!=NULL;
+  if (base && (!finite_number(base,&floor->base_reflectance) || floor->base_reflectance<0 ||
+               floor->base_reflectance>1)) return false;
+  json_object *color=get(state,"ball_albedo_rgb");
+  floor->ball_albedo=vec3(0,0,0);
+  if (color) {
+    if (!json_object_is_type(color,json_type_array) || json_object_array_length(color)!=3) return false;
+    for (int i=0;i<3;i++)
+      if (!finite_number(json_object_array_get_idx(color,i),pos+i) || pos[i]<0 || pos[i]>1) return false;
+    floor->ball_albedo=vec3(pos[0],pos[1],pos[2]);
+  }
   for (int i=0;i<floor->n*floor->n;i++) {
     double value;
     if (!finite_number(json_object_array_get_idx(cells,i),&value) || value<0 || value>FLT_MAX) return false;
