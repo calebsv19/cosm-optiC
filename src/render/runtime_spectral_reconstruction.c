@@ -141,6 +141,17 @@ static int level_for(const RuntimeSpectralVolume *v, const SpectralCollision *p)
     }
     return 1;
 }
+static double phase(double mu, double g) {
+    double d = 1 + g * g - 2 * g * fmax(-1, fmin(1, mu));
+    return (1 - g * g) / (4 * M_PI * d * sqrt(d));
+}
+static double photon_phase(const RuntimeSpectralVolume *volume, const SpectralCollision *photon,
+                           Vec3 outgoing) {
+    double mu = vec3_dot(photon->incoming, outgoing);
+    if (volume->mie_phase)
+        return spectral_phase_value(volume->mie_phase, volume->ledger[photon->band].nm, mu);
+    return phase(mu, volume->config.g);
+}
 #include "runtime_spectral_reconstruction_support.h"
 #include "runtime_spectral_reconstruction_kernel.h"
 bool spectral_reconstruction_build(RuntimeSpectralVolume *v) {
@@ -278,17 +289,13 @@ bool spectral_reconstruction_build(RuntimeSpectralVolume *v) {
     r->built = true;
     return true;
 }
-static double phase(double mu, double g) {
-    double d = 1 + g * g - 2 * g * fmax(-1, fmin(1, mu));
-    return (1 - g * g) / (4 * M_PI * d * sqrt(d));
-}
 static double exact_node(const SpectralReconstruction *r, const SpectralReconstructionNode *n,
                          Vec3 outgoing, double *first) {
     const RuntimeSpectralVolume *v = r->volume;
     double total = 0;
     for (uint32_t k = n->head; k; k = r->links[k - 1].next) {
         const SpectralCollision *p = &v->points[r->links[k - 1].photon];
-        double value = r->links[k - 1].flux * phase(vec3_dot(p->incoming, outgoing), v->config.g);
+        double value = r->links[k - 1].flux * photon_phase(v, p, outgoing);
         total += value;
         if (p->first)
             *first += value;
@@ -318,10 +325,10 @@ bool spectral_reconstruction_begin_ray(RuntimeSpectralVolume *v, Ray3D ray) {
         Vec3 outgoing = vec3_scale(ray.direction, -1);
         r->phase_direction = outgoing;
         r->phase_key = 0;
-        if (v->config.g == 0) {
+        if (!v->mie_phase && v->config.g == 0) {
             r->phase_direction = vec3(0, 0, 1);
             r->phase_key = 1;
-        } else if (v->config.phase_tolerance > 0 && r->angular_quantum > 1e-6) {
+        } else if (!v->mie_phase && v->config.phase_tolerance > 0 && r->angular_quantum > 1e-6) {
             double h = r->angular_quantum;
             int q[3] = {(int)floor(outgoing.x / h + .5), (int)floor(outgoing.y / h + .5),
                         (int)floor(outgoing.z / h + .5)};

@@ -28,7 +28,7 @@ def load_layer(density_path, checkpoint_path):
     envelope, content = checkpoint.split(b'\n\n', 1)
     fields = envelope.decode('ascii').splitlines()
     checkpoint_hash = digest(checkpoint)
-    if (len(fields) != 5 or fields[0] != 'particle_sim_artifact_v4' or fields[1] != 'kind checkpoint'
+    if (len(fields) != 5 or fields[0] not in ('particle_sim_artifact_v4', 'particle_sim_artifact_v5') or fields[1] != 'kind checkpoint'
             or fields[3] != f'payload {len(content)}' or fields[4] != 'sha256 '+digest(content)
             or grid['checkpoint_sha256'] != checkpoint_hash):
         raise ValueError('density/checkpoint identity mismatch')
@@ -39,7 +39,8 @@ def load_layer(density_path, checkpoint_path):
             or grid['layout'] != 'x_fastest_number_then_mass_float32_le'
             or exp['coordinate_system'] != 'right_handed_z_up_meters' or len(recipe['bins']) != 1):
         raise ValueError('expected SI monodisperse statistical population')
-    if (native['schema'] != 'particle_sim_checkpoint_v4' or not fields[2].startswith('engine ')
+    expected_schema = fields[0].replace('_artifact_', '_checkpoint_')
+    if (native['schema'] != expected_schema or not fields[2].startswith('engine ')
             or len(fields[2][7:]) != 64 or any(c not in '0123456789abcdef' for c in fields[2][7:])):
         raise ValueError('invalid native producer identity')
     dimensions = grid['dimensions']

@@ -342,6 +342,7 @@ void RuntimeSpectralSurfaceMap_Free(RuntimeSpectralSurfaceMap *m) {
         wide_free(m);
         free(m->records);
         free(m->heads);
+        for (int a = 0; a < 3; ++a) free(m->axis_column[a]);
         free(m);
     }
 }
@@ -429,6 +430,7 @@ RuntimeSpectralSurfaceMap *RuntimeSpectralSurfaceMap_Build(const RuntimeSpectral
     for (int b = 0; b < st->band_count; ++b)
         m->band_nm[b] = st->bands[b].nm;
     if (!cfg->enabled) return m;
+    spectral_prepare_axis_column(p, m);
     size_t n = (size_t)cfg->source_count * cfg->samples, capacity = 1;
     while (capacity < n)
         capacity *= 2;

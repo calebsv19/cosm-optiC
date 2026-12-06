@@ -170,7 +170,7 @@ static SPECTRAL_SUPPORT_NOINLINE double support_exact_node(const SpectralReconst
         low[a]=(int)fmax(0,floor((left[a]-lo)/v->config.cell_m));
         high[a]=(int)fmin(v->dims[a]-1,floor((right[a]-lo)/v->config.cell_m));
     }
-    double total=0,g=v->config.g;
+    double total=0;
     for (int z=low[2];z<=high[2];z++)
         for (int y=low[1];y<=high[1];y++)
             for (int x=low[0];x<=high[0];x++) {
@@ -192,9 +192,7 @@ static SPECTRAL_SUPPORT_NOINLINE double support_exact_node(const SpectralReconst
                     for (int a=0;a<3;a++) w*=support_weight(axis(pos,a),peak[a],radius);
                     if (!(w>0)) continue;
                     if (r->support_flux[k-1]>0) *empty=false;
-                    double mu=fmax(-1,fmin(1,vec3_dot(p->incoming,outgoing)));
-                    double d=1+g*g-2*g*mu;
-                    double value=r->support_flux[k-1]*w*(1-g*g)/(4*M_PI*d*sqrt(d));
+                    double value=r->support_flux[k-1]*w*photon_phase(v,p,outgoing);
                     total+=value;if(p->first)*first+=value;
                 }
             }

@@ -18,11 +18,13 @@ struct RuntimeSpectralSurfaceMap {
     int count, continuum_bins;
     bool has_expanded;
     struct SpectralWideIndex *wide;
+    double *axis_column[3]; /* Optional cumulative density for each cardinal lamp axis. */
     double band_nm[SPECTRAL_MAP_MAX_BANDS];
     double direct_watts[SPECTRAL_MAP_LIGHTS][SPECTRAL_MAP_MAX_BANDS];
 };
 
 
+void spectral_prepare_axis_column(const RuntimeSpectralPencil *, RuntimeSpectralSurfaceMap *);
 void spectral_direct_scatter(const RuntimeSpectralPencil *, const RuntimeSpectralSurfaceMap *,
                              const RuntimeScene3D *, Ray3D, double, const RuntimeSpectralMapStats *, double *);
 

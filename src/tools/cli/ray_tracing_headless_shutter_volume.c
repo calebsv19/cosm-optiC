@@ -86,17 +86,20 @@ bool ShutterRecordedVolume_Read(ShutterStillRequest *q,json_object *spec,char *d
     const RuntimeSpectralPencil *p=&q->profile;
     bool water=p->volume.kind==SPECTRAL_VOLUME_WATER;
     bool mie=p->volume.mie_phase_path[0];
+    bool mie_nodes=mie && p->volume.direct_single_scatter && !water &&
+        (p->volume.reconstruction==SPECTRAL_RECONSTRUCTION_CONTINUOUS ||
+         p->volume.reconstruction==SPECTRAL_RECONSTRUCTION_ADAPTIVE);
     json_object *frames=json_object_object_get(spec,"frames");
     if ((!water && p->volume.kind!=SPECTRAL_VOLUME_VF3D) ||
         !p->map.enabled || p->map.source_count<1 || p->map.source_count>SPECTRAL_MAP_LIGHTS ||
         p->glass_id[0] || p->diffuse.enabled ||
         p->probe.enabled || p->strip_count || p->sensor_count || p->display_sensor>=0 ||
         p->sampling.enabled || p->pixel_grid>1 || p->fresnel_camera_samples || p->use_scene_texture ||
-        p->volume.reconstruction!=SPECTRAL_RECONSTRUCTION_BOX || q->settings.spp!=1 ||
+        (p->volume.reconstruction!=SPECTRAL_RECONSTRUCTION_BOX && !mie_nodes) || q->settings.spp!=1 ||
         !json_object_is_type(spec,json_type_object) || json_object_object_length(spec)!=(unsigned)(2+mie) ||
         !json_object_is_type(frames,json_type_array) || !json_object_array_length(frames) ||
         json_object_array_length(frames)>SHUTTER_VOLUME_MAX_FILES)
-        return reject(diag,size,"recorded shutter needs the box-reconstructed VF3D or water estimator and one camera sample");
+        return reject(diag,size,"recorded shutter needs a supported VF3D or water reconstruction and one camera sample");
     uint64_t launches=(uint64_t)p->map.samples*p->map.source_count*q->settings.strata*q->settings.replicates;
     if (launches>UINT64_C(8388608))
         return reject(diag,size,"aggregate shutter photon budget exceeds 8388608 launches");

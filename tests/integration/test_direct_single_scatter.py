@@ -55,13 +55,40 @@ def qualify(cli, root):
     for key in ('first_scatter_w', 'higher_scatter_w', 'absorbed_w', 'escaped_w', 'receiver_w'):
         assert legacy[key] == band[key], key
     volume['direct_single_scatter'] = True
+    for estimator in ('continuous', 'adaptive'):
+        volume['reconstruction'] = estimator
+        result = run()['bands'][0]
+        assert math.isclose(result['center_single_radiance'], expected, rel_tol=1e-8)
+        assert result['higher_scatter_w'] == legacy['higher_scatter_w']
+        assert result['center_multiple_radiance'] > 0
+    volume['reconstruction_cell_m'] = .75 * volume['cell_m']
+    assert run()['bands'][0]['center_multiple_radiance'] > 0
+    del volume['reconstruction_cell_m']
+    # A trilinear gradient, viewed off grid nodes from either end of its axis.
+    values = [1 + .125*x + .25*y + .0625*z for z in range(4) for y in range(4) for x in range(4)]
+    (root / 'density.vf3d').write_bytes(header + struct.pack('<64f', *values) + bytes(64*17))
+    h = .0625
+    y, z = .03125, .015625
+    base = 1 + .25*(y+.125)/h + .0625*(z+.125)/h
+    column = h*(4*base + .125*7.5)
+    reference = 2*column*math.exp(-3*column)/(4*math.pi**2*lamp['aperture_m']**2)
+    for light_x, camera_x, dx in [(0, .875, 1), (.875, 0, -1)]:
+        lamp.update(origin_m=[light_x,y,z], direction=[dx,0,0])
+        q['inspection'].update(camera_position=dict(x=camera_x,y=y,z=z), camera_look_at=dict(x=.36,y=y,z=z))
+        measured = run()['bands'][0]['center_single_radiance']
+        assert math.isclose(measured, reference, rel_tol=1e-8), (measured,reference)
+    (root / 'density.vf3d').write_bytes(header + struct.pack('<64f', *([1.] * 64)) + bytes(64*17))
+    lamp.update(origin_m=[0,0,0], direction=[1,0,0])
+    q['inspection'].update(camera_position=dict(x=.875,y=0,z=0), camera_look_at=dict(x=.5,y=0,z=0))
     # Same opaque plane, placed between lamp and medium and then between camera and medium.
     plane = copy.deepcopy(scene['objects'][0])
     plane['object_id'] = 'opaque'
     scene['objects'].append(plane)
-    for x in (.1875, .625):
+    for x in (.1875, .375, .625):
         plane['transform']['position']['x'] = plane['primitive']['frame']['origin']['x'] = x
-        assert run()['bands'][0]['center_single_radiance'] == 0
+        blocked = run()['bands'][0]
+        assert blocked['center_single_radiance'] == 0
+        assert blocked['center_multiple_radiance'] == 0
     lamp['angular_radius_deg'] = 1
     run(False)
     print('PASS direct single scattering: analytic slab, grid, forward ledger, shadows and profile refusal')

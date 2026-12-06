@@ -316,7 +316,7 @@ grid refinement and exact checkpoint replay.
 Set `direct_single_scatter` to `true` inside `participating_volume_v1` to integrate
 light scattered once from each finite collimated beam into the camera.
 Use `vf3d_density`, the Mie phase table matching the optical curves, and the
-default box reconstruction for the remaining photon collisions. This option supports
+chosen reconstruction for the remaining photon collisions. This option supports
 the surface-map spectral profile with zero angular source radius and deterministic
 spectral bands. Glass and sampled spectral profiles are outside its supported scope.
 
@@ -329,8 +329,28 @@ density interval within the beam. The particle size, reference density and
 wavelength range must agree across the field, phase table and optical coefficients.
 
 Photon paths still propagate through every scattering event. Later volume events
-and scattered deposits on receiver surfaces use the existing estimators. The normal
+use the selected volume estimator. Scattered deposits on receivers use the surface estimator. The normal
 headless summary reports the selected mode, first and higher-order scattered watts,
 and their separate center-pixel radiances. The linear component film retains its
 first- and multiple-scatter channels. Run `make test-headless-spectral-volume` for
 the analytic slab, light and camera occlusion, forward energy and admission checks.
+
+## Higher-order reconstruction in recorded dust
+
+For a VF3D density field with a tabulated Mie phase function and direct single
+scattering, `reconstruction` accepts `box`, `continuous` and `adaptive`.
+The latter two reconstruct the higher-order directional source from normalized
+spatial kernels and evaluate the phase at the photon's wavelength and the
+camera direction. `cell_m` is a metric gather setting. The VF3D grid spacing
+and the particle producer's deposition radius are separate physical scales.
+
+The estimator evaluates the original phase table for each contributing collision.
+A narrow directional lobe can still produce bright local patches when only a
+few higher-order photons reach the camera. Compare multiple seeds, gather widths
+and photon counts. A broader material phase function changes the physical model.
+
+For a collimated light aligned with a nodal grid axis, V3 can reuse exact
+trilinear optical-depth integrals. The cache is bounded to one double per node
+per illuminated axis for unplaced grids of at most 1,048,576 nodes. Other
+configurations use direct integration. Both paths include extinction and
+surface shadow checks.

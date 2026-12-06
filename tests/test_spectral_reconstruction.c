@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 /* Native estimator tests: independent integration and HG oracle, no image-color
  * clipping. */
 #include "render/runtime_spectral_reconstruction_internal.h"
@@ -8,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static RuntimeSpectralVolume *volume(int mode) {
   RuntimeSpectralVolumeConfig cfg = {.kind = SPECTRAL_VOLUME_BOX,
@@ -568,7 +570,47 @@ static void source_stencil_cache(void) {
 
 #include "spectral_kernel_case.h"
 #include "spectral_wide_surface_case.h"
+/* Two normalized linear phase tables give an exact angular ratio at 580 nm. */
+static void tabulated_photon_direction(void) {
+  char path[] = "/tmp/optic-direction.XXXXXX";
+  int fd = mkstemp(path);
+  assert(fd >= 0);
+  FILE *file = fdopen(fd, "w");
+  assert(file);
+  fprintf(file, "optic_mie_phase_v1 2 3\n");
+  for (int b = 0; b < 2; ++b) {
+    double slope = b ? -.4 : .9;
+    fprintf(file, "%d %.17g %.17g %.17g\n", b ? 780 : 380,
+            (1-slope)/(4*M_PI), 1/(4*M_PI), (1+slope)/(4*M_PI));
+  }
+  assert(!fclose(file));
+  for (int mode = 1; mode <= 2; ++mode) {
+    for (int independent = 0; independent <= 1; ++independent) {
+      RuntimeSpectralVolume *v = volume(mode);
+      if (independent) v->config.reconstruction_cell_m = .075;
+      RayTracingSha256Context identity;
+      ray_tracing_sha256_init(&identity);
+      v->mie_phase = spectral_phase_load(path, &identity);
+      assert(v->mie_phase);
+      v->ledger[0].nm = 580;
+      RuntimeScene3D scene = {0};
+      Vec3 pos = vec3(.43,.46,.48);
+      bind(v, &scene);
+      event(v, pos);
+      v->points[0].first = false;
+      begin(v);
+      double forward = sample(v, pos);
+      assert(spectral_reconstruction_begin_ray(v, RuntimeRay3D_Make(pos, vec3(0,0,1))));
+      double backward = sample(v, pos);
+      assert(backward > 0 && fabs(forward/backward - 1.25/.75) < 1e-12);
+      RuntimeSpectralVolume_Free(v);
+    }
+  }
+  unlink(path);
+  puts("PASS wavelength-interpolated tabulated photon phase at both spatial scales");
+}
 int main(void) {
+  tabulated_photon_direction();
   kernel_cases();
   wide_surface_cases();
   independent_support();

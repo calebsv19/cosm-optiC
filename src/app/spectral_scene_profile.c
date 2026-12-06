@@ -301,7 +301,10 @@ static bool volume_config(json_object *obj, const char *dir, RuntimeSpectralVolu
     bool has_hg = json_object_object_get_ex(obj, "g", &hg);
     if (has_mie) {
         const char *path;
-        if (has_hg || v->reconstruction != SPECTRAL_RECONSTRUCTION_BOX ||
+        bool higher_order_nodes = v->direct_single_scatter && v->kind == SPECTRAL_VOLUME_VF3D &&
+            (v->reconstruction == SPECTRAL_RECONSTRUCTION_CONTINUOUS ||
+             v->reconstruction == SPECTRAL_RECONSTRUCTION_ADAPTIVE);
+        if (has_hg || (v->reconstruction != SPECTRAL_RECONSTRUCTION_BOX && !higher_order_nodes) ||
             !RayTracingJsonGetString(obj, "mie_phase_path", &path) || !*path ||
             strlen(path) != (size_t)json_object_get_string_len(mie) ||
             !RayTracingResolveExistingRequestPath(dir, path, v->mie_phase_path, sizeof(v->mie_phase_path)))
@@ -505,7 +508,7 @@ bool RuntimeSpectralProfile_Parse(json_object *s, const char *dir, RuntimeSpectr
             if (!out->map.enabled || !volume_config(volume, dir, &out->volume)) return false;
             if (out->volume.direct_single_scatter) {
                 if (!no_glass || out->volume.kind != SPECTRAL_VOLUME_VF3D ||
-                    !out->volume.mie_phase_path[0] || out->volume.reconstruction != SPECTRAL_RECONSTRUCTION_BOX ||
+                    !out->volume.mie_phase_path[0] ||
                     json_object_object_get(s, "sampling")) return false;
                 for (int i = 0; i < out->map.source_count; ++i)
                     if (out->map.sources[i].angular_radius_rad != 0) return false;

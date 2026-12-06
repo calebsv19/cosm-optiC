@@ -276,6 +276,8 @@ bool RuntimeSpectralVolume_Segment(RuntimeSpectralVolume *v, const RuntimeSpectr
                 t = (lo + hi) * .5;
             }
             Vec3 p = vec3_add(ray->origin, vec3_scale(ray->direction, t));
+            /* Reconstruction nodes index the original emitted wavelength by band. */
+            v->ledger[line->band].nm = line->vacuum_nm;
             if (!store_point(v, p, ray->direction, line->band, out->weight, !out->scatters)) return false;
             double u = RuntimeSpectral_Uniform64(id + 2);
             double mu = v->mie_phase ? spectral_phase_sample(v->mie_phase, line->vacuum_nm, u)
