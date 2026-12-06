@@ -70,3 +70,20 @@ and mass. Supply a fresh output path. The JSON receipt binds the output grid to
 the contributing checkpoints. Point the saved spectral profile at the VF3D and
 its native frame index. This per-frame workflow also supports saved inspection
 requests for independent camera poses.
+
+## Recorded impacts on a coated floor
+
+`tools/import_floor_motion.py` imports a saved `particle_sim_floor_motion_v1` single-patch run. Supply the expected SHA-256 from the producer's receipt, the matching native scenario JSON, a ParticleSim executable and the producer tools directory. The importer checks the scenario bytes and live scenario identity, reads the body poses from the native solver and writes a new self-contained scene under the selected parent.
+
+```sh
+python3 tools/import_floor_motion.py \
+  --motion /path/to/still.json.gz --sha256 "$MOTION_SHA256" \
+  --scenario /path/to/bounce.json --particle-tools /path/to/particle_sim/tools \
+  --particle-binary /path/to/particle_sim --parent /path/to/projects
+```
+
+Open the resulting `scene.json` and expand the ParticleSim track. The cloud inspector shows current surface, airborne and cumulative returned mass in mg. **Floor load** shows the surface grid in plan view. Orange denotes depletion and teal denotes accumulation relative to the starting load. **Density** shows the existing airborne column projection. The source run, scenario-matched poses, population snapshots, phase function and VF3D frames travel with the scene. The adjacent `request.json` renders the first flight through the native headless interface.
+
+The reference scene uses a fixed grazing camera and a broad collimated light. The moving black sphere is an opaque optical reference in the V3 photon-map path. Its radius and center come from the selected saved state. The floor uses neutral checker reflectances of 0.16 and 0.38, blended toward 0.82 by `1 − exp(−local_loading / initial_loading)`. These are synthetic display parameters. The airborne surrogate uses the producer's spherical-grain Mie calculation, a 20 µm diameter for the reference run and a complex index of 1.5 + 0.01i. Cloud-in-cell deposition conserves represented grain count on the 1 mm metric grid. A height comparable to one grid interval has limited optical resolution.
+
+A single clock selects the coating, field and ball. Regular observations are held until the next saved observation. The importer keeps every fourth millisecond of the reference run, the five review times and both sides of each impact. The pre-impact observation ends at the first microsecond tick at or after impact. The first post-impact sample starts at that tick. The exact producer time is retained in the population document. Sharp stills, backward seeks and physical shutter strata all select from this table. A simulation-domain shutter requires the evaluated sequence time to agree with the requested world time at every stratum. The example's 200 fps timeline puts 41 ms at frame 8 plus 1/5. The reference importer supports a horizontal Z-up floor, a single uniform rectangular patch, one native sphere and the synthetic powder material.

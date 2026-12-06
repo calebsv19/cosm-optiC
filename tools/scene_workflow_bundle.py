@@ -119,12 +119,22 @@ def snapshot_inputs(scene_path, request_path, dest):
     if type(render.get('start_frame', 0)) is not int or render.get('start_frame', 0) < 0:
         raise ValueError('invalid start_frame')
     if spectral:
+        recording = scene.get('extensions', {}).get('ray_tracing', {}).get('authoring', {}).get('particle_recording')
+        cursor_keys = set()
+        if recording and recording.get('schema') == 'optic_particle_recording_v1':
+            cursor_keys.add('start_frame')
+            if 'recorded_subframe' in render:
+                sub = render['recorded_subframe']
+                if not (isinstance(sub,list) and len(sub)==2 and all(type(i) is int for i in sub)
+                        and 0<=sub[0]<sub[1]<=2**32-1):
+                    raise ValueError('invalid recorded subframe')
+                cursor_keys.add('recorded_subframe')
         declared_scene = request.get('scene', {}).get('runtime_scene_path')
         if (not isinstance(declared_scene, str)
                 or contained(request_path.parent, declared_scene) != scene_path.resolve()
                 or render.get('integrator_3d') != 'disney_v3_spectral'
                 or render.get('frame_count', 1) != 1 or render.get('temporal_frames', 1) != 1
-                or set(render) - {'integrator_3d', 'width', 'height', 'frame_count',
+                or set(render) - cursor_keys - {'integrator_3d', 'width', 'height', 'frame_count',
                                   'temporal_frames', 'denoise_enabled', 'use_tiled_renderer'}
                 or render.get('denoise_enabled', False) is not False
                 or render.get('use_tiled_renderer', False) is not False

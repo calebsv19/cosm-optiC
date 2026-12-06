@@ -10,6 +10,14 @@
 /* Local headless calibration instrument. Exact quadrature over discrete atoms. */
 #define RUNTIME_SPECTRAL_PENCIL_MAX_LINES 16
 typedef struct RuntimeSpectralCameraCache RuntimeSpectralCameraCache;
+#define SPECTRAL_FLOOR_MAX_SIDE 32
+typedef struct {
+    int n;
+    double x,y,dx,dy,radius;
+    Vec3 center;
+    float loading[SPECTRAL_FLOOR_MAX_SIDE*SPECTRAL_FLOOR_MAX_SIDE];
+} RuntimeSpectralFloor;
+
 typedef struct {
     double vacuum_nm, watts, absorption_per_m;
     uint64_t sample_id;
@@ -306,6 +314,7 @@ typedef struct {
     RuntimeSpectralDiffuseConfig diffuse;
     RuntimeSpectralProbeConfig probe;
     RuntimeSpectralVolumeConfig volume;
+    RuntimeSpectralFloor floor;
     RuntimeSpectralVolume *active_volume; /* borrowed during headless preparation/render */
     RuntimeSpectralMapConfig map;
     double exterior_ior, glass_roughness;
@@ -332,7 +341,7 @@ typedef struct {
     int fresnel_reflections, total_internal_reflections;
     double glass_absorbed_w, medium_absorbed_w, medium_scattered_w;
     double inscattered, single_scatter;
-    bool volume_absorbed;
+    bool volume_absorbed, floor_ball_hit;
     bool receiver, receiver_front, depth_limited;
 } RuntimeSpectralPathReadout;
 

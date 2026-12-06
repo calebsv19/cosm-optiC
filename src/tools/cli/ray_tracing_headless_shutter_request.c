@@ -163,10 +163,13 @@ static bool admit_glass_asset(ShutterStillRequest *q, json_object *object) {
 
 /* Native Save includes ordinary 2D/legacy UI overlays. Empty paths and
    material rows add no alternate motion or optics owner to the V3 shot. */
-static bool admitted_authoring(json_object *author) {
+#include "import/particle_recording.h"
+
+static bool admitted_authoring(json_object *author, bool particles) {
     if (!json_object_is_type(author, json_type_object) ||
         !field(author, "scene_timeline") || !field(author, "camera_rig")) return false;
     json_object_object_foreach(author, key, value) {
+        if (particles && (!strcmp(key,"sequence") || !strcmp(key,"particle_recording"))) continue;
         if (!strcmp(key,"scene_timeline") || !strcmp(key,"camera_rig") || !strcmp(key,"shutter_volume"))
             continue;
         if (!strcmp(key,"environment") || !strcmp(key,"light_settings")) {
@@ -198,7 +201,9 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
             return refuse(diag, size, "shutter needs an authenticated scene-relative rigid recording");
         memcpy(q->rigid_revision, rev, sizeof(q->rigid_revision));
     }
-    if (json_object_object_get_ex(author, "sequence", NULL) ||
+    bool particles = ParticleRecordingBinding(q->scene) != NULL;
+    if (particles && (!recorded_volume || !ParticleRecordingValidate(q->scene,q->scene_path,diag,size))) return false;
+    if ((!particles && json_object_object_get_ex(author, "sequence", NULL)) ||
         json_object_object_get_ex(author, "atmosphere_attachment", NULL))
         return refuse(diag, size, "generic recorded and attached sources require a qualified shutter adapter");
     int editor_metadata = (field(ray, "editor_shutter_v1") != NULL) +
@@ -209,7 +214,7 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
         !json_object_is_type(objects, json_type_array) || !json_object_array_length(objects) ||
         json_object_array_length(objects) > 32 ||
         !fields(extensions, (q->rigid ? 2 : 1) + has_overlay_metadata) || !fields(ray, (q->rigid ? 3 : 2) + editor_metadata) ||
-        !admitted_authoring(author) ||
+        !admitted_authoring(author,particles) ||
         !field(ray, "spectral_transport_v1")) {
         return refuse(diag, size, "shutter needs a meter-scale authored camera rig and timeline, a saved explicit V3 profile, and no alternate legacy paths or material rows");
     }

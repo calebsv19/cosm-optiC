@@ -62,7 +62,7 @@ bool RuntimeSpectralTransport_Prepare(RuntimeNative3DPreparedFrame *frame,const 
     }
     if(requested)saved=*requested;
     if (!ParticleRecordingApply(frame->evaluatedSceneBound && frame->evaluatedScene.has_sequence ?
-            &frame->evaluatedScene.sequence : NULL,scene_path,&saved.volume,diag,size)) return false;
+            &frame->evaluatedScene.sequence : NULL,scene_path,&saved,diag,size)) return false;
     if(RuntimeSpectralTransport_Route(&saved)==RUNTIME_SPECTRAL_UNRESOLVED)
         RuntimeSpectralSurfacePath_Defaults(&saved);
     RuntimeSpectralTransportRoute selected=RuntimeSpectralTransport_Route(&saved);

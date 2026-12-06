@@ -30,6 +30,10 @@ static void surface_map_key(const RuntimeSpectralPencil *p, const RuntimeScene3D
     }
     if (include_volume && p->active_volume)
         ray_tracing_sha256_update(&h, RuntimeSpectralVolume_Digest(p->active_volume), 64);
+    if (p->floor.n) {
+        ray_tracing_sha256_update(&h, &p->floor.center, sizeof(p->floor.center));
+        ray_tracing_sha256_update(&h, &p->floor.radius, sizeof(p->floor.radius));
+    }
     ray_tracing_sha256_update(&h, p->glass_id, strlen(p->glass_id) + 1);
     ray_tracing_sha256_update(&h, p->receiver_id, strlen(p->receiver_id) + 1);
     ray_tracing_sha256_update(&h, &p->constant_ior, sizeof(p->constant_ior));
@@ -293,7 +297,7 @@ static bool populate(RuntimeSpectralSurfaceMap *m, const RuntimeSpectralPencil *
             r->glass_absorbed_w += hit.glass_absorbed_w;
             r->fresnel_reflections += hit.fresnel_reflections;
             r->total_internal_reflections += hit.total_internal_reflections;
-            if (hit.volume_absorbed)
+            if (hit.volume_absorbed || hit.floor_ball_hit)
                 r->absorbed_w += hit.weight;
             else if (hit.depth_limited)
                 r->limited_w += hit.weight;
@@ -464,7 +468,9 @@ fail:
     return NULL;
 }
 
-static double direct_direction(const RuntimeSpectralVolume *volume, double nm, Vec3 direction,
+#include "runtime_floor_replay.h"
+
+static double direct_direction(const RuntimeSpectralPencil *p, double nm, Vec3 direction,
                                const RuntimeSpectralLamp *s, double watts, const RuntimeScene3D *scene,
                                const RuntimeSpectralPathReadout *hit, const RuntimePlane3D *plane) {
     if (!watts) return 0;
@@ -482,7 +488,8 @@ static double direct_direction(const RuntimeSpectralVolume *volume, double nm, V
                                          &first) ||
         first.primitiveIndex != hit->primitive)
         return 0;
-    if (volume) watts *= RuntimeSpectralVolume_Transmission(volume, ray, t, nm);
+    if (FloorReplayBallHit(&p->floor,ray)<t) return 0;
+    if (p->active_volume) watts *= RuntimeSpectralVolume_Transmission(p->active_volume, ray, t, nm);
     return watts * fabs(cosine) / projected / (M_PI * M_PI * s->aperture_m * s->aperture_m);
 }
 double RuntimeSpectralSurfaceMap_Gather(const RuntimeSpectralSurfaceMap *m,
@@ -497,13 +504,13 @@ double RuntimeSpectralSurfaceMap_Gather(const RuntimeSpectralSurfaceMap *m,
         const RuntimeSpectralLamp *s = &p->map.sources[i];
         double watts = m->direct_watts[i][band];
         if (s->angular_radius_rad == 0)
-            L += direct_direction(p->active_volume, m->band_nm[band], s->direction, s, watts, scene, hit,
+            L += direct_direction(p, m->band_nm[band], s->direction, s, watts, scene, hit,
                                   plane);
         else if (watts > 0) {
             /* Equal projected-area quadrature across the disk, including penumbra. */
             for (int j = 0; j < 64; ++j) {
                 Vec3 direction = disk_direction(s, (j + .5) / 64, j * 2.399963229728653);
-                L += direct_direction(p->active_volume, m->band_nm[band], direction, s, watts / 64, scene,
+                L += direct_direction(p, m->band_nm[band], direction, s, watts / 64, scene,
                                       hit, plane);
             }
         }

@@ -26,6 +26,7 @@ enum {
   CHECK,
   TRAIL,
   OPEN_STILL,
+  FLOOR,
   SCENE,
   LAMP, LAMP_X_MINUS, LAMP_X_PLUS, LAMP_Y_MINUS, LAMP_Y_PLUS, LAMP_Z_MINUS, LAMP_Z_PLUS,
   BUTTON_COUNT
@@ -38,7 +39,7 @@ static struct {
   bool job_checked;
   char *selected;
   int mode, axis, ordinal;
-  bool scene, valid, pinned, trail, lamp_open;
+  bool scene, valid, pinned, trail, lamp_open, coating;
   TimelineSample time, pin;
   unsigned long long revision, pin_revision;
   SDL_Rect buttons[BUTTON_COUNT], plot;
@@ -275,6 +276,12 @@ static void make_texture(SDL_Renderer *r, const CloudSample *v) {
   if (view.owner && (view.owner != r || nx != view.texture_width ||
                      ny != view.texture_height))
     drop_texture();
+  json_object *floor = get(v->population,"floor_state"), *cells = get(floor,"relative_loading");
+  int side = json_object_get_int(get(floor,"side"));
+  bool coating = view.coating && view.axis==2 && side>0 && side<=32 &&
+                 json_object_is_type(cells,json_type_array) && json_object_array_length(cells)==(size_t)side*side;
+  double x0=json_object_get_double(get(floor,"x_m")), y0=json_object_get_double(get(floor,"y_m"));
+  double dx=json_object_get_double(get(floor,"dx_m")), dy=json_object_get_double(get(floor,"dy_m"));
   uint8_t *pixels = malloc((size_t)nx * ny * 4);
   if (pixels) {
     for (int y = 0; y < ny; y++) {
@@ -282,6 +289,19 @@ static void make_texture(SDL_Renderer *r, const CloudSample *v) {
       for (int x = 0; x < nx; x++) {
         double t =
             fmin(1., log1p(v->columns[view.axis][y * nx + x]) / log(101.));
+        if (coating && dx>0 && dy>0) {
+          double u=(v->origin[0]+x*v->spacing-x0)/dx, vcoord=(v->origin[1]+y*v->spacing-y0)/dy;
+          if (u>=0 && u<side && vcoord>=0 && vcoord<side) {
+            double load=json_object_get_double(json_object_array_get_idx(cells,(int)vcoord*side+(int)u));
+            double amount=fmin(1,fabs(load-1));
+            const uint8_t neutral[]={128,138,147}, low[]={190,87,44}, high[]={46,186,160};
+            const uint8_t *color=load<1 ? low : high;
+            for (int channel=0;channel<3;channel++)
+              *dest++=lround(neutral[channel]*(1-amount)+color[channel]*amount);
+            *dest++=255;
+            continue;
+          }
+        }
         *dest++ = 14 + lround(168 * t * t);
         *dest++ = 23 + lround(190 * t);
         *dest++ = 32 + lround(186 * t);
@@ -432,6 +452,19 @@ json_object *SceneEditorCloudRead(void) {
   json_object_object_add(o, "trail_ready",
                          json_object_new_boolean(s->request.include_trail &&
                                                  !s->trail_incomplete));
+  json_object *floor_state=get(s->population,"floor_state");
+  if (floor_state) {
+    json_object_object_add(o,"patch",json_object_get(get(floor_state,"patch")));
+    json_object_object_add(o,"mass",json_object_get(get(floor_state,"mass")));
+    json_object_object_add(o,"floor_load_visible",json_object_new_boolean(view.coating && view.axis==2));
+    SDL_Rect button=view.buttons[FLOOR];
+    if (button.w>0) {
+      json_object *center=json_object_new_array();
+      json_object_array_add(center,json_object_new_int(button.x+button.w/2));
+      json_object_array_add(center,json_object_new_int(button.y+button.h/2));
+      json_object_object_add(o,"floor_button_center",center);
+    }
+  }
   json_object_object_add(o, "visible_step",
                          json_object_new_int(s->request.step));
   json_object_object_add(o, "visible_seconds",
@@ -534,9 +567,10 @@ bool SceneEditorCloudDraw(SDL_Renderer *r, SDL_Rect vp) {
   }
   const char *names[] = {"Probes",          "Density",      "Both",
                          planes[view.axis], "Pin playhead", "Optical check",
-                         "Trail",           "Open still"};
-  int widths[] = {62, 68, 49, 44, 94, 99, 46, 76};
+                         "Trail",           "Open still", "Floor load"};
+  int widths[] = {62, 68, 49, 44, 94, 99, 46, 76, 83};
   for (int i = 0; i < SCENE; i++) {
+    if (i == FLOOR && !get(ParticleRecordingActive(),"floor_motion_v1")) continue;
     if (i == OPEN_STILL && !view.image[0])
       continue;
     if (x + widths[i] > vp.x + vp.w - 8) {
@@ -547,7 +581,7 @@ bool SceneEditorCloudDraw(SDL_Renderer *r, SDL_Rect vp) {
     x += widths[i] + 4;
     bool ready = matches(view.visible, row) && !view.visible->error[0];
     SceneEditorSharedUiPanelButton(r, 19, i + 1, view.buttons[i], names[i],
-                                   i == view.mode || (i == TRAIL && view.trail),
+                                   i == view.mode || (i == TRAIL && view.trail) || (i == FLOOR && view.coating),
                                    i == PIN ? ready
                                             : i != CHECK || view.pinned);
   }
@@ -559,6 +593,12 @@ bool SceneEditorCloudDraw(SDL_Renderer *r, SDL_Rect vp) {
              s->request.seconds, view.requested_seconds);
   else
     snprintf(info, sizeof(info), "Loading %.3f s", view.requested_seconds);
+  if (s && !s->error[0] && get(s->population,"floor_state")) {
+    json_object *f=get(s->population,"floor_state"), *m=get(f,"mass");
+    snprintf(info,sizeof(info),"%s  %.3f ms   |   Floor %.4f mg   Air %.4f mg   Returned %.4f mg",
+      str(f,"patch"),1000*s->request.seconds,1e6*json_object_get_double(get(m,"attached_kg")),
+      1e6*json_object_get_double(get(m,"airborne_kg")),1e6*json_object_get_double(get(m,"returned_on_patch_kg")));
+  }
   label(r, (SDL_Rect){vp.x + 12, y + 29, vp.w - 24, 22}, info, ink);
   SDL_Rect area = {vp.x + 20, y + 58, vp.w - 40, vp.y + vp.h - y - 130};
   if (s && !s->error[0] && area.h >= 12) {
@@ -570,6 +610,8 @@ bool SceneEditorCloudDraw(SDL_Renderer *r, SDL_Rect vp) {
         "%s projection   ·   %.3g m grid   ·   Full scale %.3g particles/m² "
         "(log)",
         planes[view.axis], s->spacing, 100 * s->reference_density);
+    if (view.coating && view.axis==2 && get(s->population,"floor_state"))
+      snprintf(info,sizeof(info),"Surface loading   ·   Rust: depleted   Gray: initial   Teal: 2× initial or higher");
     label(r, (SDL_Rect){vp.x + 12, vp.y + vp.h - 43, vp.w - 24, 20}, info,
           muted);
   }
@@ -596,9 +638,17 @@ bool SceneEditorCloudEvent(const SDL_Event *e) {
         int k=i-LAMP_X_MINUS;
         double step=(SDL_GetModState() & KMOD_SHIFT) ? .10 : .01;
         SceneEditorRecordedLampMove(k/2,(k%2 ? step : -step),SceneEditorDocumentRevision(),view.feedback,sizeof(view.feedback));
-      } else if (i <= BOTH)
-        view.mode = i;
-      else if (i == AXIS) {
+      } else if (i <= BOTH) {
+        if (view.coating) view.uploaded=view.upload_failed=false;
+        view.coating=false;
+        view.mode=i;
+      }
+      else if (i == FLOOR) {
+        view.coating=!view.coating;
+        view.axis=2; view.mode=DENSITY;
+        view.uploaded=view.upload_failed=false;
+      } else if (i == AXIS) {
+        view.coating=false;
         view.axis = (view.axis + 1) % 3;
         view.uploaded = view.upload_failed = false;
       } else if (i == SCENE)

@@ -536,6 +536,10 @@ int main(int argc, char** argv) {
         cloud_acceptance(&editor,!strcmp(argv[3],"--cloud-fraction"));
         DestroySceneEditor(&editor);TTF_Quit();SDL_Quit();return 0;
     }
+    if (argc==4 && !strcmp(argv[3],"--floor-recording")) {
+        floor_recording_acceptance(&editor);
+        DestroySceneEditor(&editor);TTF_Quit();SDL_Quit();return 0;
+    }
     if (argc>=4 && !strcmp(argv[3],"--particle-recording")) {
         particle_recording_acceptance(&editor,argc==5?argv[4]:NULL);
         DestroySceneEditor(&editor);TTF_Quit();SDL_Quit();return 0;

@@ -3,6 +3,8 @@
 #include "ray_tracing_headless_shutter_request.h"
 #include "app/ray_tracing_request_utils.h"
 #include "render/runtime_spectral_volume.h"
+#include "import/particle_recording.h"
+#include "import/sequence_clock_json.h"
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
@@ -165,6 +167,25 @@ bool ShutterRecordedVolume_Read(ShutterStillRequest *q,json_object *spec,char *d
 bool ShutterRecordedVolume_Plan(ShutterStillRequest *q,const ShutterExposurePlan *plan,char *diag,size_t size) {
     ShutterRecordedVolume *volume=q->recorded_volume;
     if (!volume) return true;
+    json_object *binding = ParticleRecordingBinding(q->scene);
+    if (binding) {
+        json_object *ray=json_object_object_get(json_object_object_get(q->scene,"extensions"),"ray_tracing");
+        json_object *author=json_object_object_get(ray,"authoring");
+        SequenceClock clock;
+        if (!SequenceClockFromJson(json_object_object_get(author,"sequence"),&clock)) return false;
+        for (unsigned i=0;i<q->settings.strata;i++) {
+            SequenceEvaluation e;
+            TimelineSample s=q->settings.held_world ? plan->held_sample : plan->samples[i];
+            if (SequenceClockEvaluateHeldSample(&clock,s,&e)!=SEQUENCE_OK) return false;
+            SequenceTime world=q->settings.held_world ? q->settings.held_simulation_time : plan->times[i];
+            if (SequenceTimeCompare(world,e.simulation_time))
+                return reject(diag,size,"particle shutter needs the recorded world clock at the requested simulation time");
+            int row=ParticleRecordingIndex(binding,e.simulation_time);
+            if (row<0 || (unsigned)row>=volume->count) return reject(diag,size,"no particle sample at shutter time");
+            volume->sample_index[i]=(unsigned)row;
+        }
+        return true;
+    }
     SequenceTime start=q->settings.held_world ? q->settings.held_simulation_time : plan->open;
     SequenceTime stop=q->settings.held_world ? start : plan->close;
     SequenceTime a,b;
@@ -211,6 +232,8 @@ bool ShutterRecordedVolume_Evaluate(const ShutterStillRequest *q,const ShutterEx
     RuntimeSpectralVolume_Identity(p.active_volume,&out->map);
     SequenceTime t=q->settings.held_world ? q->settings.held_simulation_time : plan->times[stratum];
     double time=(double)t.numerator/t.denominator;
+    if (ParticleRecordingBinding(q->scene))
+        time=(double)pin->tick*v->rate.denominator/v->rate.numerator;
     bool ok=out->map.volume_frame==pin->tick &&
             !strcmp(out->map.volume_source_sha,pin->source.sha256) &&
             !strcmp(out->map.volume_frame_sha,pin->water_frame.path[0] ? pin->water_frame.sha256 : pin->source.sha256) &&

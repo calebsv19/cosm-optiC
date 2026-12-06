@@ -26,6 +26,8 @@ double RuntimeSpectralPencil_Index(const RuntimeSpectralPencil *p, double vacuum
                 1.01046945 * l2 / (l2 - 103.560653));
 }
 
+#include "runtime_floor_replay.h"
+
 /* An ordinary rectangular emitter also occludes a forward path that returns
  * to it after refraction or reflection. The launch point itself is excluded. */
 static double return_to_area_distance(const RuntimeSpectralSurfacePathConfig *a, Ray3D ray, double limit) {
@@ -70,14 +72,20 @@ static bool trace_closed_dielectric(const RuntimeScene3D *scene, const RuntimeSp
                 return false;
         }
         if (limit < (surface ? hit.t : INFINITY)) return !inside;
+        double ball = FloorReplayBallHit(&p->floor, ray);
         if (p->active_volume && !inside && !p->surface_path.enabled) {
             bool restart;
             if (step >= 1024 ||
-                !RuntimeSpectralVolume_Segment(p->active_volume, line, &ray, surface ? hit.t : INFINITY,
+                !RuntimeSpectralVolume_Segment(p->active_volume, line, &ray, fmin(ball,limit),
                                                camera, step, out, &restart))
                 return false;
             if (out->volume_absorbed) return true;
             if (restart) continue;
+        }
+        if (ball < limit) {
+            out->position = vec3_add(ray.origin,vec3_scale(ray.direction,ball));
+            out->floor_ball_hit = true;
+            return !inside;
         }
         if (!surface) return !inside;
         out->position = hit.position;

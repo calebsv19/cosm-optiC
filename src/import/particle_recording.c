@@ -5,6 +5,7 @@
 #include "import/scene_timeline_document_io.h"
 #include "import/sequence_clock_json.h"
 #include <limits.h>
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -174,6 +175,18 @@ bool ParticleRecordingValidate(json_object *scene, const char *path,
              json_object_array_length(source_rows) ==
                  json_object_array_length(rows) &&
              !strcmp(str(replay, "phase_sha256"), str(b, "phase_sha256")));
+  json_object *floor = get(b,"floor_motion_v1");
+  if (ok && replay) {
+    bool floor_index = !strcmp(str(replay,"schema"),"optic_floor_replay_index_v1");
+    ok = floor_index == (floor != NULL);
+    if (floor_index && ok) {
+      ok = json_object_is_type(floor,json_type_object) &&
+           !strcmp(str(floor,"pose_sha256"),str(replay,"pose_sha256")) &&
+           !strcmp(str(floor,"motion_sha256"),str(replay,"motion_sha256")) &&
+           asset(path,floor,"pose_path","pose_sha256",file) &&
+           asset(path,floor,"motion_path","motion_sha256",file);
+    }
+  }
   int64_t previous = -1;
   size_t i = 0;
   for (; ok && i < json_object_array_length(rows); ++i) {
@@ -256,10 +269,47 @@ bool ParticleRecordingValidate(json_object *scene, const char *path,
   }
   return true;
 }
+static bool finite_number(json_object *value, double *out) {
+  if (!json_object_is_type(value,json_type_double) && !json_object_is_type(value,json_type_int))
+    return false;
+  *out=json_object_get_double(value);
+  return isfinite(*out);
+}
+
+static bool decode_floor(json_object *state, RuntimeSpectralFloor *floor) {
+  if (!integer(state,"side",1,SPECTRAL_FLOOR_MAX_SIDE)) return false;
+  floor->n=json_object_get_int(get(state,"side"));
+  json_object *center=get(state,"center_m"), *cells=get(state,"relative_loading");
+  if (!json_object_is_type(center,json_type_array) || json_object_array_length(center)!=3 ||
+      !json_object_is_type(cells,json_type_array) || json_object_array_length(cells)!=(size_t)floor->n*floor->n ||
+      !finite_number(get(state,"x_m"),&floor->x) || !finite_number(get(state,"y_m"),&floor->y) ||
+      !finite_number(get(state,"dx_m"),&floor->dx) || !(floor->dx>0) ||
+      !finite_number(get(state,"dy_m"),&floor->dy) || !(floor->dy>0) ||
+      !finite_number(get(state,"radius_m"),&floor->radius) || !(floor->radius>0)) return false;
+  double pos[3];
+  for (int i=0;i<3;i++)
+    if (!finite_number(json_object_array_get_idx(center,i),pos+i)) return false;
+  floor->center=vec3(pos[0],pos[1],pos[2]);
+  for (int i=0;i<floor->n*floor->n;i++) {
+    double value;
+    if (!finite_number(json_object_array_get_idx(cells,i),&value) || value<0 || value>FLT_MAX) return false;
+    floor->loading[i]=(float)value;
+  }
+  return true;
+}
+
+static bool load_floor(const char *path, RuntimeSpectralFloor *floor) {
+  json_object *population=json_object_from_file(path);
+  bool ok=decode_floor(get(population,"floor_state"),floor);
+  if (population) json_object_put(population);
+  return ok;
+}
+
 bool ParticleRecordingApply(const SequenceEvaluation *at,
                             const char *scene_path,
-                            RuntimeSpectralVolumeConfig *volume, char *message,
+                            RuntimeSpectralPencil *profile, char *message,
                             size_t size) {
+  RuntimeSpectralVolumeConfig *volume = &profile->volume;
   if (!active || !volume->kind)
     return true;
   int index = at ? ParticleRecordingIndex(active, at->simulation_time) : -1;
@@ -273,6 +323,8 @@ bool ParticleRecordingApply(const SequenceEvaluation *at,
              population) ||
       !asset(scene_path, active, "phase_path", "phase_sha256", phase))
     return fail(message, size, "selected sample changed after admission");
+  if (get(active, "floor_motion_v1") && !load_floor(population,&profile->floor))
+    return fail(message,size,"invalid floor state");
   strcpy(volume->path, field);
   strcpy(volume->mie_phase_path, phase);
   volume->frame_index = json_object_get_int(get(row, "step"));

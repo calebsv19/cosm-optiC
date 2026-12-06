@@ -19,6 +19,8 @@ bool RuntimeSpectralFilm_IsClosedMesh(const char *id) {
     return false;
 }
 
+#include "runtime_floor_replay.h"
+
 bool RuntimeSpectralFilm_Supported(const RuntimeScene3D *scene, const RuntimeSpectralPencil *p) {
     bool glass = p->volume.kind && !p->glass_id[0], receiver = false, panel = !p->diffuse.enabled;
     if ((!p->map.source_count && scene->primitiveCount != 2) || scene->volume.enabled ||
@@ -165,7 +167,7 @@ static bool spectral_film_region(const RuntimeSpectralPencil *p, const RuntimeSp
                         if (p->volume.direct_single_scatter) {
                             if (!b) {
                                 memset(first_scatter, 0, sizeof(first_scatter));
-                                double limit = hit.receiver ? vec3_length(vec3_sub(hit.position, ray.origin)) : INFINITY;
+                                double limit = (hit.receiver || hit.floor_ball_hit) ? vec3_length(vec3_sub(hit.position, ray.origin)) : INFINITY;
                                 spectral_direct_scatter(p, cached, scene, ray, limit, st, first_scatter);
                             }
                             hit.single_scatter += first_scatter[b];
@@ -198,6 +200,12 @@ static bool spectral_film_region(const RuntimeSpectralPencil *p, const RuntimeSp
                             reflectance = RuntimeSpectralCurve_Value(&p->reflectance, line.vacuum_nm) *
                                           RuntimeSpectral_RGBBasis(hit.receiver_rgb, line.vacuum_nm);
                             radiance *= reflectance;
+                        }
+                        if (p->floor.n && hit.receiver &&
+                            !strcmp(scene->primitives[hit.primitive].source.objectId,p->receiver_id)) {
+                            double coating = FloorReplayReflectance(&p->floor,hit.position);
+                            reflectance *= coating;
+                            radiance *= coating;
                         }
                         if (sky && hit.receiver &&
                             !strcmp(scene->primitives[hit.primitive].source.objectId, p->diffuse.panel_id)) {

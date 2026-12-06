@@ -105,6 +105,8 @@ static bool beam_interval(const RuntimeSpectralLamp *lamp, Ray3D ray, double *lo
     return *hi > *lo;
 }
 
+#include "runtime_floor_replay.h"
+
 void spectral_direct_scatter(const RuntimeSpectralPencil *p, const RuntimeSpectralSurfaceMap *map,
                              const RuntimeScene3D *scene, Ray3D ray, double limit,
                              const RuntimeSpectralMapStats *stats, double *radiance) {
@@ -149,7 +151,7 @@ void spectral_direct_scatter(const RuntimeSpectralPencil *p, const RuntimeSpectr
                     double dist = vec3_dot(vec3_sub(pos,lamp->origin),lamp->direction);
                     Ray3D incoming = RuntimeRay3D_Make(pos, vec3_scale(lamp->direction,-1));
                     HitInfo3D blocker;
-                    if (RuntimeRay3D_TraceSceneFirstHit(scene,&incoming,1e-8,dist,&blocker)) continue;
+                    if (FloorReplayBallHit(&p->floor,incoming) < dist || RuntimeRay3D_TraceSceneFirstHit(scene,&incoming,1e-8,dist,&blocker)) continue;
                     double total = view_column + spectral_field_mass(&it,a,t) + light_column(map,v,incoming,dist);
                     double measure = (b-lo)*weights[j]*rho;
                     for (int k = 0; k < stats->band_count; ++k)

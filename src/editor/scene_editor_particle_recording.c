@@ -180,6 +180,11 @@ void SceneEditorParticleTrackDraw(SDL_Renderer *r, const TimelineLayout *l,
            json_object_get_double(get(b, "represented_count")), extent[0][0],
            extent[0][1], extent[0][2], extent[1][0], extent[1][1],
            extent[1][2]);
+  if (get(b,"floor_motion_v1")) {
+    snprintf(state,sizeof(state),"Shot %.3f s   |   Recorded %.6f s   |   Sample %d/%zu",
+      (double)e.presentation_time.numerator/e.presentation_time.denominator,sec,i+1,json_object_array_length(rows));
+    snprintf(material,sizeof(material),"Recorded floor coating and airborne grains   |   Open the cloud view for mass and surface loading");
+  }
   int left = track.x + 154;
   SceneEditorLabelLeft(r, (SDL_Rect){track.x + 5, track.y + 24, 72, 22},
                        "< Previous", ink);

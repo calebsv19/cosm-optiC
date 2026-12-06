@@ -107,3 +107,53 @@ static void particle_recording_acceptance(SceneEditor *editor,
   fprintf(f, "%s\n", SceneEditorDocumentPath());
   fclose(f);
 }
+
+/* Two-strike regression. The compiled desktop scene loader and editor render
+ * service use the same portable recording as the headless comparison. */
+static json_object *cloud_visible(SceneEditor *editor, int step);
+static void cloud_ui_click(SceneEditor *editor, int x, int y);
+static void floor_recording_acceptance(SceneEditor *editor) {
+  assert(json_object_object_get(ParticleRecordingActive(),"floor_motion_v1"));
+  if (getenv("OPTIC_FLOOR_REOPEN")) {
+    assert_recorded_sample(41000);
+    return;
+  }
+  const unsigned ms[] = {130, 41, 32, 101, 90, 41, 200};
+  for (size_t i=0;i<sizeof(ms)/sizeof(ms[0]);i++) {
+    TimelineSample t={(int64_t)(ms[i]/5),ms[i]%5,5};
+    assert(SceneEditorTimelineSeekSample(t));
+    assert_recorded_sample(ms[i]*1000);
+  }
+  choose_menu(editor,-1,SCENE_WORKSPACE_RENDER);
+  assert(SceneEditorTimelineSeekSample((TimelineSample){8,1,5}));
+  json_object *obs=cloud_visible(editor,41000);
+  json_object *mass=json_object_object_get(obs,"mass");
+  assert(json_object_get_double(json_object_object_get(mass,"airborne_kg"))>1.32e-7);
+  json_object *button=json_object_object_get(obs,"floor_button_center");
+  assert(button);
+  cloud_ui_click(editor,json_object_get_int(json_object_array_get_idx(button,0)),
+                         json_object_get_int(json_object_array_get_idx(button,1)));
+  json_object_put(obs);
+  obs=cloud_visible(editor,41000);
+  assert(json_object_get_boolean(json_object_object_get(obs,"floor_load_visible")));
+  assert(json_object_to_file("floor-inspection.json",obs)==0);
+  json_object_put(obs);
+  capture(editor,"floor-editor.ppm");
+  assert(SceneEditorTimelineSeek(18));
+  char why[512];
+  SceneEditorRenderOptions o=SceneEditorRenderOptionsGet();
+  o.integrator=RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL;
+  o.width=401; o.height=181; o.temporal_frames=1; o.frame=18;
+  assert(SceneEditorRenderStart("floor-between-strikes",&o,SceneEditorDocumentRevision(),why,sizeof(why)));
+  while(SceneEditorRenderActive()) {SceneEditorRenderPoll();SDL_Delay(5);}
+  json_object *job=SceneEditorRenderJobRead("floor-between-strikes",true,why,sizeof(why));
+  assert(job && json_object_get_boolean(json_object_object_get(job,"artifact_integrity")));
+  assert(json_object_to_file("floor-desktop.json",job)==0);
+  json_object_put(job);
+  assert(SceneEditorTimelineSeekSample((TimelineSample){8,1,5}));
+  assert(SceneEditorChromeActionsSaveAuthoring());
+  FILE *saved=fopen("floor-reopen-path.txt","w");
+  assert(saved);
+  fprintf(saved,"%s\n",SceneEditorDocumentPath());
+  fclose(saved);
+}

@@ -112,6 +112,8 @@ static bool prepared_positions_match(const RuntimeNative3DPreparedFrame *frame,
     return true;
 }
 
+#include "import/particle_recording.h"
+
 static bool prepared_glass_asset_matches(const ShutterStillRequest *q) {
     if (!q->glass_asset_path[0]) return true;
     const RayTracingRuntimeMeshAssetSet *set = ray_tracing_runtime_mesh_assets_last();
@@ -137,7 +139,8 @@ static bool prepare(const ShutterStillRequest *q, const ShutterExposurePlan *pla
         return false;
     }
     evaluated.snapshot.rigid_shutter = q->rigid;
-    if (evaluated.snapshot.has_sequence || evaluated.snapshot.simulation.valid ||
+    bool particles = ParticleRecordingBinding(q->scene) != NULL;
+    if (evaluated.snapshot.has_sequence != particles || evaluated.snapshot.simulation.valid ||
         q->rigid != RuntimeRigidResultActive() ||
         !evaluated.snapshot.camera.selected ||
         SequenceTimeCompare(evaluated.snapshot.camera.motion_time, mapped->motion_time)) {
