@@ -11,6 +11,12 @@ void RuntimeMaterialPayload3D_Reset(RuntimeMaterialPayload3D* payload) {
     payload->materialId = -1;
 }
 
+/* The curve-scene fixture contains ordinary surface materials. */
+bool RuntimeMaterialPayload3D_IsVisualEmissionProxy(int scene_object_index) {
+    (void)scene_object_index;
+    return false;
+}
+
 bool RuntimeMaterialPayload3D_ResolveFromSceneObjectIndex(
     int scene_object_index,
     RuntimeMaterialPayload3D* out_payload) {
