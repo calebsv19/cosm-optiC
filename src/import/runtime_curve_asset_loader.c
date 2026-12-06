@@ -291,9 +291,12 @@ static bool curve_parse_instance_transform(
     instance->position_x = position.x * world_scale;
     instance->position_y = position.y * world_scale;
     instance->position_z = position.z * world_scale;
-    instance->rotation_x = rotation.x;
-    instance->rotation_y = rotation.y;
-    instance->rotation_z = rotation.z;
+    /* Scene transforms are authored in degrees, as for the carrier mesh.
+       RuntimeCurveSceneInstance3D applies Euler rotations in radians. */
+    const double degrees_to_radians = 0.017453292519943295769;
+    instance->rotation_x = rotation.x * degrees_to_radians;
+    instance->rotation_y = rotation.y * degrees_to_radians;
+    instance->rotation_z = rotation.z * degrees_to_radians;
     instance->uniform_scale = scale.x * world_scale;
     return true;
 }
