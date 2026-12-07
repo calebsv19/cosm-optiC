@@ -56,6 +56,7 @@ static int assignment_limit(int y,SDL_Rect b) {
 }
 int SceneEditorSurfaceMaterialHeaderRender(SDL_Renderer *r, SDL_Rect b, int index) {
     assignment_bounds = b;
+    if (index != solid_index || assignment_mode || assignment_section != 1) solid_end();
     memset(assignment_actions, 0, sizeof(assignment_actions));
     memset(assignment_sections, 0, sizeof(assignment_sections));
     memset(assignment_resets, 0, sizeof(assignment_resets));
@@ -63,7 +64,7 @@ int SceneEditorSurfaceMaterialHeaderRender(SDL_Renderer *r, SDL_Rect b, int inde
     assignment_preview = assignment_confirm = assignment_cancel = (SDL_Rect){0};
     if (assignment_selected != index) {
         cancel();graph_panel_reset();assignment_close(); assignment_selected = index; status[0] = 0;
-        assignment_section = RuntimeSurfaceGraphActive(index) || RuntimeSurfaceMappingActive(index) ? 1 : 0;
+        assignment_section = SceneEditorSolidGraphAttached(index) || RuntimeSurfaceGraphActive(index) || RuntimeSurfaceMappingActive(index) ? 1 : 0;
     }
     if (assignment_mode && assignment_revision != SceneEditorDocumentRevision()) {
         assignment_close(); snprintf(status, sizeof(status), "Document changed; choose the assignment again.");
@@ -102,7 +103,7 @@ int SceneEditorSurfaceMaterialHeaderRender(SDL_Renderer *r, SDL_Rect b, int inde
     }
     if (assignment_expanded) {
         json_object *row=current(index);
-        const char *family=composition_row(row)?"Image + procedural composition":RuntimeSurfaceGraphActive(index)?"Procedural graph":
+        const char *family=SceneEditorSolidGraphAttached(index)?"Solid material graph":composition_row(row)?"Image + procedural composition":RuntimeSurfaceGraphActive(index)?"Procedural graph":
             RuntimeSurfaceMappingActive(index)?"Mapped material":"Legacy material";
         json_object *meta=get(row,"material_authoring");
         const char *name=json_object_get_string(get(meta,"name"));

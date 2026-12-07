@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -35,6 +36,26 @@ static void test_snow_composition(void) {
         &graph, &input, materials, 2u, &underside, &report));
     assert(high.base_color_b > low.base_color_b + 0.4);
     assert(fabs(underside.base_color_b - low.base_color_b) < 1e-9);
+
+    /* Insert another slope factor into the snow mask through the public edit API.
+       With full snowline coverage and half slope, the weight changes from .5 to .25. */
+    char digest[PROCEDURAL_SOLID_MATERIAL_GRAPH_DIGEST_CAPACITY];
+    double weights[PROCEDURAL_SOLID_MATERIAL_GRAPH_MAX_LAYERS];
+    input.slope = 0.5;
+    assert(ProceduralSolidMaterialGraphV1_EvaluateWithReadback(
+        &graph, &input, materials, 2, &low, weights, &report));
+    assert(fabs(weights[1] - 0.5) < 1e-12);
+    assert(ProceduralSolidMaterialGraphV1_Digest(&graph, digest, &report));
+    assert(ProceduralSolidMaterialGraphV1_AddNode(
+        &graph, digest, "adjusted", PROCEDURAL_SOLID_MATERIAL_NODE_MULTIPLY,
+        "snow_mask", "slope", NULL, &graph, &report));
+    assert(ProceduralSolidMaterialGraphV1_Digest(&graph, digest, &report));
+    assert(ProceduralSolidMaterialGraphV1_SetLayerWeight(
+        &graph, digest, "snow_material", "adjusted", &graph, &report));
+    assert(ProceduralSolidMaterialGraphV1_EvaluateWithReadback(
+        &graph, &input, materials, 2, &high, weights, &report));
+    assert(fabs(weights[1] - 0.25) < 1e-12);
+    assert(high.base_color_b < low.base_color_b);
 }
 
 static void test_named_selector_node(void) {
@@ -57,10 +78,17 @@ static void test_named_selector_node(void) {
     snprintf(graph.nodes[0].region_kind, sizeof(graph.nodes[0].region_kind),
              "upper");
     snprintf(graph.surface_mapping_ref,sizeof(graph.surface_mapping_ref),"brick-chart");
+    char path[1024];
+    const char *tmp = getenv("TMPDIR");
+    int length = snprintf(path, sizeof(path), "%s/selector_graph.XXXXXX", tmp ? tmp : "/tmp");
+    assert(length > 0 && (size_t)length < sizeof(path));
+    int fd = mkstemp(path);
+    assert(fd >= 0);
+    assert(close(fd) == 0);
     assert(ProceduralSolidMaterialGraphV1_SaveJsonFileAtomic(
-        "/tmp/named_selector_graph.json", &graph, &report));
+        path, &graph, &report));
     assert(ProceduralSolidMaterialGraphV1_LoadJsonFile(
-        "/tmp/named_selector_graph.json", &loaded, &report));
+        path, &loaded, &report));
     assert(!strcmp(loaded.surface_mapping_ref,"brick-chart"));
     char original_id[sizeof(loaded.layers[0].material_id)];
     snprintf(original_id,sizeof(original_id),"%s",loaded.layers[0].material_id);
@@ -85,7 +113,7 @@ static void test_named_selector_node(void) {
     assert(ProceduralSolidMaterialGraphV1_EvaluateWithReadback(
         &loaded, &input, materials, 2u, &surface, weights, &report));
     assert(weights[0] == 0.0);
-    unlink("/tmp/named_selector_graph.json");
+    unlink(path);
 }
 
 static void test_named_selector_carrier_runtime(void) {
@@ -458,7 +486,29 @@ static void test_missing_vertex_normals_feature_fallback(void) {
     ProceduralSolidMaterialRuntimeProgramV1_Free(&program);
 }
 
+static void test_mineral_masks(void) {
+    ProceduralSolidMaterialGraphV1 graph, edited;
+    const char *ids[]={"vein_width","inclusion_density","speckle_scale"};
+    const char *parameters[]={"value","value","scale"};
+    const char *values[]={"0.3","0.4","13"};
+    unsigned char before[32*32], after[32*32];
+    char digest[65];
+    assert(ProceduralSolidMaterialGraphV1_FromTemplate("mineral_rock","rock","binding",
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",&graph,NULL));
+    assert(ProceduralSolidMaterialGraphV1_Digest(&graph,digest,NULL));
+    for(int i=0;i<3;++i) {
+        assert(ProceduralSolidMaterialGraphV1_SetParameter(&graph,digest,ids[i],parameters[i],values[i],&edited,NULL));
+        for(size_t layer=1;layer<graph.layer_count;++layer) {
+            size_t node=0;
+            while(node<graph.node_count && strcmp(graph.nodes[node].node_id,graph.layers[layer].weight_node_id)) ++node;
+            assert(ProceduralSolidMaterialGraphV1_SampleSlice(&graph,node,before,32,32));
+            assert(ProceduralSolidMaterialGraphV1_SampleSlice(&edited,node,after,32,32));
+            assert((memcmp(before,after,sizeof(before))!=0)==(layer==(size_t)i+1));
+        }
+    }
+}
 int main(void) {
+    test_mineral_masks();
     test_named_selector_node();
     test_named_selector_carrier_runtime();
     test_snow_composition();

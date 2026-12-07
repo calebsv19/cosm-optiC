@@ -305,11 +305,12 @@ void runtime_mesh_asset_read_transform(json_object* object,
 }
 
 int runtime_mesh_asset_find_asset_index(const RayTracingRuntimeMeshAssetSet* set,
-                                               const char* asset_id) {
+                                               const char* asset_id, const char* graph_owner) {
     int i = 0;
     if (!set || !asset_id || !asset_id[0]) return -1;
     for (i = 0; i < set->asset_count; ++i) {
-        if (strcmp(set->assets[i].asset_id, asset_id) == 0) return i;
+        if (strcmp(set->assets[i].asset_id, asset_id) == 0 &&
+            strcmp(set->assets[i].graph_owner, graph_owner) == 0) return i;
     }
     return -1;
 }

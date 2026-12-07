@@ -423,6 +423,7 @@ static bool runtime_mesh_asset_append_instance(RayTracingRuntimeMeshAssetSet* se
 }
 
 static bool runtime_mesh_asset_load_unique_asset(const char* runtime_scene_path,
+                                                 const char* graph_owner,
                                                  const char* asset_id,
                                                  const char* explicit_runtime_path,
                                                  RayTracingRuntimeMeshAssetSet* set,
@@ -436,7 +437,7 @@ static bool runtime_mesh_asset_load_unique_asset(const char* runtime_scene_path,
                                                  size_t out_diagnostics_size) {
     RayTracingRuntimeMeshAsset* asset = NULL;
     char resolved_path[RAY_TRACING_RUNTIME_MESH_ASSET_PATH_MAX] = {0};
-    int existing = runtime_mesh_asset_find_asset_index(set, asset_id);
+    int existing = runtime_mesh_asset_find_asset_index(set, asset_id, graph_owner);
     struct timespec resolve_start = {0};
 
     if (out_asset_index) *out_asset_index = -1;
@@ -494,6 +495,8 @@ static bool runtime_mesh_asset_load_unique_asset(const char* runtime_scene_path,
     asset = &set->assets[set->asset_count];
     memset(asset, 0, sizeof(*asset));
     core_mesh_asset_runtime_document_init(&asset->document);
+    if (graph_owner[0] && !runtime_mesh_asset_copy_id(asset->graph_owner, sizeof(asset->graph_owner),
+            graph_owner, out_diagnostics, out_diagnostics_size)) return false;
     if (!runtime_mesh_asset_copy_id(asset->asset_id,
                                     sizeof(asset->asset_id),
                                     asset_id,
@@ -797,7 +800,12 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
         }
         explicit_runtime_path = runtime_mesh_asset_object_runtime_path(object);
 
+        json_object *material_ref = json_object_object_get(object, "procedural_solid_material_ref");
+        json_object *variant = json_object_object_get(material_ref, "graph_override");
+        const char *scope = runtime_mesh_asset_string_field(variant, "scope");
+        const char *graph_owner = scope && strcmp(scope, "object") == 0 ? object_id : "";
         if (!runtime_mesh_asset_load_unique_asset(runtime_scene_path,
+                                                 graph_owner,
                                                  asset_id,
                                                  explicit_runtime_path,
                                                  out_set,

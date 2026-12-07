@@ -49,7 +49,7 @@ void runtime_mesh_asset_read_transform(json_object* object,
                                        double world_scale,
                                        RayTracingRuntimeMeshAssetInstance* instance);
 int runtime_mesh_asset_find_asset_index(const RayTracingRuntimeMeshAssetSet* set,
-                                        const char* asset_id);
+                                        const char* asset_id, const char* graph_owner);
 void runtime_mesh_asset_file_stamp(const struct stat* st,
                                    long long* out_mtime_sec,
                                    long long* out_mtime_nsec,

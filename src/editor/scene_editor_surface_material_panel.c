@@ -1,3 +1,6 @@
+#include "editor/scene_editor_solid_graph.h"
+#include "procedural/procedural_solid_material_graph.h"
+#include <limits.h>
 #include "editor/scene_editor_shared_ui.h"
 #include "editor/scene_editor_shared_fields.h"
 #include "editor/scene_editor_optical_response_panel.h"
@@ -66,11 +69,13 @@ static json_object* active_layer(json_object* source) {
 }
 static void graph_panel_reset(void);
 static bool graph_panel_select_coordinates(int index);
+#include "scene_editor_solid_graph_panel.inc"
 #include "scene_editor_material_assignment.inc"
 #include "scene_editor_surface_graph_panel.inc"
 #include "scene_editor_surface_resources_panel.inc"
 void SceneEditorSurfaceMaterialPanelInvalidateControls(void) {
     SceneEditorOpticalResponsePanelInvalidate();
+    solid_invalidate();
     assignment_invalidate();memset(composition_tabs,0,sizeof(composition_tabs));
     memset(fields,0,sizeof(fields));scope_rect=layer_rect=enable_rect=reset_rect=(SDL_Rect){0};
     graph_panel_invalidate();SceneEditorSurfaceMappingPanelInvalidateControls();
@@ -79,6 +84,8 @@ void SceneEditorSurfaceMaterialPanelInvalidateControls(void) {
 int SceneEditorSurfaceMaterialPanelRender(SDL_Renderer* r,SDL_Rect b,int index) {
     if(selected!=index) {cancel();graph_panel_reset();resource_reset();composition_resources=false;selected=index;scope=layer_index=graph_node_index=0;}
     memset(fields,0,sizeof(fields));scope_rect=layer_rect=enable_rect=reset_rect=(SDL_Rect){0};
+    if(SceneEditorSurfaceMaterialSection()==1 && SceneEditorSolidGraphAttached(index)) return solid_render(r,b,index);
+    solid_end();
     json_object* row=current(index);if(!row) return b.y;
     int section=SceneEditorSurfaceMaterialSection();
     bool composition=composition_row(row);
@@ -178,6 +185,7 @@ bool SceneEditorSurfaceMaterialPanelEvent(const SDL_Event* e,int index) {
     SceneEditorSurfaceMappingPanelRelease(e);
     if(SceneEditorSurfaceMaterialHeaderEvent(e,index)) return true;
     if(assignment_mode)return true;
+    if(SceneEditorSurfaceMaterialSection()==1 && SceneEditorSolidGraphAttached(index)) return solid_event(e,index);
     if(SceneEditorSurfaceMaterialSection()==0)return SceneEditorOpticalResponsePanelEvent(e,index);
     if(e->type==SDL_MOUSEBUTTONDOWN && e->button.button==SDL_BUTTON_LEFT)
         for(int i=0;i<2;++i)if(inside(composition_tabs[i],e->button.x,e->button.y)){
@@ -238,12 +246,24 @@ bool SceneEditorSurfaceMaterialPanelEvent(const SDL_Event* e,int index) {
     }
     return false;
 }
-bool SceneEditorSurfaceMaterialPanelActive(void) {return editing>=0 || assignment_mode!=0 || graph_panel_active() || resource_active() ||
+bool SceneEditorSurfaceMaterialPanelActive(void) {return solid_editing>=0 || editing>=0 || assignment_mode!=0 || graph_panel_active() || resource_active() ||
     (SceneEditorSurfaceMaterialSection()==2 && SceneEditorSurfaceMappingPanelActive());}
 bool SceneEditorSurfaceMaterialPanelControl(const char* name,SDL_Rect* out) {
     if(SceneEditorOpticalResponsePanelControl(name,out))return true;
     if(!name || !out) return false;
     if(!strcmp(name,"composition:graph") || !strcmp(name,"composition:resources")){*out=composition_tabs[!strcmp(name,"composition:resources")];return out->w>0;}
+    if(!strcmp(name,"solid_canvas")) { *out=canvas_tab; return out->w>0; }
+    if(!strcmp(name,"solid_add")) { *out=canvas_actions[1]; return out->w>0; }
+    if(!strcmp(name,"solid_link_a")) { *out=solid_inputs[0]; return out->w>0; }
+    if(!strncmp(name,"solid_node:",11) && canvas_open && solid_read) {
+        for(size_t i=0;i<solid_graph.node_count;++i) if(!strcmp(name+11,solid_graph.nodes[i].node_id)) {
+            *out=canvas_nodes[i];return out->w>0;
+        }
+    }
+    if(!strcmp(name,"solid_next")) { *out=solid_next; return out->w>0; }
+    if(!strcmp(name,"solid_scope")) { *out=solid_scope; return out->w>0; }
+    if(!strcmp(name,"solid_public_field")) { *out=public_field; return out->w>0; }
+    if(!strcmp(name,"solid_parameter0")) { *out=solid_fields[0]; return out->w>0; }
     if(resource_control(name,out))return true;
     if(assignment_control(name,out))return true;
     if(SceneEditorSurfaceMaterialHeaderModal() || (SceneEditorSurfaceMaterialSection()!=1 && SceneEditorSurfaceMaterialSection()!=2))return false;

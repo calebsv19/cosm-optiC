@@ -163,6 +163,19 @@ def main() -> int:
             if item["object_id"] == "contract_curves")
         assert audit["primary_hit_pixels"] > 100
 
+        # The scene stores degrees. A complete turn must leave ray coverage unchanged.
+        rotated_scene = scene(first, sha(first), (1.0, 1.0, 1.0))
+        rotated_scene["objects"][0]["transform"]["rotation"]["z"] = 360.0
+        write(scene_path, rotated_scene)
+        rotated_output = temp / "full-turn"
+        write(request_path, request(scene_path, rotated_output))
+        run([str(render_cli), "--request", str(request_path)])
+        rotated_summary = json.loads((rotated_output / "render_summary.json").read_text())
+        rotated = next(item for item in rotated_summary["object_audit"]
+                       if item["object_id"] == "contract_curves")
+        assert rotated["primary_hit_pixels"] == audit["primary_hit_pixels"]
+        write(request_path, request(scene_path, render_output))
+
         tampered = json.loads(first.read_text(encoding="utf-8"))
         tampered["strands"][0]["points"][0]["radius"] = 0.0
         malformed = temp / "malformed.runtime.json"
