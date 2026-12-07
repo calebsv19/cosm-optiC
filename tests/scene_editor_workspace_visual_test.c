@@ -460,6 +460,9 @@ static void verify_viewport_gestures(SceneEditor *editor) {verify_viewport_gestu
 #include "scene_editor_atmosphere_optics_acceptance.h"
 #include "scene_editor_atmosphere_snapshot_acceptance.h"
 #include "scene_editor_material_mcp_acceptance.h"
+#include "editor/scene_editor_solid_graph.h"
+#include "import/runtime_mesh_asset_loader.h"
+#include "scene_editor_solid_graph_acceptance.h"
 #include "scene_editor_object_mcp_acceptance.h"
 #include "scene_editor_managed_stl_mcp_acceptance.h"
 #include "editor/scene_editor_camera_inspector.h"
@@ -529,6 +532,10 @@ int main(int argc, char** argv) {
      * only after the actual native window has settled and painted. */
     for(int i=0;i<3;i++) {SDL_Delay(40);SDL_PumpEvents();SceneEditorSessionRuntimeRender(&editor);}
     assert(SceneEditorDocumentIsOpen());
+    if (argc==4 && (!strcmp(argv[3],"--solid-graph") || !strcmp(argv[3],"--solid-graph-reopen"))) {
+        solid_graph_acceptance(&editor,argv[2],!strcmp(argv[3],"--solid-graph-reopen"));
+        DestroySceneEditor(&editor);TTF_Quit();SDL_Quit();return 0;
+    }
     if (argc==4 && !strcmp(argv[3],"--recorded-lamp")) {
         recorded_lamp_acceptance(&editor);DestroySceneEditor(&editor);TTF_Quit();SDL_Quit();return 0;
     }
@@ -896,6 +903,12 @@ int main(int argc, char** argv) {
         assert(found && !SceneEditorDocumentIsDirty());
         capture(&editor,"workspace_u23_fresh_flags.ppm");
         DestroySceneEditor(&editor);active_editor=NULL;TTF_Quit();SDL_Quit();return 0;
+    }
+    if (argc==4 && !strcmp(argv[3],"--solid-workbench")) {
+        SDL_SetWindowTitle(editor.window,"optiC Material Workbench");
+        solid_graph_focus(&editor);
+        SceneEditorLoop(&editor);
+        active_editor=NULL;TTF_Quit();SDL_Quit();return 0;
     }
     if (review_only) {
         SDL_SetWindowTitle(editor.window, "optiC E0/E1 review — isolated scene copy");

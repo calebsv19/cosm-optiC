@@ -292,6 +292,46 @@ derived shell:
   them through flattened and TLAS/BLAS runtime hits;
 - PSG-15 composes a bounded material graph from geometry-derived inputs.
 
+### Author a solid-material graph
+
+Build the local tool with `make procedural-solid-material-graph-agent-tool`.
+Its `catalog` command writes one JSON object describing the graph schema and
+version, scalar socket type, and required input and active parameter names for
+each node kind. Native clients can use
+`ProceduralSolidMaterialNodeKind_Definition` to read the same table.
+This catalog covers geometry-driven solid material layers. The scene material
+inspector has a separate `surface_graph` contract.
+
+For a saved `snow_accumulation` graph, use the digest from each successful
+command as the next expected digest. Here `tool` is the built executable.
+
+```sh
+"$tool" catalog
+"$tool" inspect --graph snow.json
+"$tool" add-node --graph snow.json --expected-digest "$initial_digest" \
+  --node adjusted_snow --kind multiply --input-a snow_mask --input-b slope \
+  --snapshot before.json
+"$tool" set-layer-weight --graph snow.json --expected-digest "$added_digest" \
+  --material-id snow_material --source adjusted_snow
+"$tool" restore --graph snow.json --expected-digest "$wired_digest" --snapshot before.json
+```
+
+`add-node` takes existing source IDs for all declared sockets in one edit.
+For `region`, supply `--region-kind retained|cut|blend`. For `named_selector`,
+supply the selector name with the same option. `set` accepts a kind's active
+controls, including integer noise seeds and selector names. `inspect` returns
+these values. `connect` rewires an existing socket. `set-layer-weight` selects
+an existing layer by unique material ID and preserves its material binding.
+Layer zero establishes the base surface response. Its weight remains available
+to texture evaluation and readback. Later layers blend by their weights.
+
+Existing v1 files, including inert legacy fields, retain their load and digest
+semantics. New edit commands reject inactive inputs or parameters before
+saving. CLI writers serialize their guarded read and atomic replacement in the
+graph directory. Use a separate snapshot path for each independent undo point.
+Other applications that own an open document must coordinate edits through
+that document's owner.
+
 PSG-16A moves the first continuous geometry inputs to native-hit evaluation:
 
 - each graph-backed asset owns one immutable runtime program containing the
@@ -789,3 +829,41 @@ make test-procedural-surface-shell-visual-proof
 make test-procedural-solid-visual-proof
 make test-procedural-surface-agent-iteration
 ```
+
+### Edit a solid material in the live scene
+
+Select a graph-backed mesh in the optiC Materials workspace and open **Sources**.
+Use the arrows to inspect a node, click a parameter and press Return to commit.
+The grayscale preview samples the node on the selected mesh from above, using
+its prepared runtime program. When that mesh is unavailable the labeled slice
+uses synthetic height varying vertically and slope fixed at one. Use the solid-material debug tool on the
+mesh for geometry-derived coverage, region, cavity and seam inspection.
+
+**Graph** opens the node canvas. Click a node to select it, then **Edit node**
+for its parameters. Click **Link A** or **Link B** in the inspector and select
+a source on the canvas to rewire that socket. The kind button cycles through
+the catalog. **Add node** initializes its required sockets from the selected
+node. The material button selects a layer and **Use as weight** connects the
+selected node to it. Larger graphs span multiple pages.
+
+Choose **Edit this object** to give one mesh instance its own graph. **Edit
+shared instances** applies a single Undo command to scene objects sharing the
+source graph, including hidden instances. A locked participant refuses the
+shared edit. The scene stores the variant under
+`objects[].procedural_solid_material_ref.graph_override`, with the original
+graph digest, scope and edited graph. References to layers still resolve from
+the graph file. Distributing the scene requires its mesh, bindings, source
+graph and material assets. A changed source digest invalidates the variant.
+
+The live MCP tools are `material_solid_catalog`, `material_solid_graph_read`
+and `material_solid_graph_edit`. Edits require the object ID, scene revision,
+effective graph digest and scope. For example, send the operation
+`{"op":"set_parameter","node_id":"snowline","parameter":"minimum","value":"0.27"}`.
+Undo, Redo and Save use the existing scene commands.
+
+The `mineral_rock` template exposes `vein_width.value` for band coverage,
+`inclusion_density.value` for pocket coverage and `speckle_scale.scale` for
+frequency in object coordinates. The pocket and speckle fields use seeded,
+continuous 3D value noise. In layer order, bind `base_material`,
+`vein_material`, `inclusion_material` and `speckle_material`. Each raw mask
+can be inspected independently. The final color also reflects layer order.

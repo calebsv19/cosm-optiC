@@ -1,3 +1,4 @@
+#include "editor/scene_editor_solid_graph.h"
 #include "render/runtime_surface_graph.h"
 #include "editor/scene_editor_surface_material_panel.h"
 #include "editor/scene_editor_surface_mapping_panel.h"
@@ -541,7 +542,7 @@ int MaterialEditorRenderCompactPaneControls(SDL_Renderer* renderer,
     if(SceneEditorSurfaceMaterialHeaderModal() || !obj)return y;
     SDL_Rect body={shell.x,y,shell.w,bottom_y-y};
     if(body.h<=0)return y;
-    if(RuntimeSurfaceMappingActive(index) || RuntimeSurfaceGraphActive(index))
+    if((SceneEditorSurfaceMaterialSection()==1 && SceneEditorSolidGraphAttached(index)) || RuntimeSurfaceMappingActive(index) || RuntimeSurfaceGraphActive(index))
         return SceneEditorSurfaceMaterialPanelRender(renderer,body,index);
     int section=SceneEditorSurfaceMaterialSection();
     if(section==0) {

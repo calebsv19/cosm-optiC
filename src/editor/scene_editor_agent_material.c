@@ -1,4 +1,6 @@
 #include "editor/scene_editor_optical_response.h"
+#include "editor/scene_editor_solid_graph.h"
+#include "procedural/procedural_solid_material_graph.h"
 /* Thin stable-ID adapter. The retained document remains the transaction,
  * validation, runtime publication, history and persistence owner. */
 #include "editor/scene_editor_agent_material.h"
@@ -20,7 +22,7 @@ static const char *string(json_object *o,const char *key) {
     return strlen(s)==(size_t)json_object_get_string_len(v)?s:NULL;
 }
 bool SceneEditorAgentMaterialReadOnly(const char *name) {
-    return !strcmp(name,"material.response_read") || !strcmp(name,"material.list") || !strcmp(name,"material.read");
+    return !strcmp(name,"material.solid_catalog") || !strcmp(name,"material.solid_graph_read") || !strcmp(name,"material.response_read") || !strcmp(name,"material.list") || !strcmp(name,"material.read");
 }
 static bool fields(json_object *p,const char *const *names,size_t count) {
     if(!json_object_is_type(p,json_type_object) || json_object_object_length(p)!=(int)count) return false;
@@ -34,6 +36,11 @@ static bool bounded(json_object *value,char *message,size_t size) {
 }
 bool SceneEditorAgentMaterialDispatch(const char *name,json_object *p,json_object *response,
     char *message,size_t size) {
+    if(!strcmp(name,"material.solid_catalog")) {
+        if(!fields(p,NULL,0)) goto invalid;
+        json_object_object_add(response,"catalog",ProceduralSolidMaterialNodeCatalog());
+        return true;
+    }
     if(!strcmp(name,"material.list")) {
         if(!fields(p,NULL,0)) goto invalid;
         json_object *list=json_object_new_array();
@@ -45,6 +52,7 @@ bool SceneEditorAgentMaterialDispatch(const char *name,json_object *p,json_objec
             json_object_object_add(o,"name",json_object_new_string(info.name));
             json_object_object_add(o,"type",json_object_new_string(info.type));
             json_object_object_add(o,"locked",json_object_new_boolean(info.locked));
+            json_object_object_add(o,"has_solid_graph",json_object_new_boolean(SceneEditorSolidGraphAttached(info.runtime_index)));
             json_object_object_add(o,"has_material_row",json_object_new_boolean(SceneEditorDocumentSurfaceMaterialJSONSize(info.runtime_index)>0));
             json_object_array_add(list,o);
         }
@@ -56,6 +64,20 @@ bool SceneEditorAgentMaterialDispatch(const char *name,json_object *p,json_objec
     const char *id=string(p,"object_id");SceneEditorDocumentObjectInfo info;
     if(!id || !id[0] || !SceneEditorDocumentObjectById(id,&info)) {
         snprintf(message,size,"Unknown or invalid stable object_id.");return false;
+    }
+    if(!strcmp(name,"material.solid_graph_read")) {
+        const char *keys[]={"object_id"};
+        if(!fields(p,keys,1)) goto invalid;
+        json_object *read=SceneEditorSolidGraphRead(info.runtime_index,message,size);
+        if(!read) return false;
+        if(!bounded(read,message,size)){json_object_put(read);return false;}
+        json_object_object_add(response,"solid_graph",read);return true;
+    }
+    if(!strcmp(name,"material.solid_graph_edit")) {
+        const char *keys[]={"object_id","graph_digest","scope","operation","expected_revision"};
+        if(!fields(p,keys,5)) goto invalid;
+        return SceneEditorSolidGraphEdit(info.runtime_index,SceneEditorDocumentRevision(),string(p,"graph_digest"),
+            string(p,"scope"),member(p,"operation"),message,size);
     }
     if(!strcmp(name,"material.response_read")) {
         const char *keys[]={"object_id"};if(!fields(p,keys,1))goto invalid;

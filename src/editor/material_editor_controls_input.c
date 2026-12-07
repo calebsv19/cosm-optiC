@@ -1,3 +1,4 @@
+#include "editor/scene_editor_solid_graph.h"
 #include "render/runtime_surface_graph.h"
 #include "editor/scene_editor_surface_material_panel.h"
 #include "editor/scene_editor_surface_mapping_panel.h"
@@ -46,7 +47,7 @@ void HandleMaterialEditorEvents(SDL_Event* event) {
     bool recipe_open=MaterialEditorGetRecipeMenuAxis()!=MATERIAL_EDITOR_RECIPE_AXIS_NONE;
     if(!recipe_open && SceneEditorSurfaceMaterialHeaderEvent(event,MaterialEditorResolveFocusedObjectIndex())) return;
     if(!recipe_open && SceneEditorSurfaceMaterialSection()==2 && SceneEditorSurfaceMappingPanelEvent(event,MaterialEditorResolveFocusedObjectIndex()))return;
-    if (!recipe_open && (RuntimeSurfaceMappingActive(MaterialEditorResolveFocusedObjectIndex()) ||
+    if (!recipe_open && ((SceneEditorSurfaceMaterialSection()==1 && SceneEditorSolidGraphAttached(MaterialEditorResolveFocusedObjectIndex())) || RuntimeSurfaceMappingActive(MaterialEditorResolveFocusedObjectIndex()) ||
         RuntimeSurfaceGraphActive(MaterialEditorResolveFocusedObjectIndex()))) {
         SceneEditorSurfaceMaterialPanelEvent(event,MaterialEditorResolveFocusedObjectIndex());return;
     }

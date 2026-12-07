@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,22 +36,52 @@ static double clamp01(double value) {
     return value;
 }
 
-const char *ProceduralSolidMaterialNodeKind_Name(
+static const ProceduralSolidMaterialNodeDefinition node_definitions[] = {
+    [PROCEDURAL_SOLID_MATERIAL_NODE_CONSTANT] = {"constant", 0u, {"value"}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_HEIGHT] = {"height", 0u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_SLOPE] = {"slope", 0u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_CURVATURE] = {"curvature", 0u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_CAVITY] = {"cavity", 0u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_AUTHORED_REGION] = {"authored_region", 0u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_REGION] = {"region", 0u, {"region_kind"}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_BOUNDARY_DISTANCE] = {"boundary_distance", 0u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_VALUE_NOISE] = {"value_noise", 0u, {"scale", "offset", "seed"}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_NOISE] = {"noise", 0u, {"scale", "offset", "seed"}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_ADD] = {"add", 2u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_MULTIPLY] = {"multiply", 2u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_INVERT] = {"invert", 1u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_SMOOTHSTEP] = {"smoothstep", 1u, {"minimum", "maximum"}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_BANDS] = {"bands", 0u, {"scale", "offset"}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_FEATURE_COVERAGE] = {"feature_coverage", 0u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_FEATURE_INTERIOR] = {"feature_interior", 0u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_FEATURE_RIM] = {"feature_rim", 0u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_FEATURE_ID] = {"feature_id", 0u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_CLAMP] = {"clamp", 1u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_SUBTRACT] = {"subtract", 2u, {NULL}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_REMAP] = {"remap", 1u, {"minimum", "maximum"}},
+    [PROCEDURAL_SOLID_MATERIAL_NODE_NAMED_SELECTOR] = {"named_selector", 0u, {"region_kind"}},
+};
+
+size_t ProceduralSolidMaterialNodeKind_Count(void) {
+    return sizeof(node_definitions) / sizeof(node_definitions[0]);
+}
+
+const ProceduralSolidMaterialNodeDefinition *ProceduralSolidMaterialNodeKind_Definition(
     ProceduralSolidMaterialNodeKind kind) {
-    static const char *names[] = {
-        "constant", "height", "slope", "curvature", "cavity",
-        "authored_region", "region", "boundary_distance", "noise", "add",
-        "multiply", "invert", "smoothstep", "bands", "feature_coverage",
-        "feature_interior", "feature_rim", "feature_id", "clamp", "subtract", "remap", "named_selector"};
-    if ((unsigned)kind >= sizeof(names) / sizeof(names[0])) return "invalid";
-    return names[(unsigned)kind];
+    if ((unsigned)kind >= ProceduralSolidMaterialNodeKind_Count()) return NULL;
+    return &node_definitions[kind];
+}
+
+const char *ProceduralSolidMaterialNodeKind_Name(ProceduralSolidMaterialNodeKind kind) {
+    const ProceduralSolidMaterialNodeDefinition *definition =
+        ProceduralSolidMaterialNodeKind_Definition(kind);
+    return definition ? definition->name : "invalid";
 }
 
 bool ProceduralSolidMaterialNodeKind_FromName(
     const char *name, ProceduralSolidMaterialNodeKind *out_kind) {
     if (!name || !out_kind) return false;
-    for (int i = PROCEDURAL_SOLID_MATERIAL_NODE_CONSTANT;
-         i <= PROCEDURAL_SOLID_MATERIAL_NODE_NAMED_SELECTOR; ++i) {
+    for (size_t i = 0; i < ProceduralSolidMaterialNodeKind_Count(); ++i) {
         if (strcmp(name, ProceduralSolidMaterialNodeKind_Name(
                              (ProceduralSolidMaterialNodeKind)i)) == 0) {
             *out_kind = (ProceduralSolidMaterialNodeKind)i;
@@ -173,6 +204,31 @@ bool ProceduralSolidMaterialGraphV1_FromTemplate(
                     PROCEDURAL_SOLID_MATERIAL_NODE_MULTIPLY,
                     "bands", "slope");
         append_layer(&graph, "dune_band_material", "dune_mask");
+    } else if (strcmp(template_id, "mineral_rock") == 0) {
+        node = append_node(&graph, "strata", PROCEDURAL_SOLID_MATERIAL_NODE_BANDS, NULL, NULL);
+        node->scale = 2.5;
+        node = append_node(&graph, "vein_width", PROCEDURAL_SOLID_MATERIAL_NODE_CONSTANT, NULL, NULL);
+        node->value = 0.08;
+        append_node(&graph, "vein_edge", PROCEDURAL_SOLID_MATERIAL_NODE_SUBTRACT, "vein_width", "strata");
+        node = append_node(&graph, "veins", PROCEDURAL_SOLID_MATERIAL_NODE_SMOOTHSTEP, "vein_edge", NULL);
+        node->maximum = 0.04;
+        node = append_node(&graph, "pocket_noise", PROCEDURAL_SOLID_MATERIAL_NODE_VALUE_NOISE, NULL, NULL);
+        node->scale = 4;
+        node->seed = 73;
+        node = append_node(&graph, "inclusion_density", PROCEDURAL_SOLID_MATERIAL_NODE_CONSTANT, NULL, NULL);
+        node->value = 0.25;
+        append_node(&graph, "pocket_edge", PROCEDURAL_SOLID_MATERIAL_NODE_SUBTRACT, "inclusion_density", "pocket_noise");
+        node = append_node(&graph, "pockets", PROCEDURAL_SOLID_MATERIAL_NODE_SMOOTHSTEP, "pocket_edge", NULL);
+        node->maximum = 0.05;
+        node = append_node(&graph, "speckle_scale", PROCEDURAL_SOLID_MATERIAL_NODE_VALUE_NOISE, NULL, NULL);
+        node->scale = 31;
+        node->seed = 439;
+        node = append_node(&graph, "speckles", PROCEDURAL_SOLID_MATERIAL_NODE_SMOOTHSTEP, "speckle_scale", NULL);
+        node->minimum = 0.76;
+        node->maximum = 0.98;
+        append_layer(&graph, "vein_material", "veins");
+        append_layer(&graph, "inclusion_material", "pockets");
+        append_layer(&graph, "speckle_material", "speckles");
     } else if (strcmp(template_id, "layered_rock") == 0) {
         node = append_node(&graph, "strata",
                            PROCEDURAL_SOLID_MATERIAL_NODE_BANDS, NULL, NULL);
@@ -197,22 +253,6 @@ static int find_node(
     return -1;
 }
 
-static bool node_needs_a(ProceduralSolidMaterialNodeKind kind) {
-    return kind == PROCEDURAL_SOLID_MATERIAL_NODE_ADD ||
-           kind == PROCEDURAL_SOLID_MATERIAL_NODE_MULTIPLY ||
-           kind == PROCEDURAL_SOLID_MATERIAL_NODE_INVERT ||
-           kind == PROCEDURAL_SOLID_MATERIAL_NODE_SMOOTHSTEP ||
-           kind == PROCEDURAL_SOLID_MATERIAL_NODE_CLAMP ||
-           kind == PROCEDURAL_SOLID_MATERIAL_NODE_SUBTRACT ||
-           kind == PROCEDURAL_SOLID_MATERIAL_NODE_REMAP;
-}
-
-static bool node_needs_b(ProceduralSolidMaterialNodeKind kind) {
-    return kind == PROCEDURAL_SOLID_MATERIAL_NODE_ADD ||
-           kind == PROCEDURAL_SOLID_MATERIAL_NODE_MULTIPLY ||
-           kind == PROCEDURAL_SOLID_MATERIAL_NODE_SUBTRACT;
-}
-
 static bool visit_node(
     const ProceduralSolidMaterialGraphV1 *graph, int index,
     unsigned char *state) {
@@ -222,16 +262,50 @@ static bool visit_node(
     if (state[index] == 2u) return true;
     state[index] = 1u;
     node = &graph->nodes[index];
-    if (node_needs_a(node->kind)) {
+    if (node_definitions[node->kind].input_count >= 1u) {
         input = find_node(graph, node->input_a);
         if (input < 0 || !visit_node(graph, input, state)) return false;
     }
-    if (node_needs_b(node->kind)) {
+    if (node_definitions[node->kind].input_count == 2u) {
         input = find_node(graph, node->input_b);
         if (input < 0 || !visit_node(graph, input, state)) return false;
     }
     state[index] = 2u;
     return true;
+}
+
+static bool has_parameter(const ProceduralSolidMaterialNodeDefinition *definition,
+                          const char *parameter) {
+    for (size_t i = 0; definition->parameters[i]; ++i)
+        if (strcmp(definition->parameters[i], parameter) == 0) return true;
+    return false;
+}
+
+static bool valid_control(const ProceduralSolidMaterialGraphV1 *graph, size_t index) {
+    const ProceduralSolidMaterialControl *control = &graph->controls[index];
+    if (!stable_id(control->id, sizeof(control->id)) || !control->label[0] ||
+        !isfinite(control->minimum) || !isfinite(control->maximum) ||
+        !isfinite(control->default_value) || control->minimum >= control->maximum ||
+        control->default_value < control->minimum || control->default_value > control->maximum)
+        return false;
+    for (size_t i = 0; i < index; ++i) {
+        const ProceduralSolidMaterialControl *other = &graph->controls[i];
+        if (!strcmp(other->id, control->id) || (!strcmp(other->node_id, control->node_id) &&
+            !strcmp(other->parameter, control->parameter))) return false;
+    }
+    int slot = find_node(graph, control->node_id);
+    if (slot < 0) return false;
+    const ProceduralSolidMaterialNodeV1 *node = &graph->nodes[slot];
+    const char *param = control->parameter;
+    if (!has_parameter(&node_definitions[node->kind], param)) return false;
+    double current;
+    if (!strcmp(param, "value")) current = node->value;
+    else if (!strcmp(param, "minimum")) current = node->minimum;
+    else if (!strcmp(param, "maximum")) current = node->maximum;
+    else if (!strcmp(param, "scale")) current = node->scale;
+    else if (!strcmp(param, "offset")) current = node->offset;
+    else return false;
+    return current >= control->minimum && current <= control->maximum;
 }
 
 bool ProceduralSolidMaterialGraphV1_Validate(
@@ -246,6 +320,7 @@ bool ProceduralSolidMaterialGraphV1_Validate(
         !stable_id(graph->authored_binding_id,
                    sizeof(graph->authored_binding_id)) ||
         strlen(graph->authored_binding_digest_sha256) != 64u ||
+        graph->control_count > PROCEDURAL_SOLID_MATERIAL_GRAPH_MAX_CONTROLS ||
         graph->node_count == 0u ||
         graph->node_count > PROCEDURAL_SOLID_MATERIAL_GRAPH_MAX_NODES ||
         graph->layer_count == 0u ||
@@ -258,8 +333,7 @@ bool ProceduralSolidMaterialGraphV1_Validate(
         const ProceduralSolidMaterialNodeV1 *node = &graph->nodes[i];
         if (!stable_id(node->node_id, sizeof(node->node_id)) ||
             find_node(graph, node->node_id) != (int)i ||
-            (unsigned)node->kind >
-                (unsigned)PROCEDURAL_SOLID_MATERIAL_NODE_NAMED_SELECTOR ||
+            !ProceduralSolidMaterialNodeKind_Definition(node->kind) ||
             !isfinite(node->value) || !isfinite(node->minimum) ||
             !isfinite(node->maximum) || !isfinite(node->scale) ||
             !isfinite(node->offset) ||
@@ -292,6 +366,68 @@ bool ProceduralSolidMaterialGraphV1_Validate(
             return false;
         }
     }
+    for (size_t i = 0; i < graph->control_count; ++i) {
+        if (!valid_control(graph, i)) {
+            report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_NODE, "controls",
+                       "invalid scalar control identity, target, range or value");
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool check_base_digest(const ProceduralSolidMaterialGraphV1 *base,
+                              const char *expected, ProceduralSolidMaterialGraphReport *report) {
+    char digest[PROCEDURAL_SOLID_MATERIAL_GRAPH_DIGEST_CAPACITY];
+    if (!expected || !ProceduralSolidMaterialGraphV1_Digest(base, digest, report))
+        return false;
+    if (strcmp(expected, digest) == 0) return true;
+    report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_STALE_BASE,
+               "expected_base_digest", "material graph changed");
+    return false;
+}
+
+static bool valid_region(ProceduralSolidMaterialNodeKind kind, const char *region) {
+    if (!region || !*region || strlen(region) >= PROCEDURAL_SOLID_MATERIAL_GRAPH_ID_CAPACITY)
+        return false;
+    return kind == PROCEDURAL_SOLID_MATERIAL_NODE_NAMED_SELECTOR ||
+           !strcmp(region, "retained") || !strcmp(region, "cut") || !strcmp(region, "blend");
+}
+
+bool ProceduralSolidMaterialGraphV1_AddNode(
+    const ProceduralSolidMaterialGraphV1 *base, const char *expected_base_digest,
+    const char *node_id, ProceduralSolidMaterialNodeKind kind,
+    const char *input_a, const char *input_b, const char *region_kind,
+    ProceduralSolidMaterialGraphV1 *out_graph, ProceduralSolidMaterialGraphReport *report) {
+    const ProceduralSolidMaterialNodeDefinition *definition =
+        ProceduralSolidMaterialNodeKind_Definition(kind);
+    if (!base || !out_graph || !check_base_digest(base, expected_base_digest, report))
+        return false;
+    if (!definition || !stable_id(node_id, PROCEDURAL_SOLID_MATERIAL_GRAPH_ID_CAPACITY) ||
+        find_node(base, node_id) >= 0 || base->node_count >= PROCEDURAL_SOLID_MATERIAL_GRAPH_MAX_NODES) {
+        report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_NODE, "node",
+                   "expected a supported kind, free capacity and a unique stable node id");
+        return false;
+    }
+    const char *inputs[] = {input_a, input_b};
+    for (unsigned i = 0; i < 2; ++i) {
+        if (i < definition->input_count ? find_node(base, inputs[i]) < 0 : inputs[i] != NULL) {
+            report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_NODE,
+                       i == 0 ? "input_a" : "input_b",
+                       "supply an existing source for each declared input only");
+            return false;
+        }
+    }
+    if (has_parameter(definition, "region_kind") ? !valid_region(kind, region_kind) : region_kind != NULL) {
+        report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_NODE,
+                   "region_kind", "region or selector name does not match node kind");
+        return false;
+    }
+    ProceduralSolidMaterialGraphV1 graph = *base;
+    ProceduralSolidMaterialNodeV1 *node = append_node(&graph, node_id, kind, input_a, input_b);
+    if (region_kind) snprintf(node->region_kind, sizeof(node->region_kind), "%s", region_kind);
+    if (!ProceduralSolidMaterialGraphV1_Validate(&graph, report)) return false;
+    *out_graph = graph;
     return true;
 }
 
@@ -305,6 +441,22 @@ static bool parse_double(const char *text, double *out) {
     return true;
 }
 
+bool ProceduralSolidMaterialGraphV1_SetControl(
+    const ProceduralSolidMaterialGraphV1 *base, const char *expected_digest,
+    const char *control_id, const char *value, ProceduralSolidMaterialGraphV1 *out,
+    ProceduralSolidMaterialGraphReport *report) {
+    if (base && control_id && base->control_count <= PROCEDURAL_SOLID_MATERIAL_GRAPH_MAX_CONTROLS) {
+        for (size_t i = 0; i < base->control_count; ++i) {
+            const ProceduralSolidMaterialControl *control = &base->controls[i];
+            if (!strcmp(control->id, control_id))
+                return ProceduralSolidMaterialGraphV1_SetParameter(base, expected_digest,
+                    control->node_id, control->parameter, value, out, report);
+        }
+    }
+    report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_NODE, "control_id", "unknown graph control");
+    return false;
+}
+
 bool ProceduralSolidMaterialGraphV1_SetParameter(
     const ProceduralSolidMaterialGraphV1 *base,
     const char *expected_base_digest, const char *node_id,
@@ -312,26 +464,38 @@ bool ProceduralSolidMaterialGraphV1_SetParameter(
     ProceduralSolidMaterialGraphV1 *out_graph,
     ProceduralSolidMaterialGraphReport *report) {
     ProceduralSolidMaterialGraphV1 graph;
-    char digest[PROCEDURAL_SOLID_MATERIAL_GRAPH_DIGEST_CAPACITY] = {0};
     double number;
     int index;
     if (!base || !expected_base_digest || !node_id || !parameter_id ||
         !value || !out_graph ||
-        !ProceduralSolidMaterialGraphV1_Digest(base, digest, report))
+        !check_base_digest(base, expected_base_digest, report))
         return false;
-    if (strcmp(digest, expected_base_digest) != 0) {
-        report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_STALE_BASE,
-                   "expected_base_digest", "material graph changed");
-        return false;
-    }
     graph = *base;
     index = find_node(&graph, node_id);
-    if (index < 0 || !parse_double(value, &number)) {
+    if (index < 0 || !has_parameter(&node_definitions[graph.nodes[index].kind], parameter_id)) {
+        report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_NODE,
+                   "parameter_id", "node does not expose this parameter");
+        return false;
+    }
+    if (strcmp(parameter_id, "region_kind") == 0) {
+        if (!valid_region(graph.nodes[index].kind, value)) {
+            report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_NODE,
+                       "region_kind", "invalid region or selector name");
+            return false;
+        }
+        snprintf(graph.nodes[index].region_kind, sizeof(graph.nodes[index].region_kind), "%s", value);
+    } else if (!parse_double(value, &number)) {
         report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_NODE,
                    "parameter", "node or numeric parameter is invalid");
         return false;
-    }
-    if (strcmp(parameter_id, "value") == 0) graph.nodes[index].value = number;
+    } else if (strcmp(parameter_id, "seed") == 0) {
+        if (number < INT_MIN || number > INT_MAX || trunc(number) != number) {
+            report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_NODE,
+                       "seed", "seed must be a representable integer");
+            return false;
+        }
+        graph.nodes[index].seed = (int)number;
+    } else if (strcmp(parameter_id, "value") == 0) graph.nodes[index].value = number;
     else if (strcmp(parameter_id, "minimum") == 0)
         graph.nodes[index].minimum = number;
     else if (strcmp(parameter_id, "maximum") == 0)
@@ -357,29 +521,65 @@ bool ProceduralSolidMaterialGraphV1_Connect(
     ProceduralSolidMaterialGraphV1 *out_graph,
     ProceduralSolidMaterialGraphReport *report) {
     ProceduralSolidMaterialGraphV1 graph;
-    char digest[PROCEDURAL_SOLID_MATERIAL_GRAPH_DIGEST_CAPACITY] = {0};
     int index;
     if (!base || !expected_base_digest || !node_id || !input_id ||
         !source_node_id || !out_graph ||
-        !ProceduralSolidMaterialGraphV1_Digest(base, digest, report))
+        !check_base_digest(base, expected_base_digest, report))
         return false;
-    if (strcmp(digest, expected_base_digest) != 0) {
-        report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_STALE_BASE,
-                   "expected_base_digest", "material graph changed");
-        return false;
-    }
     graph = *base;
     index = find_node(&graph, node_id);
-    if (index < 0 || find_node(&graph, source_node_id) < 0) return false;
-    if (strcmp(input_id, "a") == 0)
+    if (index < 0 || find_node(&graph, source_node_id) < 0) {
+        report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_NODE,
+                   "node", "connection endpoints must exist");
+        return false;
+    }
+    unsigned inputs = node_definitions[graph.nodes[index].kind].input_count;
+    if (inputs >= 1u && strcmp(input_id, "a") == 0)
         snprintf(graph.nodes[index].input_a,
                  sizeof(graph.nodes[index].input_a), "%s", source_node_id);
-    else if (strcmp(input_id, "b") == 0)
+    else if (inputs == 2u && strcmp(input_id, "b") == 0)
         snprintf(graph.nodes[index].input_b,
                  sizeof(graph.nodes[index].input_b), "%s", source_node_id);
-    else return false;
+    else {
+        report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_NODE,
+                   "input", "node does not expose this input");
+        return false;
+    }
     if (!ProceduralSolidMaterialGraphV1_Validate(&graph, report)) return false;
     *out_graph = graph;
+    return true;
+}
+
+bool ProceduralSolidMaterialGraphV1_SetLayerWeight(
+    const ProceduralSolidMaterialGraphV1 *base, const char *expected_base_digest,
+    const char *material_id, const char *source_node_id,
+    ProceduralSolidMaterialGraphV1 *out_graph, ProceduralSolidMaterialGraphReport *report) {
+    if (!base || !out_graph || !check_base_digest(base, expected_base_digest, report))
+        return false;
+    int source = find_node(base, source_node_id);
+    if (!material_id || source < 0) {
+        report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_NODE,
+                   "source", "expected an existing node and a target material layer");
+        return false;
+    }
+    size_t index = base->layer_count;
+    for (size_t i = 0; i < base->layer_count; ++i) {
+        if (strcmp(base->layers[i].material_id, material_id) != 0) continue;
+        if (index != base->layer_count) {
+            report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_MATERIAL,
+                       "material_id", "ambiguous material layer");
+            return false;
+        }
+        index = i;
+    }
+    if (index == base->layer_count) {
+        report_set(report, PROCEDURAL_SOLID_MATERIAL_GRAPH_STATUS_MATERIAL,
+                   "material_id", "select an existing material layer");
+        return false;
+    }
+    *out_graph = *base;
+    snprintf(out_graph->layers[index].weight_node_id,
+             sizeof(out_graph->layers[index].weight_node_id), "%s", base->nodes[source].node_id);
     return true;
 }
 
@@ -387,6 +587,21 @@ static double hash_noise(double x, double y, double z, int seed) {
     double n = sin(x * 12.9898 + y * 78.233 + z * 37.719 +
                    (double)seed * 0.12345) * 43758.5453;
     return n - floor(n);
+}
+
+/* Interpolate deterministic lattice samples so frequency controls feature size. */
+static double value_noise(double x, double y, double z, int seed) {
+    double ix=floor(x), iy=floor(y), iz=floor(z);
+    double fx=x-ix, fy=y-iy, fz=z-iz;
+    fx=fx*fx*(3-2*fx);
+    fy=fy*fy*(3-2*fy);
+    fz=fz*fz*(3-2*fz);
+    double result=0;
+    for(int k=0;k<2;++k)
+        for(int j=0;j<2;++j)
+            for(int i=0;i<2;++i)
+                result+=hash_noise(ix+i,iy+j,iz+k,seed)*(i?fx:1-fx)*(j?fy:1-fy)*(k?fz:1-fz);
+    return result;
 }
 
 static bool eval_node(
@@ -398,9 +613,9 @@ static bool eval_node(
     int ai = find_node(graph, node->input_a);
     int bi = find_node(graph, node->input_b);
     if (done[index]) return true;
-    if (node_needs_a(node->kind) &&
+    if (node_definitions[node->kind].input_count >= 1u &&
         (ai < 0 || !eval_node(graph, ai, in, values, done))) return false;
-    if (node_needs_b(node->kind) &&
+    if (node_definitions[node->kind].input_count == 2u &&
         (bi < 0 || !eval_node(graph, bi, in, values, done))) return false;
     if (ai >= 0) a = values[ai];
     if (bi >= 0) b = values[bi];
@@ -425,6 +640,10 @@ static bool eval_node(
             t = strcmp(node->region_kind, "cut") == 0 ? in->region_cut :
                 strcmp(node->region_kind, "blend") == 0 ? in->region_blend :
                 in->region_retained;
+            break;
+        case PROCEDURAL_SOLID_MATERIAL_NODE_VALUE_NOISE:
+            t = value_noise(in->object_x * node->scale + node->offset,
+                            in->object_y * node->scale, in->object_z * node->scale, node->seed);
             break;
         case PROCEDURAL_SOLID_MATERIAL_NODE_NOISE:
             t = hash_noise(in->object_x * node->scale + node->offset,
@@ -456,6 +675,30 @@ static bool eval_node(
     }
     values[index] = clamp01(t);
     done[index] = 1u;
+    return true;
+}
+
+double ProceduralSolidMaterialPreparedNodeValue(const ProceduralSolidMaterialGraphV1 *graph,
+    size_t node,const ProceduralSolidMaterialGeometryInputs *geometry) {
+    double values[PROCEDURAL_SOLID_MATERIAL_GRAPH_MAX_NODES] = {0};
+    unsigned char done[PROCEDURAL_SOLID_MATERIAL_GRAPH_MAX_NODES] = {0};
+    if (!graph || !geometry || node>=graph->node_count || !eval_node(graph,(int)node,geometry,values,done)) return 0;
+    return values[node];
+}
+
+bool ProceduralSolidMaterialGraphV1_SampleSlice(const ProceduralSolidMaterialGraphV1 *graph,
+    size_t node, unsigned char *pixels, unsigned width, unsigned height) {
+    if (!pixels || !width || !height || !ProceduralSolidMaterialGraphV1_Validate(graph, NULL) ||
+        node >= graph->node_count) return false;
+    for (unsigned y = 0; y < height; ++y) {
+        for (unsigned x = 0; x < width; ++x) {
+            double z = 1.0 - (y + 0.5) / height;
+            ProceduralSolidMaterialGeometryInputs inputs = {
+                .object_x = (x + 0.5) / width, .object_z = z, .height = z, .slope = 1, .normal_z = 1
+            };
+            pixels[(size_t)y * width + x] = (unsigned char)lround(255.0 * ProceduralSolidMaterialPreparedNodeValue(graph,node,&inputs));
+        }
+    }
     return true;
 }
 

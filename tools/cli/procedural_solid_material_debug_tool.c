@@ -1,3 +1,4 @@
+#include "procedural/procedural_solid_material_projection.h"
 #include "core_mesh_asset.h"
 #include "procedural/procedural_solid_authored_material.h"
 #include "procedural/procedural_solid_material_graph.h"
@@ -13,7 +14,8 @@
 typedef enum DebugChannel {
     DEBUG_CHANNEL_HEIGHT = 0,
     DEBUG_CHANNEL_SIGNED_UP_SLOPE,
-    DEBUG_CHANNEL_LAYER_WEIGHT
+    DEBUG_CHANNEL_LAYER_WEIGHT,
+    DEBUG_CHANNEL_NODE
 } DebugChannel;
 
 typedef struct DebugEdge {
@@ -48,6 +50,10 @@ static const char *region_kind(const char *surface_group_id) {
 
 static bool parse_channel(const char *name, DebugChannel *out_channel) {
     if (!name || !out_channel) return false;
+    if (!strcmp(name, "node")) {
+        *out_channel = DEBUG_CHANNEL_NODE;
+        return true;
+    }
     if (strcmp(name, "height") == 0) {
         *out_channel = DEBUG_CHANNEL_HEIGHT;
         return true;
@@ -61,36 +67,6 @@ static bool parse_channel(const char *name, DebugChannel *out_channel) {
         return true;
     }
     return false;
-}
-
-static bool point_barycentric(
-    double px, double py,
-    const CoreMeshAssetRuntimeVertex *a,
-    const CoreMeshAssetRuntimeVertex *b,
-    const CoreMeshAssetRuntimeVertex *c,
-    double *out_u, double *out_v, double *out_w) {
-    double x0 = a->position.x;
-    double y0 = a->position.y;
-    double x1 = b->position.x;
-    double y1 = b->position.y;
-    double x2 = c->position.x;
-    double y2 = c->position.y;
-    double denominator =
-        ((y1 - y2) * (x0 - x2)) + ((x2 - x1) * (y0 - y2));
-    double u;
-    double v;
-    double w;
-    if (fabs(denominator) <= 1e-15) return false;
-    u = (((y1 - y2) * (px - x2)) +
-         ((x2 - x1) * (py - y2))) / denominator;
-    v = (((y2 - y0) * (px - x2)) +
-         ((x0 - x2) * (py - y2))) / denominator;
-    w = 1.0 - u - v;
-    if (u < -1e-9 || v < -1e-9 || w < -1e-9) return false;
-    *out_u = u;
-    *out_v = v;
-    *out_w = w;
-    return true;
 }
 
 static bool load_materials(
@@ -108,23 +84,25 @@ static bool load_materials(
     return true;
 }
 
-static double sample_channel(
-    DebugChannel channel,
-    const ProceduralSolidMaterialRuntimeSampleV1 *sample,
-    size_t layer_index) {
-    if (channel == DEBUG_CHANNEL_HEIGHT) return sample->geometry.height;
-    if (channel == DEBUG_CHANNEL_SIGNED_UP_SLOPE)
-        return sample->geometry.slope;
-    return layer_index < sample->layer_count
-               ? sample->layer_weights[layer_index]
-               : 0.0;
+typedef struct {
+    DebugChannel channel;
+    size_t index;
+    const ProceduralSolidMaterialGraphV1 *graph;
+} DebugProjection;
+
+static double debug_projection_value(void *context, const ProceduralSolidMaterialRuntimeSampleV1 *sample) {
+    const DebugProjection *debug = context;
+    if (debug->channel == DEBUG_CHANNEL_HEIGHT) return sample->geometry.height;
+    if (debug->channel == DEBUG_CHANNEL_SIGNED_UP_SLOPE) return sample->geometry.slope;
+    if (debug->channel == DEBUG_CHANNEL_NODE)
+        return ProceduralSolidMaterialPreparedNodeValue(debug->graph, debug->index, &sample->geometry);
+    return sample->layer_weights[debug->index];
 }
 
 static bool sample_edge_midpoint(
     const ProceduralSolidMaterialRuntimeProgramV1 *program,
     const DebugEdge *edge,
-    DebugChannel channel,
-    size_t layer_index,
+    DebugProjection *context,
     double *out_value,
     ProceduralSolidMaterialGraphReport *report) {
     static const double barycentrics[3][3] = {
@@ -142,7 +120,7 @@ static bool sample_edge_midpoint(
             bary[0], bary[1], bary[2], &sample, report)) {
         return false;
     }
-    *out_value = sample_channel(channel, &sample, layer_index);
+    *out_value = debug_projection_value(context, &sample);
     return true;
 }
 
@@ -204,6 +182,17 @@ int main(int argc, char **argv) {
         fprintf(stderr, "invalid debug request\n");
         goto cleanup;
     }
+    DebugProjection context = {channel, layer_index, &graph};
+    if (channel == DEBUG_CHANNEL_NODE) {
+        const char *id = arg_value(argc, argv, "--node", "");
+        size_t node = 0;
+        while (node < graph.node_count && strcmp(graph.nodes[node].node_id, id)) ++node;
+        if (node == graph.node_count) {
+            fprintf(stderr, "unknown mask node: %s\n", id);
+            goto cleanup;
+        }
+        context.index = node;
+    }
     if (mesh.triangle_count > SIZE_MAX / 3u) {
         fprintf(stderr, "debug mesh edge count exceeds capacity\n");
         goto cleanup;
@@ -259,10 +248,10 @@ int main(int argc, char **argv) {
             double right;
             double jump;
             if (!sample_edge_midpoint(
-                    &program, &edges[i], channel, layer_index,
+                    &program, &edges[i], &context,
                     &left, &report) ||
                 !sample_edge_midpoint(
-                    &program, &edges[i + 1u], channel, layer_index,
+                    &program, &edges[i + 1u], &context,
                     &right, &report)) {
                 goto cleanup;
             }
@@ -273,78 +262,8 @@ int main(int argc, char **argv) {
         }
         i = end;
     }
-    for (size_t i = 0u; i < pixel_count; ++i)
-        depth[i] = -DBL_MAX;
-    for (size_t triangle_index = 0u;
-         triangle_index < mesh.triangle_count; ++triangle_index) {
-        const CoreMeshAssetRuntimeTriangle *triangle =
-            &mesh.triangles[triangle_index];
-        const CoreMeshAssetRuntimeVertex *a = &mesh.vertices[triangle->a];
-        const CoreMeshAssetRuntimeVertex *b = &mesh.vertices[triangle->b];
-        const CoreMeshAssetRuntimeVertex *c = &mesh.vertices[triangle->c];
-        double min_x = fmin(a->position.x,
-                            fmin(b->position.x, c->position.x));
-        double max_x = fmax(a->position.x,
-                            fmax(b->position.x, c->position.x));
-        double min_y = fmin(a->position.y,
-                            fmin(b->position.y, c->position.y));
-        double max_y = fmax(a->position.y,
-                            fmax(b->position.y, c->position.y));
-        int x0 = (int)floor(
-            (min_x - mesh.contract.local_bounds.min.x) /
-            (mesh.contract.local_bounds.max.x -
-             mesh.contract.local_bounds.min.x) * width);
-        int x1 = (int)ceil(
-            (max_x - mesh.contract.local_bounds.min.x) /
-            (mesh.contract.local_bounds.max.x -
-             mesh.contract.local_bounds.min.x) * width);
-        int y0 = (int)floor(
-            (min_y - mesh.contract.local_bounds.min.y) /
-            (mesh.contract.local_bounds.max.y -
-             mesh.contract.local_bounds.min.y) * height);
-        int y1 = (int)ceil(
-            (max_y - mesh.contract.local_bounds.min.y) /
-            (mesh.contract.local_bounds.max.y -
-             mesh.contract.local_bounds.min.y) * height);
-        if (x0 < 0) x0 = 0;
-        if (y0 < 0) y0 = 0;
-        if (x1 >= width) x1 = width - 1;
-        if (y1 >= height) y1 = height - 1;
-        for (int y = y0; y <= y1; ++y) {
-            for (int x = x0; x <= x1; ++x) {
-                double px = mesh.contract.local_bounds.min.x +
-                    (((double)x + 0.5) / width) *
-                    (mesh.contract.local_bounds.max.x -
-                     mesh.contract.local_bounds.min.x);
-                double py = mesh.contract.local_bounds.min.y +
-                    (((double)y + 0.5) / height) *
-                    (mesh.contract.local_bounds.max.y -
-                     mesh.contract.local_bounds.min.y);
-                double u;
-                double v;
-                double w;
-                double z;
-                size_t pixel;
-                ProceduralSolidMaterialRuntimeSampleV1 sample;
-                if (!point_barycentric(px, py, a, b, c, &u, &v, &w))
-                    continue;
-                z = (a->position.z * u) +
-                    (b->position.z * v) +
-                    (c->position.z * w);
-                pixel = (size_t)(height - 1 - y) * (size_t)width +
-                        (size_t)x;
-                if (z <= depth[pixel]) continue;
-                if (!ProceduralSolidMaterialRuntimeProgramV1_EvaluateTriangleHit(
-                        &program, triangle_index, u, v, w,
-                        &sample, &report)) {
-                    goto cleanup;
-                }
-                depth[pixel] = z;
-                values[pixel] =
-                    sample_channel(channel, &sample, layer_index);
-            }
-        }
-    }
+    if (!ProceduralSolidMaterialProjectTop(&mesh,&program,width,height,depth,values,
+            debug_projection_value,&context,&report)) goto cleanup;
     for (size_t i = 0u; i < pixel_count; ++i) {
         double value;
         if (depth[i] == -DBL_MAX) continue;

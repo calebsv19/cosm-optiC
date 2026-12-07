@@ -28,6 +28,8 @@ static bool runtime_scene_bridge_requires_full_surface_meshes(const char *text) 
     json_object_object_get_ex(root,"objects",&objects);
     for(size_t i=0;json_object_is_type(objects,json_type_array)&&i<json_object_array_length(objects);++i){
         json_object *o=json_object_array_get_idx(objects,i),*map=NULL,*sampling=NULL,*method=NULL;
+        json_object *solid=json_object_object_get(o,"procedural_solid_material_ref");
+        required |= json_object_object_get(solid,"graph_override") != NULL;
         ext=ray=NULL;json_object_object_get_ex(o,"extensions",&ext);
         if(ext)json_object_object_get_ex(ext,"ray_tracing",&ray);
         if(ray){json_object_object_get_ex(ray,"surface_mapping",&map);json_object_object_get_ex(ray,"surface_sampling",&sampling);}

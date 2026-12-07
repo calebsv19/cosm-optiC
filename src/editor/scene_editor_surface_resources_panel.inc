@@ -269,6 +269,10 @@ bool SceneEditorSurfaceMaterialPanelPoll(void) {
     return true;
 }
 void SceneEditorSurfaceMaterialPanelShutdown(void) {
+    solid_end();
+    json_object_put(solid_read); solid_read=NULL;
+    json_object_put(solid_catalog); solid_catalog=NULL;
+    solid_index=-1;
     RayTracing_FolderPicker_Cancel(&resource_picker);
     resource_reset();
 }

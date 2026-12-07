@@ -40,8 +40,21 @@ typedef enum ProceduralSolidMaterialNodeKind {
     PROCEDURAL_SOLID_MATERIAL_NODE_CLAMP,
     PROCEDURAL_SOLID_MATERIAL_NODE_SUBTRACT,
     PROCEDURAL_SOLID_MATERIAL_NODE_REMAP,
-    PROCEDURAL_SOLID_MATERIAL_NODE_NAMED_SELECTOR
+    PROCEDURAL_SOLID_MATERIAL_NODE_NAMED_SELECTOR,
+    PROCEDURAL_SOLID_MATERIAL_NODE_VALUE_NOISE
 } ProceduralSolidMaterialNodeKind;
+
+/* Inputs are required scalar sockets a, then b. Parameter names are the
+   active controls on this kind, terminated by NULL. Storage is immutable. */
+typedef struct ProceduralSolidMaterialNodeDefinition {
+    const char *name;
+    unsigned input_count;
+    const char *parameters[4];
+} ProceduralSolidMaterialNodeDefinition;
+
+size_t ProceduralSolidMaterialNodeKind_Count(void);
+const ProceduralSolidMaterialNodeDefinition *ProceduralSolidMaterialNodeKind_Definition(
+    ProceduralSolidMaterialNodeKind kind);
 
 typedef struct ProceduralSolidMaterialNodeV1 {
     char node_id[PROCEDURAL_SOLID_MATERIAL_GRAPH_ID_CAPACITY];
@@ -65,6 +78,15 @@ typedef struct ProceduralSolidMaterialLayerV1 {
     char weight_node_id[PROCEDURAL_SOLID_MATERIAL_GRAPH_ID_CAPACITY];
 } ProceduralSolidMaterialLayerV1;
 
+#define PROCEDURAL_SOLID_MATERIAL_GRAPH_MAX_CONTROLS 16u
+typedef struct ProceduralSolidMaterialControl {
+    char id[64];
+    char label[96];
+    char node_id[64];
+    char parameter[16];
+    double minimum, maximum, default_value;
+} ProceduralSolidMaterialControl;
+
 typedef struct ProceduralSolidMaterialGraphV1 {
     uint32_t schema_version;
     char graph_id[PROCEDURAL_SOLID_MATERIAL_GRAPH_ID_CAPACITY];
@@ -79,6 +101,8 @@ typedef struct ProceduralSolidMaterialGraphV1 {
     size_t layer_count;
     ProceduralSolidMaterialLayerV1
         layers[PROCEDURAL_SOLID_MATERIAL_GRAPH_MAX_LAYERS];
+    size_t control_count;
+    ProceduralSolidMaterialControl controls[PROCEDURAL_SOLID_MATERIAL_GRAPH_MAX_CONTROLS];
 } ProceduralSolidMaterialGraphV1;
 
 typedef struct ProceduralSolidMaterialGeometryInputs {
@@ -138,6 +162,22 @@ bool ProceduralSolidMaterialGraphV1_FromTemplate(
 bool ProceduralSolidMaterialGraphV1_Validate(
     const ProceduralSolidMaterialGraphV1 *graph,
     ProceduralSolidMaterialGraphReport *report);
+struct json_object;
+bool ProceduralSolidMaterialGraphV1_FromJson(struct json_object *root, ProceduralSolidMaterialGraphV1 *out_graph, ProceduralSolidMaterialGraphReport *report);
+bool ProceduralSolidMaterialGraphV1_SetControls(const ProceduralSolidMaterialGraphV1 *base,
+    const char *expected_digest, struct json_object *values, ProceduralSolidMaterialGraphV1 *out,
+    ProceduralSolidMaterialGraphReport *report);
+bool ProceduralSolidMaterialGraphV1_PublishControl(const ProceduralSolidMaterialGraphV1 *base,
+    const char *expected_digest, struct json_object *definition, ProceduralSolidMaterialGraphV1 *out,
+    ProceduralSolidMaterialGraphReport *report);
+/* Public scalar values from an already validated graph document. Caller owns the array. */
+struct json_object *ProceduralSolidMaterialGraphV1_ControlReadback(struct json_object *graph_json);
+struct json_object *ProceduralSolidMaterialNodeCatalog(void);
+struct json_object *ProceduralSolidMaterialGraphV1_ToJson(const ProceduralSolidMaterialGraphV1 *graph);
+/* Load the pinned source plus its optional scene-owned variant. */
+bool ProceduralSolidMaterialGraphV1_LoadEffective(const char *path, struct json_object *reference,
+    ProceduralSolidMaterialGraphV1 *out_graph, char source_digest[65],
+    ProceduralSolidMaterialGraphReport *report);
 bool ProceduralSolidMaterialGraphV1_LoadJsonFile(
     const char *path, ProceduralSolidMaterialGraphV1 *out_graph,
     ProceduralSolidMaterialGraphReport *report);
@@ -147,6 +187,19 @@ bool ProceduralSolidMaterialGraphV1_SaveJsonFileAtomic(
 bool ProceduralSolidMaterialGraphV1_Digest(
     const ProceduralSolidMaterialGraphV1 *graph,
     char out_digest[PROCEDURAL_SOLID_MATERIAL_GRAPH_DIGEST_CAPACITY],
+    ProceduralSolidMaterialGraphReport *report);
+bool ProceduralSolidMaterialGraphV1_AddNode(
+    const ProceduralSolidMaterialGraphV1 *base, const char *expected_base_digest,
+    const char *node_id, ProceduralSolidMaterialNodeKind kind,
+    const char *input_a, const char *input_b, const char *region_kind,
+    ProceduralSolidMaterialGraphV1 *out_graph, ProceduralSolidMaterialGraphReport *report);
+bool ProceduralSolidMaterialGraphV1_SetLayerWeight(
+    const ProceduralSolidMaterialGraphV1 *base, const char *expected_base_digest,
+    const char *material_id, const char *source_node_id,
+    ProceduralSolidMaterialGraphV1 *out_graph, ProceduralSolidMaterialGraphReport *report);
+bool ProceduralSolidMaterialGraphV1_SetControl(
+    const ProceduralSolidMaterialGraphV1 *base, const char *expected_digest,
+    const char *control_id, const char *value, ProceduralSolidMaterialGraphV1 *out,
     ProceduralSolidMaterialGraphReport *report);
 bool ProceduralSolidMaterialGraphV1_SetParameter(
     const ProceduralSolidMaterialGraphV1 *base,
@@ -160,6 +213,10 @@ bool ProceduralSolidMaterialGraphV1_Connect(
     const char *input_id, const char *source_node_id,
     ProceduralSolidMaterialGraphV1 *out_graph,
     ProceduralSolidMaterialGraphReport *report);
+/* Sample the raw node on a normalized X/Z slice. Height follows Z, slope is one.
+   Geometry-specific region and feature channels remain zero. */
+bool ProceduralSolidMaterialGraphV1_SampleSlice(const ProceduralSolidMaterialGraphV1 *graph,
+    size_t node, unsigned char *pixels, unsigned width, unsigned height);
 bool ProceduralSolidMaterialGraphV1_Evaluate(
     const ProceduralSolidMaterialGraphV1 *graph,
     const ProceduralSolidMaterialGeometryInputs *inputs,

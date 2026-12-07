@@ -50,6 +50,9 @@ typedef struct RayTracingRuntimeMeshAssetFileDependency {
 
 typedef struct RayTracingRuntimeMeshAsset {
     char asset_id[64];
+    char graph_owner[64];
+    char effective_graph_digest[65];
+    unsigned long long graph_generation;
     char path[RAY_TRACING_RUNTIME_MESH_ASSET_PATH_MAX];
     bool file_stamp_valid;
     long long file_mtime_sec;

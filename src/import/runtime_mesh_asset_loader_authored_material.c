@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 #include "import/runtime_mesh_asset_loader_authored_material.h"
 
 #include "core_io.h"
@@ -264,6 +265,7 @@ static bool load_material_graph(
     ProceduralSolidAuthoredMaterialSurfaceV1 *surfaces = NULL;
     const char **region_kinds = NULL;
     char graph_path[RAY_TRACING_RUNTIME_MESH_ASSET_PATH_MAX] = {0};
+    char source_digest[65];
     char graph_digest[PROCEDURAL_SOLID_MATERIAL_GRAPH_DIGEST_CAPACITY] = {0};
     char surface_region_path[
         RAY_TRACING_RUNTIME_MESH_ASSET_PATH_MAX] = {0};
@@ -294,8 +296,8 @@ static bool load_material_graph(
     asset->procedural_solid_material_graph_observed = true;
     if (!resolve_relative(runtime_scene_path, graph_reference,
                           graph_path, sizeof(graph_path)) ||
-        !ProceduralSolidMaterialGraphV1_LoadJsonFile(
-            graph_path, &graph, &graph_report) ||
+        !ProceduralSolidMaterialGraphV1_LoadEffective(
+            graph_path, reference, &graph, source_digest, &graph_report) ||
         strcmp(graph.authored_binding_id,
                asset->procedural_solid_authored_binding.binding_id) != 0 ||
         strcmp(graph.authored_binding_digest_sha256,
@@ -583,6 +585,9 @@ static bool load_material_graph(
     if (!capture_dependency(
             graph_path, &asset->procedural_solid_material_graph_dependency))
         goto fail;
+    static atomic_ullong graph_generation;
+    asset->graph_generation = atomic_fetch_add_explicit(&graph_generation, 1, memory_order_relaxed) + 1;
+    strcpy(asset->effective_graph_digest, graph_digest);
     asset->procedural_solid_material_graph_valid = true;
     snprintf(asset->procedural_solid_material_graph_path,
              sizeof(asset->procedural_solid_material_graph_path), "%s",

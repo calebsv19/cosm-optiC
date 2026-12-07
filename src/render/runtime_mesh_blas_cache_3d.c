@@ -27,6 +27,9 @@
 typedef struct RuntimeMeshBLASCache3DEntry {
     bool valid;
     char asset_id[64];
+    unsigned long long graph_generation;
+    char graph_owner[64];
+    char effective_graph_digest[65];
     char path[RAY_TRACING_RUNTIME_MESH_ASSET_PATH_MAX];
     long long mtime_sec;
     long long mtime_nsec;
@@ -273,7 +276,10 @@ static bool runtime_mesh_blas_cache_3d_entry_matches(
     }
     return entry && entry->valid && asset &&
            strcmp(entry->asset_id, asset->asset_id) == 0 &&
+           strcmp(entry->graph_owner, asset->graph_owner) == 0 &&
            strcmp(entry->path, asset->path) == 0 &&
+           strcmp(entry->effective_graph_digest, asset->effective_graph_digest) == 0 &&
+           entry->graph_generation == asset->graph_generation &&
            entry->mtime_sec == mtime_sec &&
            entry->mtime_nsec == mtime_nsec &&
            entry->file_size == file_size &&
@@ -318,6 +324,7 @@ static int runtime_mesh_blas_cache_3d_slot_for(const RayTracingRuntimeMeshAsset*
             continue;
         }
         if (strcmp(entry->asset_id, asset->asset_id) == 0 &&
+           strcmp(entry->graph_owner, asset->graph_owner) == 0 &&
             strcmp(entry->path, asset->path) == 0) {
             RuntimeTriangleMesh3D_Free(&entry->local_mesh);
             memset(entry, 0, sizeof(*entry));
@@ -663,6 +670,9 @@ bool RuntimeMeshBLASCache3D_PrepareAssetSet(
         RuntimeTriangleMesh3D_Free(&entry->local_mesh);
         memset(entry, 0, sizeof(*entry));
         entry->valid = true;
+        strcpy(entry->graph_owner, asset->graph_owner);
+        strcpy(entry->effective_graph_digest, asset->effective_graph_digest);
+        entry->graph_generation = asset->graph_generation;
         snprintf(entry->asset_id, sizeof(entry->asset_id), "%s", asset->asset_id);
         snprintf(entry->path, sizeof(entry->path), "%s", asset->path);
         entry->mtime_sec = mtime_sec;
