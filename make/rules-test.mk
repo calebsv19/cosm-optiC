@@ -3700,3 +3700,11 @@ $(BUILD_DIR)/tests/spectral_volume_sampling_test: tests/spectral_volume_sampling
 	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS) $(LIBS)
 test-spectral-volume-sampling: $(BUILD_DIR)/tests/spectral_volume_sampling_test
 	@$<
+
+.PHONY: test-spectral-floor-coating
+test-spectral-floor-coating: $(BUILD_DIR)/tests/spectral_floor_coating_test
+	@$<
+$(BUILD_DIR)/tests/spectral_floor_coating_test: tests/spectral_floor_coating_test.c src/render/runtime_floor_replay.h src/render/runtime_spectral_pencil.c include/render/runtime_spectral_pencil.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -ffunction-sections -fdata-sections $(filter %.c,$^) -o $@ \
+		$(if $(filter Darwin,$(UNAME_S)),-Xlinker -dead_strip,-Xlinker --gc-sections) $(LDFLAGS)

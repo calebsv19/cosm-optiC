@@ -14,6 +14,7 @@ int ParticleRecordingIndex(json_object *binding, SequenceTime time);
 json_object *ParticleRecordingSample(json_object *binding, SequenceTime time);
 bool ParticleRecordingApply(const SequenceEvaluation *at,
                             const char *scene_path,
-                            RuntimeSpectralPencil *profile, char *message,
+                            RuntimeSpectralPencil *profile, RuntimeSpectralCoating **owned_coating,
+                            char *message,
                             size_t size);
 #endif

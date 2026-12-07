@@ -14,6 +14,7 @@ void RuntimeSpectralFrame_Free(RuntimeSpectralFrame *s) {
     RuntimeSpectralSurfacePath_Free(s->surface_path);
     RuntimeSpectralSurfaceMap_Free(s->map);
     RuntimeSpectralVolume_Free(s->profile.active_volume);
+    free(s->owned_floor_coating);
     free(s);
 }
 

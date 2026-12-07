@@ -111,3 +111,24 @@ recording importer and the editor's cloud inspector. The per-file byte and
 sequence limits also apply. For direct single-scattering inspection, the
 `box` photon reconstruction setting avoids allocating a continuous photon
 lattice. The direct light integration still samples the recorded density.
+
+### Fine powder coating for recorded V3 film
+
+A population's `floor_state` may include `powder_coating_v1`. Its `side` is
+an integer from 2 through 256. The row-major `projected_area_ratio` array
+contains one nonnegative finite value per cell, ordered x-fastest, over the
+same rectangle as the coarse floor. Each value is the sum of the settled
+grains' projected cross sections divided by the cell area. The positive
+`reference_area_per_volume_m_inv` is the cross section per unit volume used
+to normalize the recording's airborne optical coefficients. For a reference
+number density N and reference grain diameter d, this value is N π d² / 4.
+
+The V3 recorded photon-map film samples the fine coating bilinearly at cell
+centres. It uses the volume's wavelength-dependent scattering and absorption
+to evaluate a finite two-flux diffuse layer over the matte substrate. The
+optical thickness is the local projected area ratio times the sum of those
+coefficients divided by the reference area per volume. A bare cell returns
+the substrate reflectance. This approximation treats a locally packed layer
+as diffuse. Airborne grains retain the recorded volume phase function.
+The coarse relative loading remains available for the inventory inspector
+and provides the legacy film appearance for recordings without the fine map.

@@ -208,7 +208,7 @@ static bool spectral_film_region(const RuntimeSpectralPencil *p, const RuntimeSp
                         }
                         if (p->floor.n && hit.receiver &&
                             !strcmp(scene->primitives[hit.primitive].source.objectId,p->receiver_id)) {
-                            double coating = FloorReplayReflectance(&p->floor,hit.position);
+                            double coating = FloorPowderReflectance(p,hit.position,line.vacuum_nm);
                             reflectance *= coating;
                             radiance *= coating;
                         }

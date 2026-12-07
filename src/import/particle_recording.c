@@ -310,16 +310,48 @@ static bool decode_floor(json_object *state, RuntimeSpectralFloor *floor) {
   return true;
 }
 
-static bool load_floor(const char *path, RuntimeSpectralFloor *floor) {
+/* A separate fine map lets older recordings keep their original matte floor. */
+static bool decode_coating(json_object *state, RuntimeSpectralFloor *floor,
+                           RuntimeSpectralCoating **owned) {
+  json_object *map = get(state, "powder_coating_v1");
+  if (!map) return true;
+  if (!integer(map, "side", 2, 256)) return false;
+  int side = json_object_get_int(get(map, "side"));
+  size_t count = (size_t)side * side;
+  double ref;
+  json_object *values = get(map, "projected_area_ratio");
+  if (!finite_number(get(map, "reference_area_per_volume_m_inv"), &ref) || ref <= 0 ||
+      !json_object_is_type(values, json_type_array) || json_object_array_length(values) != count)
+    return false;
+  RuntimeSpectralCoating *coating = malloc(sizeof(*coating) + count * sizeof(float));
+  if (!coating) return false;
+  coating->side = side;
+  coating->reference_area_density = ref;
+  for (size_t i = 0; i < count; ++i) {
+    double area;
+    if (!finite_number(json_object_array_get_idx(values, i), &area) || area < 0 || area > FLT_MAX) {
+      free(coating);
+      return false;
+    }
+    coating->area_ratio[i] = (float)area;
+  }
+  *owned = coating;
+  floor->coating = coating;
+  return true;
+}
+
+static bool load_floor(const char *path, RuntimeSpectralFloor *floor, RuntimeSpectralCoating **owned) {
   json_object *population=json_object_from_file(path);
-  bool ok=decode_floor(get(population,"floor_state"),floor);
+  json_object *state = get(population,"floor_state");
+  bool ok=decode_floor(state,floor) && decode_coating(state,floor,owned);
   if (population) json_object_put(population);
   return ok;
 }
 
 bool ParticleRecordingApply(const SequenceEvaluation *at,
                             const char *scene_path,
-                            RuntimeSpectralPencil *profile, char *message,
+                            RuntimeSpectralPencil *profile, RuntimeSpectralCoating **owned_coating,
+                            char *message,
                             size_t size) {
   RuntimeSpectralVolumeConfig *volume = &profile->volume;
   if (!active || !volume->kind)
@@ -335,7 +367,7 @@ bool ParticleRecordingApply(const SequenceEvaluation *at,
              population) ||
       !asset(scene_path, active, "phase_path", "phase_sha256", phase))
     return fail(message, size, "selected sample changed after admission");
-  if (get(active, "floor_motion_v1") && !load_floor(population,&profile->floor))
+  if (get(active, "floor_motion_v1") && !load_floor(population,&profile->floor,owned_coating))
     return fail(message,size,"invalid floor state");
   strcpy(volume->path, field);
   strcpy(volume->mie_phase_path, phase);

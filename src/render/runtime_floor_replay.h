@@ -17,6 +17,33 @@ static inline double FloorReplayReflectance(const RuntimeSpectralFloor *f,
   return base + (.82 - base) * (-expm1(-load));
 }
 
+/* Finite two-flux diffuse layer over a matte substrate. Its single-scattering
+ * albedo comes from the same wavelength curves as the airborne density. */
+static inline double FloorPowderReflectance(const RuntimeSpectralPencil *p, Vec3 at, double nm) {
+  const RuntimeSpectralFloor *f = &p->floor;
+  const RuntimeSpectralCoating *c = f->coating;
+  if (!c) return FloorReplayReflectance(f, at);
+  double u = (at.x - f->x) / (f->n * f->dx);
+  double v = (at.y - f->y) / (f->n * f->dy);
+  double base=f->uniform_substrate ? f->base_reflectance :
+      (fmod(fabs(floor(2*u*f->n)+floor(2*v*f->n)),2)<1 ? .16 : .38);
+  if (!(u >= 0 && u < 1 && v >= 0 && v < 1)) return base;
+  double x = fmax(0, fmin(c->side-1, u*c->side-.5));
+  double y = fmax(0, fmin(c->side-1, v*c->side-.5));
+  int i=(int)x, j=(int)y, right=i+(i+1<c->side), above=j+(j+1<c->side);
+  double fx=x-i, fy=y-j;
+  const float *row=c->area_ratio+j*c->side, *next=c->area_ratio+above*c->side;
+  double area=(1-fy)*((1-fx)*row[i]+fx*row[right])+fy*((1-fx)*next[i]+fx*next[right]);
+  double a=RuntimeSpectralCurve_Value(&p->volume.absorption,nm);
+  double s=RuntimeSpectralCurve_Value(&p->volume.scattering,nm);
+  if (area<=0 || a+s<=0) return base;
+  double tau=area*((a+s)/c->reference_area_density);
+  if (a==0) return base==1 ? 1 : 1.-(1.-base)/(1.+.5*tau*(1.-base));
+  double k=sqrt(a/(a+s)), r=(1-k)/(1+k), loss=-expm1(-2*tau*k);
+  double one_minus_r2=4*k/((1+k)*(1+k));
+  return (base*one_minus_r2+(r-base)*loss)/(one_minus_r2+r*(r-base)*loss);
+}
+
 /* Prescribed opaque sphere, with metre-scale coordinates and unit ray direction.
  */
 static inline double FloorReplayBallHit(const RuntimeSpectralFloor *f,

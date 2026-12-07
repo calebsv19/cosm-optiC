@@ -12,11 +12,17 @@
 typedef struct RuntimeSpectralCameraCache RuntimeSpectralCameraCache;
 #define SPECTRAL_FLOOR_MAX_SIDE 32
 typedef struct {
+    int side;
+    double reference_area_density; /* reference grain cross section per cubic metre */
+    float area_ratio[]; /* projected grain area / floor area, row-major */
+} RuntimeSpectralCoating;
+typedef struct {
     int n;
     double x,y,dx,dy,radius;
     Vec3 center, ball_albedo;
     bool uniform_substrate;
     double base_reflectance;
+    const RuntimeSpectralCoating *coating; /* borrowed for the prepared frame */
     float loading[SPECTRAL_FLOOR_MAX_SIDE*SPECTRAL_FLOOR_MAX_SIDE];
 } RuntimeSpectralFloor;
 

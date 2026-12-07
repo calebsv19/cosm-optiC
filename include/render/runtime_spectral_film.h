@@ -37,6 +37,7 @@ typedef enum {RUNTIME_SPECTRAL_EXEC_PREPARED,RUNTIME_SPECTRAL_EXEC_RUNNING,RUNTI
 typedef struct RuntimeSpectralFrame {
     SDL_mutex *query_lock; /* Continuous volume caches are owned by one shading tile at a time. */
     RuntimeSpectralPencil profile;
+    RuntimeSpectralCoating *owned_floor_coating;
     RuntimeSpectralSurfaceMap *map;
     RuntimeSpectralMapStats stats;
     RuntimeSpectralSamplingStats sampling;
