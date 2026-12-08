@@ -131,3 +131,8 @@ not exact covariance filtering of spatially correlated fields. Ordinary scalar
 nodes, multiply and color mix keep their previous meanings. New node kinds are
 appended; existing enum values remain stable. `CoreSurfaceGraphNode` gains a
 resource selector, so consumers must rebuild against the new header/library.
+
+Version 0.9.0 adds mask shaping (coverage and smooth edge width) and linear RGB ramp
+segments. A segment takes two color inputs and one scalar factor. Ordered stops clamp
+the result outside the interval. Chain segments to add stops. Zero mask width selects
+a hard threshold, and coverage endpoints select constant zero and one.

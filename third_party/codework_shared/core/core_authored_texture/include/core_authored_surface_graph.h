@@ -15,7 +15,9 @@ typedef enum {
     CORE_SG_MIX,
     CORE_SG_IMAGE_COLOR,
     CORE_SG_IMAGE_SCALAR,
-    CORE_SG_ROUGHNESS_MIX
+    CORE_SG_ROUGHNESS_MIX,
+    CORE_SG_MASK_SHAPE, /* value[0:2] = coverage, edge softness */
+    CORE_SG_COLOR_RAMP  /* value[0:2] = start and end stop positions */
 } CoreSurfaceGraphKind;
 typedef enum {
     CORE_SG_RESOURCE_BASE_COLOR,
