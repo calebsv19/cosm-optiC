@@ -373,7 +373,7 @@ bool PreviewRetainedSceneMeshResolveExtents(bool* seeded,
         return false;
     }
     for (int i = 0; i < mesh_assets->instance_count; ++i) {
-        const RayTracingRuntimeMeshAssetInstance* instance = &mesh_assets->instances[i];
+        const RayTracingRuntimeMeshAssetInstance* instance = &ray_tracing_mesh_instances(mesh_assets)[i];
         const CoreMeshAssetRuntimeDocument* document = NULL;
         if (instance->asset_index < 0 || instance->asset_index >= mesh_assets->asset_count) {
             continue;
@@ -436,7 +436,7 @@ void PreviewRetainedSceneMeshAppendEdges(PreviewRetainedSceneLineSegment* segmen
     const RayTracingRuntimeMeshAssetSet* mesh_assets = ray_tracing_runtime_mesh_assets_last();
     if (!segments || !io_count || !mesh_assets || max_segments <= 0) return;
     for (int i = 0; i < mesh_assets->instance_count && *io_count < max_segments; ++i) {
-        const RayTracingRuntimeMeshAssetInstance* instance = &mesh_assets->instances[i];
+        const RayTracingRuntimeMeshAssetInstance* instance = &ray_tracing_mesh_instances(mesh_assets)[i];
         const CoreMeshAssetRuntimeDocument* document = NULL;
         SDL_Color color = preview_retained_scene_mesh_preview_color(i);
         bool has_bounds = false;
@@ -568,7 +568,7 @@ void PreviewRetainedSceneMeshAppendEdges(PreviewRetainedSceneLineSegment* segmen
         for (int runtime_index = 0;
              runtime_index < mesh_assets->instance_count;
              ++runtime_index) {
-            if (mesh_assets->instances[runtime_index].scene_object_index ==
+            if (ray_tracing_mesh_instances(mesh_assets)[runtime_index].scene_object_index ==
                 instance->scene_object_index) {
                 exists_in_runtime_set = true;
                 break;
@@ -633,7 +633,7 @@ int PreviewRetainedSceneBuildSilhouetteSegments(const RuntimeSceneBridge3DDigest
     if (!mesh_assets || mesh_assets->instance_count <= 0) return 0;
 
     for (int i = 0; i < mesh_assets->instance_count && count < max_segments; ++i) {
-        const RayTracingRuntimeMeshAssetInstance* instance = &mesh_assets->instances[i];
+        const RayTracingRuntimeMeshAssetInstance* instance = &ray_tracing_mesh_instances(mesh_assets)[i];
         const CoreMeshAssetRuntimeDocument* document = NULL;
         PreviewRetainedSceneMeshEdgeRef* edge_refs = NULL;
         size_t max_refs = 0u;

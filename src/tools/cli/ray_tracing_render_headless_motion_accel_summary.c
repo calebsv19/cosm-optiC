@@ -12,7 +12,7 @@ static bool ray_tracing_headless_motion_track_is_mesh_instance(
     const RuntimeMotionTrack3D *track) {
     if (!mesh_assets || !track || !track->object_id[0]) return false;
     for (int i = 0; i < mesh_assets->instance_count; ++i) {
-        if (strcmp(mesh_assets->instances[i].object_id, track->object_id) == 0) {
+        if (strcmp(ray_tracing_mesh_instances(mesh_assets)[i].object_id, track->object_id) == 0) {
             return true;
         }
     }

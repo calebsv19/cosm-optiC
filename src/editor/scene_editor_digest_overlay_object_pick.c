@@ -108,7 +108,7 @@ static bool scene_editor_object_pick_rebuild(
     mesh_assets = ray_tracing_runtime_mesh_assets_last();
     if (mesh_assets) {
         for (i = 0; i < mesh_assets->instance_count; ++i) {
-            const RayTracingRuntimeMeshAssetInstance* instance = &mesh_assets->instances[i];
+            const RayTracingRuntimeMeshAssetInstance* instance = &ray_tracing_mesh_instances(mesh_assets)[i];
             scene_editor_object_pick_add_candidate(projector,
                                                    instance->scene_object_index,
                                                    instance->position_x,

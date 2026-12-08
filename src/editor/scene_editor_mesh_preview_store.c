@@ -145,7 +145,7 @@ static void scene_editor_mesh_preview_store_prepare(const RayTracingRuntimeMeshA
         g_mesh_preview_store.asset_count = i + 1;
     }
     for (int i = 0; i < assets->instance_count; ++i) {
-        const RayTracingRuntimeMeshAssetInstance* source = &assets->instances[i];
+        const RayTracingRuntimeMeshAssetInstance* source = &ray_tracing_mesh_instances(assets)[i];
         scene_editor_mesh_preview_store_add_instance(source);
     }
     for (int i = 0; i < assets->skipped_instance_count; ++i) {

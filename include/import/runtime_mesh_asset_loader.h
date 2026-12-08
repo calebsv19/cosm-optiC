@@ -161,6 +161,8 @@ typedef struct RayTracingRuntimeMeshAsset {
 typedef struct RayTracingRuntimeMeshAssetInstance {
     char object_id[64];
     char asset_id[64];
+    char material_owner[64];
+    double material_gradient[3][3], material_offset[3], material_length_squared[3];
     int asset_index;
     int scene_object_index;
     double position_x;
@@ -194,10 +196,16 @@ typedef struct RayTracingRuntimeMeshAssetSet {
     RayTracingRuntimeMeshAsset assets[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS];
     int instance_count;
     RayTracingRuntimeMeshAssetInstance instances[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES];
+    RayTracingRuntimeMeshAssetInstance *dense_instances;
+    size_t instance_capacity;
     int skipped_instance_count;
     RayTracingRuntimeMeshAssetSkippedInstance
         skipped_instances[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES];
 } RayTracingRuntimeMeshAssetSet;
+
+static inline const RayTracingRuntimeMeshAssetInstance *ray_tracing_mesh_instances(const RayTracingRuntimeMeshAssetSet *set) {
+    return set->dense_instances ? set->dense_instances : set->instances;
+}
 
 typedef struct RayTracingRuntimeMeshAssetTimingStats {
     double total_ms;

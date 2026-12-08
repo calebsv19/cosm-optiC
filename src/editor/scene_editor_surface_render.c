@@ -69,8 +69,8 @@ static const RayTracingRuntimeMeshAssetInstance* SceneEditorSurfaceFindLoadedMes
     const RayTracingRuntimeMeshAssetSet* mesh_assets = ray_tracing_runtime_mesh_assets_last();
     if (!mesh_assets || scene_object_index < 0) return NULL;
     for (int i = 0; i < mesh_assets->instance_count; ++i) {
-        if (mesh_assets->instances[i].scene_object_index == scene_object_index) {
-            return &mesh_assets->instances[i];
+        if (ray_tracing_mesh_instances(mesh_assets)[i].scene_object_index == scene_object_index) {
+            return &ray_tracing_mesh_instances(mesh_assets)[i];
         }
     }
     return NULL;

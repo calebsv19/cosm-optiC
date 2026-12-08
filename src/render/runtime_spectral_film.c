@@ -10,7 +10,7 @@
 bool RuntimeSpectralFilm_IsClosedMesh(const char *id) {
     const RayTracingRuntimeMeshAssetSet *assets = ray_tracing_runtime_mesh_assets_last();
     for (int i = 0; assets && i < assets->instance_count; ++i) {
-        const RayTracingRuntimeMeshAssetInstance *instance = &assets->instances[i];
+        const RayTracingRuntimeMeshAssetInstance *instance = &ray_tracing_mesh_instances(assets)[i];
         if (strcmp(instance->object_id, id) || instance->asset_index < 0 ||
             instance->asset_index >= assets->asset_count)
             continue;

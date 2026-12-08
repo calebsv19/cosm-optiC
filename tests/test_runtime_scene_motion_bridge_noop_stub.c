@@ -40,3 +40,9 @@ bool RuntimeRigidResultInstanceAtT(RayTracingRuntimeMeshAssetInstance *instance,
     (void)t;
     return true;
 }
+
+bool RuntimeRigidResultInstanceForShutter(RayTracingRuntimeMeshAssetInstance *instance,
+                                         const RayEvaluatedSceneSnapshot *snapshot) {
+    (void)snapshot;
+    return RuntimeRigidResultInstanceAtT(instance,0.0);
+}

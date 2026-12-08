@@ -1,3 +1,4 @@
+#include "import/runtime_instance_material.h"
 #include "import/runtime_mesh_asset_loader_internal.h"
 
 #include <stdio.h>
@@ -394,13 +395,17 @@ static bool runtime_mesh_asset_append_instance(RayTracingRuntimeMeshAssetSet* se
                                 "mesh asset instance is invalid");
         return false;
     }
-    if (set->instance_count >= RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES) {
-        runtime_mesh_asset_diag(out_diagnostics,
-                                out_diagnostics_size,
-                                "too many mesh asset instances");
-        return false;
+    if (set->instance_count >= RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES &&
+        (size_t)set->instance_count>=set->instance_capacity) {
+        size_t cap=set->instance_capacity?2*set->instance_capacity:2*RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES;
+        if(cap>8192){runtime_mesh_asset_diag(out_diagnostics,out_diagnostics_size,"too many mesh instances");return false;}
+        const bool first=set->dense_instances==NULL;
+        RayTracingRuntimeMeshAssetInstance *items=realloc(set->dense_instances,cap*sizeof(*items));
+        if(!items){runtime_mesh_asset_diag(out_diagnostics,out_diagnostics_size,"mesh instance allocation failed");return false;}
+        if(first)memcpy(items,set->instances,sizeof(set->instances));
+        set->dense_instances=items;set->instance_capacity=cap;
     }
-    instance = &set->instances[set->instance_count++];
+    instance=&(set->dense_instances?set->dense_instances:set->instances)[set->instance_count++];
     memset(instance, 0, sizeof(*instance));
     if (!runtime_mesh_asset_copy_id(instance->object_id,
                                     sizeof(instance->object_id),
@@ -416,9 +421,30 @@ static bool runtime_mesh_asset_append_instance(RayTracingRuntimeMeshAssetSet* se
         memset(instance, 0, sizeof(*instance));
         return false;
     }
+    const char *owner=runtime_instance_material_owner(object);
+    if(owner && !runtime_mesh_asset_copy_id(instance->material_owner,sizeof(instance->material_owner),owner,out_diagnostics,out_diagnostics_size))return false;
     instance->asset_index = asset_index;
     instance->scene_object_index = scene_object_index;
     runtime_mesh_asset_read_transform(object, world_scale, instance);
+    if(owner) {
+        const double x=instance->rotation_x,y=instance->rotation_y,z=instance->rotation_z;
+        const double cx=cos(x),sx=sin(x),cy=cos(y),sy=sin(y),cz=cos(z),sz=sin(z);
+        const double axes[3][3]={{cz*cy,sz*cy,-sy},{cz*sy*sx-sz*cx,sz*sy*sx+cz*cx,cy*sx},
+                                 {cz*sy*cx+sz*sx,sz*sy*cx-cz*sx,cy*cx}};
+        const double length[]={instance->scale_x,instance->scale_y,instance->scale_z};
+        const double origin[]={instance->position_x,instance->position_y,instance->position_z};
+        for(int a=0;a<3;++a){
+            if(!isfinite(length[a]) || fabs(length[a])<1e-12){
+                runtime_mesh_asset_diag(out_diagnostics,out_diagnostics_size,"invalid shared material instance scale");
+                return false;
+            }
+            instance->material_length_squared[a]=length[a]*length[a];
+            for(int k=0;k<3;++k){
+                instance->material_gradient[a][k]=axes[a][k]/length[a];
+                instance->material_offset[a]-=origin[k]*instance->material_gradient[a][k];
+            }
+        }
+    }
     return true;
 }
 
@@ -565,6 +591,7 @@ void ray_tracing_runtime_mesh_asset_set_free(RayTracingRuntimeMeshAssetSet* set)
                 &set->assets[i].procedural_named_surface_selectors[selector]);
         }
     }
+    free(set->dense_instances);
     memset(set, 0, sizeof(*set));
 }
 
@@ -692,6 +719,7 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
     int object_count = 0;
     int i = 0;
     int runtime_object_index = 0;
+    int independent_meshes=0;
     struct timespec total_start = {0};
     struct timespec stage_start = {0};
 
@@ -796,6 +824,12 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
             runtime_mesh_asset_diag(out_diagnostics,
                                     out_diagnostics_size,
                                     "mesh_asset_instance geometry_ref.id missing");
+            return false;
+        }
+        if (!runtime_instance_material_owner(object) && ++independent_meshes>RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES) {
+            json_object_put(root);
+            ray_tracing_runtime_mesh_asset_set_free(out_set);
+            runtime_mesh_asset_diag(out_diagnostics,out_diagnostics_size,"too many independent mesh instances");
             return false;
         }
         explicit_runtime_path = runtime_mesh_asset_object_runtime_path(object);
@@ -934,9 +968,34 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
                 out_set->skipped_instance_count += 1;
             }
         }
-        runtime_object_index += 1;
+        if (!runtime_instance_material_owner(object)) ++runtime_object_index;
     }
 
+    RayTracingRuntimeMeshAssetInstance *instances =
+        out_set->dense_instances ? out_set->dense_instances : out_set->instances;
+    int representatives[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES];
+    int representative_count = 0;
+    for (int i = 0; i < out_set->instance_count; ++i) {
+        if (!instances[i].material_owner[0]) representatives[representative_count++] = i;
+    }
+    for (int child = 0; child < out_set->instance_count; ++child) {
+        if (!instances[child].material_owner[0]) continue;
+        bool found = false;
+        for (int slot = 0; slot < representative_count; ++slot) {
+            int owner = representatives[slot];
+            if (!strcmp(instances[child].material_owner, instances[owner].object_id)) {
+                instances[child].scene_object_index = instances[owner].scene_object_index;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            runtime_mesh_asset_diag(out_diagnostics, out_diagnostics_size, "Unresolved mesh instance material owner");
+            json_object_put(root);
+            ray_tracing_runtime_mesh_asset_set_free(out_set);
+            return false;
+        }
+    }
     json_object_put(root);
     g_runtime_mesh_asset_timing.loaded_assets = out_set->asset_count;
     g_runtime_mesh_asset_timing.loaded_instances = out_set->instance_count;

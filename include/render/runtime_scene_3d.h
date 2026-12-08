@@ -46,6 +46,7 @@ typedef struct {
     char objectId[RUNTIME_SCENE_3D_MAX_OBJECT_ID];
     int sceneObjectIndex;
     RuntimePrimitive3DKind kind;
+    int materialInstancePlusOne;
 } RuntimePrimitive3DSourceRef;
 
 typedef struct {

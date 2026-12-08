@@ -467,9 +467,9 @@ bool RuntimeRigidResultMeshesMatch(const RuntimeRigidResult *r,
     const RayTracingRuntimeMeshAsset *asset = NULL;
     size_t instances = 0;
     for (int i = 0; i < set->instance_count; i++)
-      if (!strcmp(set->instances[i].object_id, binding->object_id) &&
-          !strcmp(set->instances[i].asset_id, binding->mesh_id)) {
-        int index = set->instances[i].asset_index;
+      if (!strcmp(ray_tracing_mesh_instances(set)[i].object_id, binding->object_id) &&
+          !strcmp(ray_tracing_mesh_instances(set)[i].asset_id, binding->mesh_id)) {
+        int index = ray_tracing_mesh_instances(set)[i].asset_index;
         if (index < 0 || index >= set->asset_count)
           return false;
         asset = &set->assets[index];

@@ -24,7 +24,7 @@ static const RayTracingRuntimeMeshAssetInstance* find_instance(
     const char* asset_id) {
     if (!set) return NULL;
     for (int i = 0; i < set->instance_count; ++i) {
-        const RayTracingRuntimeMeshAssetInstance* instance = &set->instances[i];
+        const RayTracingRuntimeMeshAssetInstance* instance = &ray_tracing_mesh_instances(set)[i];
         if (!strcmp(instance->object_id, object_id) &&
             !strcmp(instance->asset_id, asset_id)) return instance;
     }

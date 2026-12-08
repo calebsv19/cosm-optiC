@@ -119,7 +119,7 @@ static bool prepared_glass_asset_matches(const ShutterStillRequest *q) {
     const RayTracingRuntimeMeshAssetSet *set = ray_tracing_runtime_mesh_assets_last();
     char resolved[PATH_MAX];
     return set && set->asset_count == 1 && set->instance_count == 1 &&
-           !strcmp(set->instances[0].object_id, q->profile.glass_id) &&
+           !strcmp(ray_tracing_mesh_instances(set)[0].object_id, q->profile.glass_id) &&
            set->assets[0].document.contract.topology_closed_volume &&
            realpath(set->assets[0].path, resolved) && !strcmp(resolved, q->glass_asset_path);
 }

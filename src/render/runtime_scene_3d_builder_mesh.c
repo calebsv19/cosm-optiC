@@ -181,18 +181,19 @@ static int runtime_scene_3d_builder_resolve_mesh_scene_object_index(
     const RayTracingRuntimeMeshAssetInstance* instance) {
     char object_id[RUNTIME_SCENE_3D_MAX_OBJECT_ID] = {0};
     if (!instance) return -1;
+    const char *material_id=instance->material_owner[0]?instance->material_owner:instance->object_id;
     if (instance->scene_object_index >= 0 &&
         runtime_scene_bridge_get_last_object_id_for_scene_index(instance->scene_object_index,
                                                                 object_id,
                                                                 sizeof(object_id)) &&
-        strcmp(object_id, instance->object_id) == 0) {
+        strcmp(object_id, material_id) == 0) {
         return instance->scene_object_index;
     }
     for (int i = 0; i < MAX_OBJECTS; ++i) {
         if (runtime_scene_bridge_get_last_object_id_for_scene_index(i,
                                                                     object_id,
                                                                     sizeof(object_id)) &&
-            strcmp(object_id, instance->object_id) == 0) {
+            strcmp(object_id, material_id) == 0) {
             return i;
         }
     }
@@ -249,7 +250,7 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
     runtime_scene_3d_builder_timing_mutable()->mesh_append_assets += mesh_assets->asset_count;
     runtime_scene_3d_builder_timing_mutable()->mesh_append_instances += mesh_assets->instance_count;
     for (int i = 0; i < mesh_assets->instance_count; ++i) {
-        const RayTracingRuntimeMeshAssetInstance* instance = &mesh_assets->instances[i];
+        const RayTracingRuntimeMeshAssetInstance* instance = &ray_tracing_mesh_instances(mesh_assets)[i];
         if (instance->asset_index < 0 || instance->asset_index >= mesh_assets->asset_count) {
             runtime_scene_3d_builder_set_diag("append mesh assets failed: invalid asset index");
             return false;
@@ -279,7 +280,7 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
 
     (void)clock_gettime(CLOCK_MONOTONIC, &stage_start);
     for (int i = 0; i < mesh_assets->instance_count; ++i) {
-        RayTracingRuntimeMeshAssetInstance sampled_instance = mesh_assets->instances[i];
+        RayTracingRuntimeMeshAssetInstance sampled_instance = ray_tracing_mesh_instances(mesh_assets)[i];
         const RayTracingRuntimeMeshAssetInstance* instance = &sampled_instance;
         const RayTracingRuntimeMeshAsset* asset = &mesh_assets->assets[instance->asset_index];
         const CoreMeshAssetRuntimeDocument* document = &asset->document;
@@ -310,6 +311,7 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
         primitive->kind = RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH;
         primitive->source.kind = RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH;
         primitive->source.sceneObjectIndex = scene_object_index;
+        primitive->source.materialInstancePlusOne=instance->material_owner[0]?i+1:0;
         primitive->shape.meshTransform.position = vec3(instance->position_x,instance->position_y,instance->position_z);
         primitive->shape.meshTransform.rotation = vec3(instance->rotation_x,instance->rotation_y,instance->rotation_z);
         primitive->shape.meshTransform.scale = vec3(instance->scale_x,instance->scale_y,instance->scale_z);

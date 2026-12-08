@@ -83,7 +83,7 @@ static bool solid_mesh_mask(int index,double *aspect) {
     const RayTracingRuntimeMeshAssetSet *assets=ray_tracing_runtime_mesh_assets_last();
     const char *digest=json_object_get_string(get(solid_read,"graph_digest"));
     for(int i=0;i<assets->instance_count;++i) {
-        const RayTracingRuntimeMeshAssetInstance *inst=&assets->instances[i];
+        const RayTracingRuntimeMeshAssetInstance *inst=&ray_tracing_mesh_instances(assets)[i];
         if(inst->scene_object_index!=index) continue;
         const RayTracingRuntimeMeshAsset *asset=&assets->assets[inst->asset_index];
         if(strcmp(digest,asset->effective_graph_digest))return false;

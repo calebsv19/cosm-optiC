@@ -29,8 +29,8 @@ static const RayTracingRuntimeMeshAssetInstance* find_instance(
     const char* mesh_asset_id) {
     if (!set) return NULL;
     for (int i = 0; i < set->instance_count; ++i)
-        if (!strcmp(set->instances[i].object_id, object_id) &&
-            !strcmp(set->instances[i].asset_id, mesh_asset_id)) return &set->instances[i];
+        if (!strcmp(ray_tracing_mesh_instances(set)[i].object_id, object_id) &&
+            !strcmp(ray_tracing_mesh_instances(set)[i].asset_id, mesh_asset_id)) return &ray_tracing_mesh_instances(set)[i];
     return NULL;
 }
 

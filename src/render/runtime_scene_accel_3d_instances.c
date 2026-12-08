@@ -319,7 +319,7 @@ bool RuntimeSceneAcceleration3D_ApplyMeshAssetRecords(
     int instance_count) {
     if (!scene || !mesh_assets || mesh_assets->instance_count <= 0) return true;
     for (int i = 0; i < mesh_assets->instance_count; ++i) {
-        const RayTracingRuntimeMeshAssetInstance* mesh_instance = &mesh_assets->instances[i];
+        const RayTracingRuntimeMeshAssetInstance* mesh_instance = &ray_tracing_mesh_instances(mesh_assets)[i];
         const RayTracingRuntimeMeshAsset* asset = NULL;
         RuntimeMeshBLASCache3DView blas_view;
         int primitive_index = -1;

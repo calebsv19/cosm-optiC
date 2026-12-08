@@ -28,6 +28,7 @@
 #include "scene/object_manager.h"
 
 #include <json-c/json.h>
+#include "import/runtime_instance_material.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -856,6 +857,11 @@ bool runtime_scene_bridge_preflight_json(const char *runtime_scene_json,
         return false;
     }
 
+    if (!runtime_instance_compact_materials(root)) {
+        runtime_scene_bridge_preflight_diag(out_preflight,"Invalid shared instance material");
+        json_object_put(root);
+        return false;
+    }
     if (!runtime_scene_bridge_validate_root(root, out_preflight)) {
         json_object_put(root);
         return false;
@@ -892,6 +898,11 @@ bool runtime_scene_bridge_apply_json_prepared(const char *runtime_scene_json,
         return false;
     }
 
+    if (!runtime_instance_compact_materials(root)) {
+        runtime_scene_bridge_preflight_diag(out_summary,"Invalid shared instance material");
+        json_object_put(root);
+        return false;
+    }
     if (!runtime_scene_bridge_validate_root(root, out_summary)) {
         json_object_put(root);
         return false;

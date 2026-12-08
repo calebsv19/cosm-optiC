@@ -238,7 +238,7 @@ static void scene_editor_digest_overlay_accumulate_mesh_asset_extents(
         return;
     }
     for (int i = 0; i < mesh_assets->instance_count; ++i) {
-        const RayTracingRuntimeMeshAssetInstance* instance = &mesh_assets->instances[i];
+        const RayTracingRuntimeMeshAssetInstance* instance = &ray_tracing_mesh_instances(mesh_assets)[i];
         if (selected_object_index>=0 && instance->scene_object_index!=selected_object_index) continue;
         RayTracingRuntimeMeshAssetInstance display;
         SceneEditorObjectTransformPreviewMesh(instance,&display);instance=&display;

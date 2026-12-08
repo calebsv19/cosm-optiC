@@ -600,16 +600,31 @@ bool RuntimeSurfaceGraphResolve(const HitInfo3D *hit, RuntimeMaterialPayload3D *
     double n[] = {normal.x, normal.y, normal.z},
            dx[] = {hit->pixelDpDx.x, hit->pixelDpDx.y, hit->pixelDpDx.z},
            dy[] = {hit->pixelDpDy.x, hit->pixelDpDy.y, hit->pixelDpDy.z};
+    const RayTracingRuntimeMeshAssetInstance *placed=NULL;
+    if(hit->source.materialInstancePlusOne>0) {
+        const RayTracingRuntimeMeshAssetSet *assets=ray_tracing_runtime_mesh_assets_last();
+        int i=hit->source.materialInstancePlusOne-1;
+        if(!assets || i>=assets->instance_count)return false;
+        placed=&ray_tracing_mesh_instances(assets)[i];
+    }
     for (int a = 0; a < 3; ++a) {
         q.position[1][a] = p[a] / s->world_scale;
         q.normal[1][a] = n[a];
-        q.position[0][a] = vec3_dot(hit->position, s->gradient[a]) + s->offset[a];
-        q.normal[0][a] = vec3_dot(normal, s->axes[a]) * s->lengths[a];
+        Vec3 gradient=s->gradient[a];
+        double offset=s->offset[a];
+        if(placed) {
+            const double *g=placed->material_gradient[a];
+            gradient=vec3(g[0],g[1],g[2]);
+            offset=placed->material_offset[a];
+        }
+        q.position[0][a] = vec3_dot(hit->position,gradient)+offset;
+        q.normal[0][a] = placed?vec3_dot(normal,gradient)*placed->material_length_squared[a]:
+                                 vec3_dot(normal,s->axes[a])*s->lengths[a];
         if (hit->hasPixelFootprint) {
             q.dx[1][a] = dx[a] / s->world_scale;
             q.dy[1][a] = dy[a] / s->world_scale;
-            q.dx[0][a] = vec3_dot(hit->pixelDpDx, s->gradient[a]);
-            q.dy[0][a] = vec3_dot(hit->pixelDpDy, s->gradient[a]);
+            q.dx[0][a] = vec3_dot(hit->pixelDpDx,gradient);
+            q.dy[0][a] = vec3_dot(hit->pixelDpDy,gradient);
         }
     }
     double length = hypot(hypot(q.normal[0][0], q.normal[0][1]), q.normal[0][2]);

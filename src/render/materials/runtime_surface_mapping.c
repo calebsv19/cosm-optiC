@@ -666,8 +666,8 @@ bool RuntimeSurfaceMappingPreviewSupported(int index) {
     if(!RuntimeSurfaceMappingActive(index)) return false;
     if(!bindings[index].asset_graph) return true;
     const RayTracingRuntimeMeshAssetSet *assets=ray_tracing_runtime_mesh_assets_last();
-    for(int i=0;assets && i<assets->instance_count;++i) if(assets->instances[i].scene_object_index==index) {
-        int a=assets->instances[i].asset_index;
+    for(int i=0;assets && i<assets->instance_count;++i) if(ray_tracing_mesh_instances(assets)[i].scene_object_index==index) {
+        int a=ray_tracing_mesh_instances(assets)[i].asset_index;
         return a>=0 && a<assets->asset_count && assets->assets[a].procedural_solid_material_runtime_program.valid &&
             assets->assets[a].procedural_solid_material_runtime_program.graph.surface_mapping_ref[0];
     }
