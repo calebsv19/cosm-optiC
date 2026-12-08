@@ -273,3 +273,13 @@ The first variance-reference failure and its deterministic repeat remain in the
 original `runtime/` and `variance-repeat.log`; the corrected full run is
 `runtime-02/`. Numeric payload tolerance was unchanged. Flat/zero-response and
 flattened/TLAS comparisons remain byte-exact. No renderer change was needed.
+
+### Procedural opaque finish subset (specialist checkout)
+
+The separate capability `optic.opaque_finish_mix_v1` accepts version 2, the original
+seven procedural node kinds and `roughness_mix`. It uses the same typed preparation,
+footprint filtering and RMS evaluation. The procedural subset requires no image or UV
+resource. Image nodes, face overrides and object sampling declarations belong to the
+existing composition profile. Capability discovery reports the subset under
+`opaque_finish_mix`. Existing v1 and image composition programs retain their original
+admission rules.

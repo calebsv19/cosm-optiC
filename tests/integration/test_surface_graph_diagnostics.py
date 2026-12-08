@@ -18,10 +18,13 @@ from smooth_mesh_reflection.prepare_reflection_matrix import build_request
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-root', type=Path, required=True)
+    parser.add_argument("--renderer", type=Path)
     args = parser.parse_args()
     out = args.output_root.resolve()
     out.mkdir(parents=True, exist_ok=False)
     renderer = ROOT / f'build/toolchains/clang/{platform.machine()}/tools/cli/ray_tracing_render_headless'
+    if args.renderer:
+        renderer = args.renderer.resolve()
     env = dict(os.environ, RAY_TRACING_PROGRAM_ROOT=str(ROOT))
     results = {}
 
@@ -47,6 +50,21 @@ def main():
         path.write_text(json.dumps(graph))
         run(name, [renderer, '--validate-surface-graph', path], expected)
 
+    def opaque(graph):
+        graph.update(version=2, required_capability="optic.opaque_finish_mix_v1")
+        source = graph["outputs"]["roughness"]
+        graph["nodes"].append(dict(id="mix_r",kind="roughness_mix",inputs=[source]*3))
+        graph["outputs"]["roughness"]="mix_r"
+
+    graph_case("opaque_valid", opaque, None)
+    def image_in_opaque(graph):
+        opaque(graph)
+        graph["nodes"].append(dict(id="image",kind="image_color",resource="base_color"))
+    graph_case("opaque_image", image_in_opaque, ("unsupported_node","image","kind"))
+    def mix_in_legacy(graph):
+        opaque(graph)
+        graph.update(version=1,required_capability="optic.surface_graph_v1")
+    graph_case("legacy_rough_mix", mix_in_legacy, ("unsupported_node","mix_r","kind"))
     graph_case('valid', lambda g: None, None)
     graph_case('reordered', lambda g: g['nodes'].reverse(), None)
     graph_case('capability', lambda g: g.update(required_capability='future'),

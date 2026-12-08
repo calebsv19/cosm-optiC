@@ -24,7 +24,7 @@ const char *RuntimeSurfaceGraphCapabilities(void) {
            "\"roughness\"],"
            "\"color_space\":\"linear\",\"combinations\":\"exclusive_source\","
            "\"filter\":\"box_checker_noise_fade\",\"secondary_footprint\":"
-           "\"source_mean\",\"composition\":{\"version\":2,\"capability\":\"optic.surface_"
+           "\"source_mean\",\"opaque_finish_mix\":{\"version\":2,\"capability\":\"optic.opaque_finish_mix_v1\",\"additional_nodes\":[\"roughness_mix\"]},\"composition\":{\"version\":2,\"capability\":\"optic.surface_"
            "composition_v1\","
            "\"nodes\":[\"scalar\",\"color\",\"coordinate\",\"noise3d\",\"triplanar_checker\","
            "\"multiply\",\"mix\",\"image_color\",\"image_scalar\",\"roughness_mix\"],"
@@ -122,11 +122,12 @@ bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id
     if (!json_object_is_type(source, json_type_object))
         return graph_error(d, NULL, "surface_graph", "invalid_type", "Provide a graph object.");
     bool composition = token(source, "required_capability", "optic.surface_composition_v1");
-    if (!composition && !token(source, "required_capability", "optic.surface_graph_v1"))
+    bool opaque = token(source, "required_capability", "optic.opaque_finish_mix_v1");
+    if (!composition && !opaque && !token(source, "required_capability", "optic.surface_graph_v1"))
         return graph_error(d, NULL, "required_capability", "unsupported_capability",
-                           "Use optic.surface_graph_v1 or optic.surface_composition_v1.");
+                           "Choose a supported procedural, opaque finish or image composition graph.");
     if (!json_object_is_type(field(source, "version"), json_type_int) ||
-        json_object_get_int(field(source, "version")) != (composition ? 2 : 1))
+        json_object_get_int(field(source, "version")) != (composition || opaque ? 2 : 1))
         return graph_error(d, NULL, "version", "unsupported_version",
                            "Use graph version 1, or version 2 for surface composition.");
     if (!composition && graph_has_field(source, "regions"))
@@ -164,6 +165,8 @@ bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id
         for (int k = 0; k < (composition ? 10 : 7); ++k)
             if (token(node, "kind", sg_kinds[k]))
                 n->kind = (CoreSurfaceGraphKind)k;
+        if (opaque && token(node, "kind", "roughness_mix"))
+            n->kind = CORE_SG_ROUGHNESS_MIX;
         if ((int)n->kind < 0)
             return graph_error(d, name, "kind", "unsupported_node",
                                "Choose a node kind listed by --surface-capabilities.");
