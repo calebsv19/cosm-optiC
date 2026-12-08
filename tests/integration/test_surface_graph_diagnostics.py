@@ -56,6 +56,25 @@ def main():
         graph["nodes"].append(dict(id="mix_r",kind="roughness_mix",inputs=[source]*3))
         graph["outputs"]["roughness"]="mix_r"
 
+    def shaped(graph):
+        graph.update(version=3, required_capability="optic.surface_mask_ramp_v1")
+        graph["nodes"].append(dict(id="shaped",kind="mask_shape",coverage=.5,softness=.3,inputs=["pattern"]))
+        graph["nodes"].append(dict(id="ramp",kind="color_ramp",start=.2,end=.8,inputs=["dark","light","shaped"]))
+        graph["outputs"]["base_color"]="ramp"
+
+    graph_case("shaped_valid",shaped,None)
+    def reversed_ramp(graph):
+        shaped(graph)
+        graph["nodes"][-1]["end"]=.2
+    graph_case("invalid_ramp_range",reversed_ramp,("parameter_range","ramp","end"))
+    def invalid_width(graph):
+        shaped(graph)
+        graph["nodes"][-2]["softness"]=-.01
+    graph_case("invalid_edge_width",invalid_width,("parameter_range","shaped","softness"))
+    def legacy_mask(graph):
+        shaped(graph)
+        graph.update(version=2,required_capability="optic.opaque_finish_mix_v1")
+    graph_case("legacy_mask",legacy_mask,("unsupported_node","shaped","kind"))
     graph_case("opaque_valid", opaque, None)
     def image_in_opaque(graph):
         opaque(graph)

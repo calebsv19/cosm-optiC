@@ -24,7 +24,7 @@ const char *RuntimeSurfaceGraphCapabilities(void) {
            "\"roughness\"],"
            "\"color_space\":\"linear\",\"combinations\":\"exclusive_source\","
            "\"filter\":\"box_checker_noise_fade\",\"secondary_footprint\":"
-           "\"source_mean\",\"opaque_finish_mix\":{\"version\":2,\"capability\":\"optic.opaque_finish_mix_v1\",\"additional_nodes\":[\"roughness_mix\"]},\"composition\":{\"version\":2,\"capability\":\"optic.surface_"
+           "\"source_mean\",\"mask_shaping\":{\"version\":3,\"capability\":\"optic.surface_mask_ramp_v1\",\"additional_nodes\":[\"mask_shape\",\"color_ramp\"]},\"opaque_finish_mix\":{\"version\":2,\"capability\":\"optic.opaque_finish_mix_v1\",\"additional_nodes\":[\"roughness_mix\"]},\"composition\":{\"version\":2,\"capability\":\"optic.surface_"
            "composition_v1\","
            "\"nodes\":[\"scalar\",\"color\",\"coordinate\",\"noise3d\",\"triplanar_checker\","
            "\"multiply\",\"mix\",\"image_color\",\"image_scalar\",\"roughness_mix\"],"
@@ -76,14 +76,14 @@ static const char *graph_node_id(json_object *nodes, int index) {
 static int graph_node_type(CoreSurfaceGraphKind kind) {
     return kind == CORE_SG_COORDINATE
                ? 2
-               : (kind == CORE_SG_COLOR || kind == CORE_SG_MIX || kind == CORE_SG_IMAGE_COLOR ? 1
+               : (kind == CORE_SG_COLOR_RAMP || kind == CORE_SG_COLOR || kind == CORE_SG_MIX || kind == CORE_SG_IMAGE_COLOR ? 1
                                                                                               : 0);
 }
 static int graph_node_arity(CoreSurfaceGraphKind kind) {
-    return (kind == CORE_SG_MIX || kind == CORE_SG_ROUGHNESS_MIX) ? 3
+    return (kind == CORE_SG_COLOR_RAMP || kind == CORE_SG_MIX || kind == CORE_SG_ROUGHNESS_MIX) ? 3
            : kind == CORE_SG_MULTIPLY
                ? 2
-               : (kind == CORE_SG_NOISE3D || kind == CORE_SG_TRIPLANAR ? 1 : 0);
+               : (kind == CORE_SG_MASK_SHAPE || kind == CORE_SG_NOISE3D || kind == CORE_SG_TRIPLANAR ? 1 : 0);
 }
 /* Identify the retained edge closing a cycle. Shared prepare still owns
  * executable order. */
@@ -122,14 +122,15 @@ bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id
     if (!json_object_is_type(source, json_type_object))
         return graph_error(d, NULL, "surface_graph", "invalid_type", "Provide a graph object.");
     bool composition = token(source, "required_capability", "optic.surface_composition_v1");
-    bool opaque = token(source, "required_capability", "optic.opaque_finish_mix_v1");
+    bool shaped = token(source, "required_capability", "optic.surface_mask_ramp_v1");
+    bool opaque = shaped || token(source, "required_capability", "optic.opaque_finish_mix_v1");
     if (!composition && !opaque && !token(source, "required_capability", "optic.surface_graph_v1"))
         return graph_error(d, NULL, "required_capability", "unsupported_capability",
                            "Choose a supported procedural, opaque finish or image composition graph.");
     if (!json_object_is_type(field(source, "version"), json_type_int) ||
-        json_object_get_int(field(source, "version")) != (composition || opaque ? 2 : 1))
+        json_object_get_int(field(source, "version")) != (shaped ? 3 : composition || opaque ? 2 : 1))
         return graph_error(d, NULL, "version", "unsupported_version",
-                           "Use graph version 1, or version 2 for surface composition.");
+                           "Use the version declared by the surface capability.");
     if (!composition && graph_has_field(source, "regions"))
         return graph_error(d, NULL, "regions", "unsupported_feature",
                            "Regions require surface composition version 2.");
@@ -167,6 +168,8 @@ bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id
                 n->kind = (CoreSurfaceGraphKind)k;
         if (opaque && token(node, "kind", "roughness_mix"))
             n->kind = CORE_SG_ROUGHNESS_MIX;
+        if (shaped && token(node,"kind","mask_shape")) n->kind=CORE_SG_MASK_SHAPE;
+        if (shaped && token(node,"kind","color_ramp")) n->kind=CORE_SG_COLOR_RAMP;
         if ((int)n->kind < 0)
             return graph_error(d, name, "kind", "unsupported_node",
                                "Choose a node kind listed by --surface-capabilities.");
@@ -236,6 +239,15 @@ bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id
                                        "Use an offset between -1e6 and 1e6.");
                 }
         }
+        if (n->kind == CORE_SG_MASK_SHAPE || n->kind == CORE_SG_COLOR_RAMP) {
+            bool ramp = n->kind == CORE_SG_COLOR_RAMP;
+            const char *fields[] = {ramp ? "start" : "coverage", ramp ? "end" : "softness"};
+            for (int j=0;j<2;j++)
+                if (!number(field(node,fields[j]), &n->value[j]) || n->value[j]<0 || n->value[j]>1)
+                    return graph_error(d,name,fields[j],"parameter_range","Use a finite value from 0 to 1.");
+            if (ramp && n->value[0]>=n->value[1])
+                return graph_error(d,name,"end","parameter_range","End must exceed start.");
+        }
         if (n->kind == CORE_SG_NOISE3D) {
             double seed = 0;
             if (!number(field(node, "seed"), &seed) || seed < 0 || seed > 4294967295.0 ||
@@ -253,8 +265,8 @@ bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id
     for (size_t i = 0; i < g.count; ++i) {
         const CoreSurfaceGraphNode *n = &g.nodes[i];
         for (int port = 0; port < graph_node_arity(n->kind); ++port) {
-            int expected = n->kind == CORE_SG_MIX ? (port < 2 ? 1 : 0)
-                           : (n->kind == CORE_SG_MULTIPLY || n->kind == CORE_SG_ROUGHNESS_MIX) ? 0
+            int expected = (n->kind == CORE_SG_MIX || n->kind == CORE_SG_COLOR_RAMP) ? (port < 2 ? 1 : 0)
+                           : (n->kind == CORE_SG_MASK_SHAPE || n->kind == CORE_SG_MULTIPLY || n->kind == CORE_SG_ROUGHNESS_MIX) ? 0
                                                                                                : 2;
             if (graph_node_type(g.nodes[n->inputs[port]].kind) != expected) {
                 char property[32];

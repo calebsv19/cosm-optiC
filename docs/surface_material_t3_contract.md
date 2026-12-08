@@ -283,3 +283,10 @@ resource. Image nodes, face overrides and object sampling declarations belong to
 existing composition profile. Capability discovery reports the subset under
 `opaque_finish_mix`. Existing v1 and image composition programs retain their original
 admission rules.
+
+The specialist procedural capability `optic.surface_mask_ramp_v1` (graph version 3)
+adds `mask_shape(mask)` with coverage and softness in [0,1], and
+`color_ramp(a,b,mask)` with ordered start/end stops in [0,1]. It also admits the
+opaque roughness mix. Both new nodes evaluate in core_authored_texture 0.9.0.
+Colors interpolate in linear RGB; the mask node operates on the input's sampled
+scalar. Existing v1 and v2 capability admissions are unchanged.

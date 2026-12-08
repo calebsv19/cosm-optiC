@@ -462,9 +462,9 @@
     "core/core_data/ROADMAP.md": "58f03fe855902c0ca4f1968f73669336d28e170a8534f3debf12e02194610cd2",
     "core/core_data/VERSION": "44e161e4495cac2cf7858043e9e6418e9579f0ddcfae826f9a372622968ce066",
     "core/core_authored_texture/Makefile": "cbe33379ef2c441564b345e4924e09e21d31412bf2b56e210d40b768441b73dd",
-    "core/core_authored_texture/README.md": "a633b68ea0bb2c5ce11ee4184794e72bdf009aa3e712f694cd634efed05ecf36",
+    "core/core_authored_texture/README.md": "7e42fa0f8b017bc22ab0f98bc218fd2bb30e0023c5abb9a7a883433000518fea",
     "core/core_authored_texture/ROADMAP.md": "6b418de247d12692ededdd9e471622a0be4ae2a5f55ab179ea873f4fae2a67bd",
-    "core/core_authored_texture/VERSION": "a66780da23103beaf12432b418508966b31a2a3a787f9468a5b6cdaa8667c1ef",
+    "core/core_authored_texture/VERSION": "9d8c94f1ad3ea96b1e2ac4914fda4cb93c76b4a3e0d8cc6dd8976d6c0b227d15",
     "core/core_workers/Makefile": "e57d24570ea92f67ee8b626fc5da8a1cb2c1a09b66912f8c31cc6fceb0d1f32f",
     "core/core_workers/README.md": "1a199e656d0af6953589a41f1a26cfa848e5777bebaa588c3ea19ac68f18d04a",
     "core/core_workers/ROADMAP.md": "e618ea9d87dae6720755db0e1edb3b2791146a14c5a82d445c9ed7773875ad6d",
@@ -619,11 +619,11 @@
     "core/core_workers/src/core_workers.c": "26c2713435d3d94f9813bd845bdf2ce3c4ab477415c49fa937fcd5d57e423e98",
     "core/core_authored_texture/include/core_authored_texture.h": "5030e404dfdd9eae986ada4f8172554cad6842cde247822abc52f5e4e296b7eb",
     "core/core_authored_texture/include/core_authored_surface_sampling.h": "a48ae99d1c419ce74ff35415c2d682b74ade7a6aa03878312a7143841b13e8ab",
-    "core/core_authored_texture/include/core_authored_surface_graph.h": "9cca9bee755483e1bc69a2c3054b052685c91ee2ff2e05e020dfc3b71213ead2",
+    "core/core_authored_texture/include/core_authored_surface_graph.h": "a58731c9cf78b879e2b46d70b5cb5aa24f80b7651bed8631edd3600407dca9f0",
     "core/core_authored_texture/include/core_authored_surface_mapping.h": "d45c32cc98848d8e1649c926ab5bfde251ae640151cf0d96345e1b46668e3d82",
     "core/core_authored_texture/tests/core_authored_surface_graph_test.c": "b41262d92fab94619ab0db71578b12a1acdb34b9e0f52134600aac7e3b4e4988",
     "core/core_authored_texture/tests/core_authored_texture_test.c": "c8c8eda5f1cd268136972dc3782ce040b8a6581aa7f1e3c264bca913c216c28a",
-    "core/core_authored_texture/src/core_authored_surface_graph.inc": "47440578385e50804b805aeef6a78775b561c5913804f335c3486dcf3b613f63",
+    "core/core_authored_texture/src/core_authored_surface_graph.inc": "e3e52af806ef99bc977065d527807331559cd696cb5846f8f79f39c188444701",
     "core/core_authored_texture/src/core_authored_texture.c": "a69ea81ee78582a757243fa9b31f7721b129be4877d9f91112730923d1df8e67",
     "core/core_authored_texture/src/core_authored_surface_sampling.inc": "6479724ee3b5613e1ac0c2a8fd6b112a204b7b46d191c0c5e4d2b433111e3ea4",
     "core/core_data/include/core_data.h": "6ec4e36069acf2227d2d283040ce1b055df81bef160e06d4c1959cfed6424c4d",
@@ -823,5 +823,6 @@
     "vk_runtime/prebuilt/shaders/u32_transform.spv": "076935ff67b898e7a80f41a48b0fb5086c3aace461f0ccba2220292d742d9c35",
     "vk_runtime/tests/fixtures/capability_report_v1.json": "56a9d4f182c64055db4dcb869d30632dfd973f173aace157dd9f8dca40cd1425"
   },
-  "snapshot_sha256": "146bd6291388c7dfe8cec371e6fe58f971c6860885ec527545687d132a211b6d"
+  "snapshot_sha256": "3cfb5892fa5b966900a3c3e72758eab08dc223833e50e70419f2c3f1442c5044",
+  "core_authored_texture_source": "1fb8793fb314d1a345d5ee811d004f937109424b"
 }
