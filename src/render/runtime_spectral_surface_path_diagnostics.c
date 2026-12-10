@@ -139,7 +139,7 @@ static json_object *thermal_source_json(const RuntimeSpectralSurfacePathConfig *
     S(o,"representation",grid->width?"growth_grid_thermal_surface":"gray_diffuse_thermal_surface");
     S(o,"provenance",grid->width?(grid->solid_model_temperature?"thermal_solid_model":"authored_optical"):"authored_uniform");
     S(o,"spectral_radiance_units","W m^-2 sr^-1 nm^-1");
-    S(o,"sidedness","front");
+    S(o,"sidedness",emission->two_sided?"both":"front");
     if (grid->width) {
         I(o,"width",grid->width);I(o,"height",grid->height);
         ADD(o,"origin_m",spectral_json_vec(grid->origin_m));N(o,"cell_size_m",grid->cell_size_m);

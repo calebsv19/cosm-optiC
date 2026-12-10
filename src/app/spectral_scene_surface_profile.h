@@ -72,8 +72,11 @@ static bool surface_caustics_parse(json_object *q, RuntimeSpectralPencil *out) {
     json_object *options = NULL;
     bool has_options = json_object_object_get_ex(q, "caustics", &options);
     if (!out->glass_id[0]) return !has_options;
-    if (p->native_sources || p->sky) return false;
-    p->caustic_passes = 4;
+    if (p->sky) return false;
+    /* Mixed emitters use path continuation for dielectric paths. The photon
+     * map owns paths from a single explicitly configured area light. */
+    bool mixed=p->native_sources || json_object_object_get_ex(q,"surface_emission_v1",NULL);
+    p->caustic_passes = mixed && !has_options ? 0 : 4;
     p->caustic_photons_per_pass = 16384;
     p->caustic_seed = 19;
     p->caustic_bands = 48;

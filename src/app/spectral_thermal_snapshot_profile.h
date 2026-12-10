@@ -119,15 +119,21 @@ static bool surface_thermal_parse(json_object *q, RuntimeSpectralSurfacePathConf
     bool has_grids = json_object_object_get_ex(q, "growth_surfaces_v1", &grids);
     int forms = has_uniform + has_grid + has_grids;
     if (!forms && !has_ember) return true;
-    if (!p->native_sources || p->medium || glass || forms > 1) return false;
+    if (p->medium || forms > 1) return false;
+    if ((glass || !p->native_sources) && (!has_uniform || has_ember || p->sky)) return false;
     RuntimeSpectralSurfaceEmission *emission = &p->emission[0];
     if (has_uniform &&
-        (!ONLY(uniform, "object_id", "temperature_k", "emissivity") ||
+        (!ONLY(uniform, "object_id", "temperature_k", "emissivity", "two_sided") ||
          !object_id(uniform, "object_id", emission->object_id) ||
          !number(json_object_object_get(uniform, "temperature_k"), 250, 4000,
                  &emission->temperature_k) ||
          !number(json_object_object_get(uniform, "emissivity"), 0, 1,
                  &emission->emissivity))) return false;
+    json_object *sides=NULL;
+    if (has_uniform && json_object_object_get_ex(uniform,"two_sided",&sides)) {
+        if (!json_object_is_type(sides,json_type_boolean)) return false;
+        emission->two_sided=json_object_get_boolean(sides);
+    }
     if (has_grid && !growth_grid_parse(grid, emission, &p->growth[0])) return false;
     p->thermal_plane_count = has_uniform || has_grid;
     if (has_grids) {

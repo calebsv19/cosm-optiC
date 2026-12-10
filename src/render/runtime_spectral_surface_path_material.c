@@ -6,7 +6,7 @@ bool spectral_path_material(const RuntimeSpectralSurfacePath *context,
     PathMaterial m={0};
     m.ggx=RuntimePrincipledBSDF3D_Default();
     m.ggx.valid=true;
-    if (p->native_materials) {
+    if (context->mapping[hit->primitiveIndex] < 0) {
         RuntimeMaterialPayload3D payload;
         if (!RuntimeMaterialPayload3D_ResolveFromHit(hit,&payload) || !payload.valid ||
             payload.transparency>0 || payload.emissive>0 || payload.hasGlassTransportOverride ||

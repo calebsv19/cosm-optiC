@@ -206,7 +206,10 @@ def qualify(root, cli):
         run(root, cli, 'refuse-' + name, request, save_profile(scene, invalid), render=False, valid=False)
     invalid = copy.deepcopy(profile)
     invalid['surface_path_v1']['light'] = bench.room()[0]['spectral']['surface_path_v1']['light']
-    run(root, cli, 'refuse-explicit-light', request, save_profile(scene, invalid), render=False, valid=False)
+    both, _ = run(root, cli, 'explicit-plus-heater', direct_camera, save_profile(scene, invalid))
+    invalid['surface_path_v1'].pop('surface_emission_v1')
+    area, _ = run(root, cli, 'explicit-only', direct_camera, save_profile(scene, invalid))
+    assert max_relative_error(probe(both), [a+b for a,b in zip(hot, probe(area))]) < .025
     invalid_shape = copy.deepcopy(scene)
     invalid_shape['objects'][1] = bench.room()[1]['objects'][5]
     invalid_shape['objects'][1]['object_id'] = 'heater'

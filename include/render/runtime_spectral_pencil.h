@@ -152,6 +152,7 @@ typedef struct {
 typedef struct {
     char object_id[64];
     double temperature_k, emissivity;
+    bool two_sided;
 } RuntimeSpectralSurfaceEmission;
 enum { SPECTRAL_GROWTH_GRID_SIDE = 33, SPECTRAL_THERMAL_PLANES = 2 };
 typedef struct {

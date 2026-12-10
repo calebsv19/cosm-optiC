@@ -17,6 +17,11 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
     const RuntimeSpectralSurfacePathConfig *p=&profile->surface_path;
     bool hybrid=profile->glass_id[0]!=0;
     *glass=-1;
+    if (hybrid && p->caustic_passes && (p->native_sources || p->thermal_plane_count)) {
+        snprintf(diag,size,"surface_path_v1: glass %s cannot map caustics from %s; use passes=0 for path continuation",
+                 profile->glass_id,p->thermal_plane_count?p->emission[0].object_id:"native room lights");
+        return false;
+    }
     if(scene->volume.enabled || scene->curveInstanceCount || scene->primitiveCount<1 ||
        scene->primitiveCount>SPECTRAL_PATH_MATERIALS) {
         snprintf(diag,size,"surface_path_v1: unsupported geometry/medium (planes, boxes, meshes; at most32 primitives; explicit homogeneous box only)");return false;
@@ -34,14 +39,16 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
         if (hybrid && !strcmp(prim->source.objectId,profile->glass_id)) {
             if (*glass>=0 || prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH ||
                 !RuntimeSpectralFilm_IsClosedMesh(profile->glass_id)) {
-                snprintf(diag,size,"surface_path_v1: smooth glass requires one closed runtime mesh");return false;
+                snprintf(diag,size,"surface_path_v1: glass %s requires one closed runtime mesh",profile->glass_id);return false;
             }
             *glass=i;mapping[i]=-1;continue;
         }
-        if (hybrid && prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_PLANE) {
-            snprintf(diag,size,"surface_path_v1: smooth glass currently admits matte planes around the mesh");return false;
+        if (hybrid && p->caustic_passes && prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_PLANE) {
+            snprintf(diag,size,"surface_path_v1: caustic map for %s requires a matte plane receiver; %s is not a plane",profile->glass_id,prim->source.objectId);return false;
         }
-        if(p->native_materials) {
+        int j=0;
+        while(j<p->material_count && strcmp(prim->source.objectId,p->materials[j].object_id))++j;
+        if(p->native_materials || (j==p->material_count && hybrid && !p->caustic_passes)) {
             RuntimeMaterialPayload3D payload;
             if(!RuntimeMaterialPayload3D_ResolveFromSceneObjectIndex(prim->source.sceneObjectIndex,&payload) ||
                !payload.valid || payload.transparency>0 || payload.emissive>0 ||
@@ -53,20 +60,17 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
             }
             mapping[i]=-1;continue;
         }
-        int j=0;
-        while(j<p->material_count && strcmp(prim->source.objectId,p->materials[j].object_id))++j;
         if(j==p->material_count) {snprintf(diag,size,"surface_path_v1: missing spectral material for %s",prim->source.objectId);return false;}
-        if (hybrid && (p->materials[j].ggx || p->materials[j].mirror)) {
-            snprintf(diag,size,"surface_path_v1: hybrid photon receivers must be diffuse");return false;
+        if (hybrid && p->caustic_passes && (p->materials[j].ggx || p->materials[j].mirror)) {
+            snprintf(diag,size,"surface_path_v1: caustic receiver %s for glass %s must be diffuse",prim->source.objectId,profile->glass_id);return false;
         }
         if (p->materials[j].mirror && (p->medium || prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_PLANE)) {
             snprintf(diag,size,"surface_path_v1: mirrors require planes in vacuum");return false;
         }
         used[j]=true;mapping[i]=j;
     }
-    if (hybrid && (*glass<0 || scene->primitiveCount<2 || p->native_sources ||
-                   p->native_materials || p->sky)) {
-        snprintf(diag,size,"surface_path_v1: smooth glass requires a closed mesh, matte planes and one explicit area source");return false;
+    if (hybrid && *glass<0) {
+        snprintf(diag,size,"surface_path_v1: missing glass object %s", profile->glass_id);return false;
     }
     for(int j=0;j<p->material_count;++j)if(!used[j]) {
         snprintf(diag,size,"surface_path_v1: unused spectral material %s",p->materials[j].object_id);return false;
@@ -218,7 +222,7 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
     if(!state) {snprintf(diag,size,"surface_path_v1: cannot allocate frame transport");return NULL;}
     state->profile=profile;state->scene=scene;
     if(!supported(profile,scene,state->mapping,&state->glass_primitive,diag,size)) {free(state);return NULL;}
-    if(!spectral_path_prepare_sources(state,diag,size)) {free(state);return NULL;}
+    if(!spectral_path_prepare_sources(state,diag,size)) {RuntimeSpectralSurfacePath_Free(state);return NULL;}
     const RuntimeSpectralThermalVolume *grid = &p->thermal_volume;
     state->thermal_cells = grid->cells;
     if (grid->asset_path[0]) {
@@ -240,6 +244,14 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
         for (int i = 0; i < band->count; ++i)
             proposal[i] = (RuntimeSpectralKnot){band->points[i][0], 1 + 100 * band->points[i][1]};
         state->spectrum = RuntimeSpectral_Prepare(proposal, band->count, NULL, 0);
+    } else if (!p->native_sources && p->thermal_plane_count) {
+        RuntimeSpectralKnot uniform[]={{380,1},{780,1}};
+        state->area_spectrum=RuntimeSpectral_Prepare(p->knots,p->knot_count,p->lines,p->line_count);
+        if (!state->area_spectrum) {
+            snprintf(diag,size,"surface_path_v1: invalid area spectrum");
+            RuntimeSpectralSurfacePath_Free(state);return NULL;
+        }
+        state->spectrum=RuntimeSpectral_Prepare(uniform,2,p->lines,p->line_count);
     } else {
         state->spectrum = RuntimeSpectral_Prepare(p->knots, p->knot_count, p->lines, p->line_count);
     }
@@ -267,13 +279,14 @@ void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *st
 }
 void RuntimeSpectralSurfacePath_Free(RuntimeSpectralSurfacePath *state) {
     if(state) {
+        for (int i=0;i<SPECTRAL_THERMAL_PLANES;++i) free(state->thermal_planes[i].faces);
         spectral_components_abort(state->component_writer);
         RuntimeSpectralSurfaceMap_Free(state->caustic_map);
         if (state->photon_profile)
             RuntimeSpectralVolume_Free(state->photon_profile->active_volume);
         free(state->photon_profile);
         free(state->owned_thermal_cells);
-        RuntimeSpectral_Free(state->spectrum);free(state);
+        RuntimeSpectral_Free(state->area_spectrum);RuntimeSpectral_Free(state->spectrum);free(state);
     }
 }
 
@@ -319,8 +332,8 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
             bool audit=p->sample_audit_enabled && x==p->sample_audit_x && y==p->sample_audit_y;
             unsigned long long hits_before=out->surface_path.source_hit,volume_before=out->surface_path.volume_events;
             PathSignal signal=spectral_path_trace(state,ray,draw.nm,draw.measure,&rng,&out->surface_path,traced?&out->surface_path:NULL);
-            if(signal.failed) {snprintf(diag,size,"surface_path_v1: invalid material or dielectric crossing at pixel(%d,%d), sample %d",x,y,sample);ok=false;break;}
-            double spectrum = p->native_sources ? 1 : RuntimeSpectral_Value(state->spectrum, draw.nm, draw.measure);
+            if(signal.failed) {snprintf(diag,size,"surface_path_v1: %s on %s at pixel(%d,%d), sample %d",signal.failure_reason?signal.failure_reason:"path evaluation failed",signal.failure_object?signal.failure_object:"scene",x,y,sample);ok=false;break;}
+            double spectrum = p->native_sources || state->area_spectrum ? 1 : RuntimeSpectral_Value(state->spectrum, draw.nm, draw.measure);
             double weight = spectrum / draw.probability;
             if(traced && out->surface_path.trace_count) {
                 RuntimeSpectralPathEvent *first=&out->surface_path.trace[0];

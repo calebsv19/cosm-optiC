@@ -23,5 +23,9 @@ void spectral_path_signal_accumulate(PathSignal *to,const PathSignal *from) {
     for(int k=0;k<SPECTRAL_PATH_DEPTHS;++k)to->depth[k]+=from->depth[k];
     for(int k=0;k<4;++k)to->volume_order[k]+=from->volume_order[k];
     for(int k=0;k<5;++k)to->nonscattered_indirect[k]+=from->nonscattered_indirect[k];
-    to->failed|=from->failed;
+    if (from->failed) {
+        to->failed=true;
+        to->failure_object=from->failure_object;
+        to->failure_reason=from->failure_reason;
+    }
 }

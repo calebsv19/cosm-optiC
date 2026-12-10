@@ -1,7 +1,7 @@
 # Disney V3 thermal surface
 
-A saved ordinary V3 scene can bind one opaque plane as a one-sided, diffuse
-thermal emitter. The same plane appears in camera and continuation rays and
+A saved ordinary V3 scene can bind one opaque plane or triangle mesh as a diffuse
+thermal emitter. The same surface appears in camera and continuation rays and
 illuminates other objects through V3's surface path. It keeps its ordinary
 opaque reflective material. A native light authored in the scene can coexist
 with the patch.
@@ -31,18 +31,20 @@ request, the same JSON can be supplied in `spectral`. Use
 }
 ```
 
-The three fields are required. Temperature is a uniform authored value in
+The three fields above are required. Optional boolean `two_sided` defaults to false. Temperature is a uniform authored value in
 250–4000 K. Emissivity is a wavelength-independent fraction in [0,1].
 Zero keeps the geometry and material and suppresses the thermal contribution.
 The plane must have orthogonal axes and dimensions from 0.0001 to 100 m. Its
-geometric front defines the emitting side. The object ID must resolve to one
-plane and be distinct from enabled light IDs.
+geometric front defines the emitting side. A mesh uses winding for its front face and world-space triangle area for sampling.
+The object ID must resolve to one primitive and be distinct from enabled light IDs.
 
 A scene with this block uses its enabled authored native lights and the patch.
 The scene compatibility lamp is omitted for this profile, so an empty ordinary
 light list gives a patch-only scene. An attached patch supports opaque transport in vacuum or with a
-[thermal grid](spectral_thermal_volume.md). Explicit spectral lamps, the
-ordinary homogeneous medium and the glass/caustic profile are separate routes. An omitted block preserves the existing
+[thermal grid](spectral_thermal_volume.md). A uniform emitter can also accompany an explicit spectral area light or one closed smooth-glass mesh.
+With glass, unassigned opaque parts use their authored materials. Mixed-source glass paths
+use path continuation. An explicit positive caustic pass count requires the single-area-light,
+matte-receiver photon-map configuration. The ordinary homogeneous medium has a separate profile. An omitted block preserves the existing
 illumination policy.
 
 ## Optical meaning
@@ -68,3 +70,5 @@ scaling, the dark back face, cast light against a finite-area integral, wall
 occlusion, source coexistence, and saved/request identity. The native
 integration runner accepts `--thermal` to exercise Save, reopen, render,
 cancellation, and headless parity with an emitting scene.
+
+Run `tests/integration/test_headless_spectral_mesh_emitter.py --cli <binary> --output <fresh-directory>` for equal-area plane and uneven-mesh parity, including backface and two-sided emission.

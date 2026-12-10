@@ -1,7 +1,34 @@
 #include "runtime_spectral_surface_path_internal.h"
 #include "render/runtime_incident_light_3d.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+static bool prepare_mesh_faces(SpectralThermalPlane *surface, const RuntimeScene3D *scene,
+                               int primitive, const char *id, char *diag, size_t size) {
+    const RuntimeTriangleMesh3D *mesh=&scene->triangleMesh;
+    int count=0;
+    for (int i=0;i<mesh->triangleCount;++i)
+        if (mesh->triangles[i].primitiveIndex==primitive) ++count;
+    if (count) surface->faces=calloc((size_t)count,sizeof(*surface->faces));
+    if (!surface->faces) {
+        snprintf(diag,size,"surface_emission_v1: %s has no available triangle sampling table",id);
+        return false;
+    }
+    for (int i=0;i<mesh->triangleCount;++i) {
+        const RuntimeTriangle3D *t=&mesh->triangles[i];
+        if (t->primitiveIndex!=primitive) continue;
+        double area=.5*vec3_length(vec3_cross(vec3_sub(t->p1,t->p0),vec3_sub(t->p2,t->p0)));
+        if (area==0) continue;
+        surface->area_m2+=area;
+        surface->faces[surface->face_count++]=(SpectralEmitterFace){t,surface->area_m2};
+    }
+    if (!(surface->area_m2>0) || !isfinite(surface->area_m2)) {
+        snprintf(diag,size,"surface_emission_v1: %s needs positive finite world-space area",id);
+        return false;
+    }
+    return true;
+}
 
 static bool prepare_thermal_plane(RuntimeSpectralSurfacePath *state, int index, char *diag, size_t size) {
     const RuntimeSpectralSurfacePathConfig *p = &state->profile->surface_path;
@@ -11,8 +38,14 @@ static bool prepare_thermal_plane(RuntimeSpectralSurfacePath *state, int index, 
     for (int i = 0; i < state->scene->primitiveCount; ++i) {
         const RuntimePrimitive3D *primitive = &state->scene->primitives[i];
         if (strcmp(primitive->source.objectId, emission->object_id)) continue;
+        if (thermal->primitive < 0 && primitive->kind==RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH &&
+            !p->growth[index].width && i!=state->glass_primitive) {
+            if (!prepare_mesh_faces(thermal,state->scene,i,emission->object_id,diag,size)) return false;
+            thermal->primitive=i;
+            continue;
+        }
         if (thermal->primitive >= 0 || primitive->kind != RUNTIME_PRIMITIVE_3D_KIND_PLANE) {
-            snprintf(diag, size, "surface_emission_v1: object %s must identify one plane", emission->object_id);
+            snprintf(diag, size, "surface_emission_v1: object %s must identify one opaque plane or uniform emitting triangle mesh", emission->object_id);
             return false;
         }
         RuntimePlane3D plane = primitive->shape.plane;
@@ -79,12 +112,13 @@ bool spectral_path_prepare_sources(RuntimeSpectralSurfacePath *state, char *diag
 }
 
 double spectral_path_thermal_pdf(const RuntimeSpectralSurfacePath *state, int index,
-                                 Vec3 direction, double distance) {
+                                 Vec3 normal, Vec3 direction, double distance) {
     const SpectralThermalPlane *thermal = &state->thermal_planes[index];
-    const double cosine = -vec3_dot(thermal->plane.normal, direction);
+    double cosine = -vec3_dot(normal, direction);
+    if (state->profile->surface_path.emission[index].two_sided) cosine=fabs(cosine);
     if (!thermal->emits || !(cosine > 0) || !(distance > 1e-7)) return 0;
     const double area_pdf = 1 / thermal->area_m2;
-    const double selection_pdf = 1.0 / (state->source_count + state->emitting_plane_count + state->ember_emits);
+    const double selection_pdf = 1.0 / (!state->profile->surface_path.native_sources + state->source_count + state->emitting_plane_count + state->ember_emits);
     return selection_pdf * area_pdf * distance * distance / cosine;
 }
 
@@ -92,16 +126,31 @@ static SourceSample sample_thermal(const RuntimeSpectralSurfacePath *state, int 
                                    double nm, PathRandom *rng) {
     const RuntimePlane3D *plane = &state->thermal_planes[index].plane;
     SourceSample sample = {.source_index=index, .thermal=true,
-        .selection_pdf=1.0 / (state->source_count + state->emitting_plane_count + state->ember_emits), .stratum_pdf=1};
+        .selection_pdf=1.0 / (!state->profile->surface_path.native_sources + state->source_count + state->emitting_plane_count + state->ember_emits), .stratum_pdf=1};
     double u = spectral_path_random(rng), v = spectral_path_random(rng);
-    Vec3 target = vec3_add(plane->origin,
+    const SpectralThermalPlane *surface=&state->thermal_planes[index];
+    Vec3 target, normal=plane->normal;
+    if (surface->face_count) {
+        double pick=spectral_path_random(rng)*surface->area_m2;
+        int lo=0,hi=surface->face_count-1;
+        while (lo<hi) {
+            int mid=lo+(hi-lo)/2;
+            if (pick<surface->faces[mid].cumulative_area) hi=mid;
+            else lo=mid+1;
+        }
+        const RuntimeTriangle3D *t=surface->faces[lo].triangle;
+        Vec3 e1=vec3_sub(t->p1,t->p0),e2=vec3_sub(t->p2,t->p0);
+        double r=sqrt(u);
+        target=vec3_add(t->p0,vec3_add(vec3_scale(e1,r*(1-v)),vec3_scale(e2,r*v)));
+        normal=vec3_normalize(vec3_cross(e1,e2));
+    } else target = vec3_add(plane->origin,
         vec3_add(vec3_scale(plane->axisU, (u - .5) * plane->width),
                  vec3_scale(plane->axisV, (v - .5) * plane->height)));
     Vec3 to_target = vec3_sub(target, at);
     sample.distance = vec3_length(to_target);
     if (!(sample.distance > 1e-7)) return sample;
     sample.direction = vec3_scale(to_target, 1 / sample.distance);
-    sample.pdf = spectral_path_thermal_pdf(state, index, sample.direction, sample.distance);
+    sample.pdf = spectral_path_thermal_pdf(state, index, normal, sample.direction, sample.distance);
     sample.weight = spectral_path_thermal_radiance(state, index, target, nm);
     sample.valid = sample.pdf > 0 && sample.weight > 0;
     return sample;
@@ -111,8 +160,8 @@ const char *spectral_path_source_id(const RuntimeSpectralSurfacePath *state, con
     if (source->ember) return state->profile->surface_path.ember.id;
     if (source->thermal) return state->profile->surface_path.emission[source->source_index].object_id;
     if (source->source_index >= 0) return state->scene->lightSet.lights[source->source_index].id;
-    if (state->profile->surface_path.thermal_plane_count ||
-        state->profile->surface_path.ember.id[0] || state->profile->surface_path.thermal_volume.id[0])
+    if (state->profile->surface_path.native_sources && (state->profile->surface_path.thermal_plane_count ||
+        state->profile->surface_path.ember.id[0] || state->profile->surface_path.thermal_volume.id[0]))
         return "";
     return state->profile->surface_path.sky ? "sky" : "area";
 }
@@ -145,7 +194,7 @@ double spectral_path_source_pdf(const RuntimeSpectralSurfacePath *context, Ray3D
     }
     double cosine = -vec3_dot(p->normal, ray.direction);
     if (!(cosine > 0) || !isfinite(distance)) return 0;
-    return distance * distance / (cosine * p->width * p->height);
+    return distance * distance / (cosine * p->width * p->height * (1 + context->emitting_plane_count));
 }
 
 SourceSample spectral_path_sample_source(const RuntimeSpectralSurfacePath *context, Vec3 at, double nm, PathRandom *rng) {
@@ -184,6 +233,8 @@ SourceSample spectral_path_sample_source(const RuntimeSpectralSurfacePath *conte
         s.valid=s.weight>0;
         return s;
     }
+    if (context->emitting_plane_count && spectral_path_random(rng) >= .5)
+        return sample_thermal(context, 0, at, nm, rng);
     double u = spectral_path_random(rng), v = spectral_path_random(rng);
     if (p->sky) {
         double cosine = 1 - u * (1 - cos(p->sky_angle * M_PI / 180));

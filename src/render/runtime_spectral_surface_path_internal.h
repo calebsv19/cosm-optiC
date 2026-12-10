@@ -19,6 +19,7 @@ typedef struct {
     double volume_order[4];
     double nonscattered_indirect[5];
     bool failed;
+    const char *failure_object, *failure_reason;
 } PathSignal;
 typedef struct {
     Vec3 direction;
@@ -37,6 +38,12 @@ bool spectral_components_pixel(SpectralComponentWriter *,const RuntimeSpectralPa
 bool spectral_components_finish(SpectralComponentWriter *,const char *,bool,RuntimeSpectralSurfacePathReadout *);
 void spectral_components_abort(SpectralComponentWriter *);
 typedef struct {
+    const RuntimeTriangle3D *triangle;
+    double cumulative_area;
+} SpectralEmitterFace;
+typedef struct {
+    SpectralEmitterFace *faces;
+    int face_count;
     RuntimePlane3D plane;
     int primitive;
     double area_m2, burn_area_m2;
@@ -50,7 +57,7 @@ struct RuntimeSpectralSurfacePath {
     void *pixel_consumer_context;
     const RuntimeSpectralPencil *profile;
     const RuntimeScene3D *scene;
-    RuntimeSpectralProfile *spectrum;
+    RuntimeSpectralProfile *spectrum, *area_spectrum;
     int mapping[SPECTRAL_PATH_MATERIALS], source_count, native_source_indices[32];
     SpectralThermalPlane thermal_planes[SPECTRAL_THERMAL_PLANES];
     int emitting_plane_count;
@@ -81,7 +88,7 @@ void spectral_thermal_prepare_light(RuntimeSpectralSurfacePath *);
 SpectralThermalLight spectral_thermal_sample_light(const RuntimeSpectralSurfacePath *,
     Vec3 at, double nm, PathRandom *);
 bool spectral_path_prepare_sources(RuntimeSpectralSurfacePath *, char *, size_t);
-double spectral_path_thermal_pdf(const RuntimeSpectralSurfacePath *, int, Vec3, double);
+double spectral_path_thermal_pdf(const RuntimeSpectralSurfacePath *, int, Vec3, Vec3, double);
 double spectral_path_thermal_radiance(const RuntimeSpectralSurfacePath *, int, Vec3, double);
 int spectral_thermal_plane_index(const RuntimeSpectralSurfacePath *, int);
 bool spectral_growth_prepare(SpectralThermalPlane *, const RuntimeSpectralGrowthSurface *,
