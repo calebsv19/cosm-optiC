@@ -3516,7 +3516,7 @@ test-scene-editor-foundation-a: $(TEST_BIN) $(SMOOTH_MESH_RUNTIME_COMPILE_TOOL_B
 .PHONY: test-smooth-mesh-connectivity capture-smooth-mesh-connectivity-before
 # Strict acceptance for connected normal islands; 0.7.0 before-state fails.
 test-smooth-mesh-connectivity: $(SMOOTH_MESH_RUNTIME_COMPILE_TOOL_BIN)
-	python3 tools/smooth_mesh_reflection/connectivity_contract.py --out "$$(mktemp -d $(BUILD_DIR)/smooth-connectivity-XXXXXX)/run"
+	python3 tools/smooth_mesh_reflection/connectivity_contract.py --compiler $(abspath $(SMOOTH_MESH_RUNTIME_COMPILE_TOOL_BIN)) --out "$$(mktemp -d $(BUILD_DIR)/smooth-connectivity-XXXXXX)/run"
 
 capture-smooth-mesh-connectivity-before: $(SMOOTH_MESH_RUNTIME_COMPILE_TOOL_BIN)
 	python3 tools/smooth_mesh_reflection/connectivity_contract.py --capture-known-defects --out "$$(mktemp -d $(BUILD_DIR)/smooth-connectivity-before-XXXXXX)/run"
@@ -3629,9 +3629,17 @@ $(BUILD_DIR)/tests/spectral_convergence_test: tests/spectral_convergence_test.c 
 test-headless-spectral-surface-path: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_spectral_surface_path.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))
 
+.PHONY: test-mesh-normal-integrators
+test-mesh-normal-integrators: $(TEST_BIN) $(RAY_TRACING_RENDER_HEADLESS_BIN)
+	TEST_RUNNER_GROUP=mesh_normal_interface $(TEST_BIN)
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_spectral_mesh_normals.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_mesh_normal_integrators.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))
+
 .PHONY: test-headless-spectral-native
 test-headless-spectral-native: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_spectral_native.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_spectral_mesh_normals.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_mesh_normal_integrators.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))
 
 .PHONY: test-headless-spectral-thermal-surface
 test-headless-spectral-thermal-surface: $(RAY_TRACING_RENDER_HEADLESS_BIN)

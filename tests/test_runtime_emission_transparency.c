@@ -9,6 +9,7 @@
 #include "import/runtime_scene_bridge.h"
 #include "material/material_manager.h"
 #include "render/runtime_camera_3d_rays.h"
+#include "render/runtime_camera_dielectric_3d.h"
 #include "render/runtime_dielectric_transport_3d.h"
 #include "render/runtime_emission_transparency_3d.h"
 #include "render/runtime_light_emitter_3d.h"
@@ -439,6 +440,54 @@ static int test_runtime_dielectric_transport_3d_refraction_and_tir_contract(void
     assert_true("runtime_dielectric_transport_inside_reflection_only",
                 !transport.hasRefraction);
     return 0;
+}
+
+int run_test_mesh_normal_interface(void) {
+    int before = test_support_failures();
+    RuntimeMaterialPayload3D glass = {.valid = true, .opticalIor = 1.5, .hasGlassTransportOverride = true};
+    HitInfo3D hit = {.hasBoundaryOrientation = true, .boundaryEntering = true};
+    hit.geometricNormal = vec3(0, 0, 1);
+    hit.shadingNormal = vec3(0.3, 0, sqrt(0.91));
+    Vec3 incident = vec3(0, 0, -1);
+    RuntimeDielectricTransport3D entry, exit, fallback;
+    assert_true("smooth_entry", RuntimeDielectricTransport3D_ResolveSmoothHit(
+        &glass, &hit, incident, 1, 1.5, &entry));
+    assert_true("entry_side", entry.entering && entry.hasRefraction);
+    assert_close("smooth_reflection_x", entry.reflectionDir.x, 0.6 * sqrt(0.91), 1e-12);
+    double cosine_t = sqrt(1 - 0.09 / (1.5 * 1.5));
+    assert_close("smooth_refraction_x", entry.refractionDir.x,
+                 0.3 * (sqrt(0.91) / 1.5 - cosine_t), 1e-12);
+    assert_close("smooth_fresnel", entry.fresnel,
+                 RuntimeDielectricTransport3D_FresnelExact(sqrt(0.91), 1, 1.5), 1e-12);
+    RuntimeCameraMedium3D medium;
+    RuntimeCameraMedium3D_Init(&medium);
+    RuntimeDielectricTransport3D sampled;
+    assert_true("V1 untracked entry", RuntimeDielectricTransport3D_ResolveHit(
+        &glass, &hit, incident, &sampled) && sampled.entering &&
+        vec3_length(vec3_sub(entry.refractionDir, sampled.refractionDir)) < 1e-12);
+    assert_true("V2 camera medium entry", RuntimeCameraDielectric3D_Resolve(
+        &medium, &glass, &hit, incident, &sampled) && sampled.entering &&
+        vec3_length(vec3_sub(entry.refractionDir, sampled.refractionDir)) < 1e-12);
+    assert_true("V2 push geometric boundary", RuntimeCameraMedium3D_Transmit(&medium,&glass,&hit,&sampled));
+    hit.boundaryEntering = false;
+    hit.geometricNormal = vec3(0, 0, -1);
+    hit.shadingNormal = vec3_scale(hit.shadingNormal, -1);
+    assert_true("smooth_exit", RuntimeDielectricTransport3D_ResolveSmoothHit(
+        &glass, &hit, vec3_scale(entry.refractionDir, -1), 1.5, 1, &exit));
+    assert_true("exit_reciprocity", !exit.entering && exit.hasRefraction &&
+                vec3_length(vec3_add(exit.refractionDir, incident)) < 1e-12);
+    assert_true("V2 camera medium exit", RuntimeCameraDielectric3D_Resolve(
+        &medium,&glass,&hit,vec3_scale(entry.refractionDir,-1),&sampled) && !sampled.entering &&
+        vec3_length(vec3_sub(exit.refractionDir,sampled.refractionDir)) < 1e-12);
+    assert_true("V2 pop geometric boundary", RuntimeCameraMedium3D_Transmit(&medium,&glass,&hit,&sampled)
+                && medium.count == 1);
+    hit.geometricNormal = vec3(0, 0, 1);
+    hit.shadingNormal = vec3(0.9, 0, sqrt(0.19));
+    hit.boundaryEntering = true;
+    assert_true("wrong_side_reflection_falls_back", RuntimeDielectricTransport3D_ResolveSmoothHit(
+        &glass, &hit, incident, 1, 1.5, &fallback) && fallback.entering &&
+        fallback.reflectionDir.z == 1 && fallback.refractionDir.z == -1);
+    return test_support_failures() - before;
 }
 
 static int test_runtime_dielectric_transport_3d_thin_walled_contract(void) {

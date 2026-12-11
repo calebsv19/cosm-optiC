@@ -25,33 +25,34 @@ double RuntimeDielectricTransport3D_FresnelExact(double c,double from,double to)
     return .5*(rs*rs+rp*rp);
 }
 
-bool RuntimeDielectricTransport3D_Resolve(const RuntimeMaterialPayload3D* payload,
-                                          Vec3 surface_normal,
-                                          Vec3 incident_dir,
-                                          RuntimeDielectricTransport3D* out_transport) {
+static double runtime_dielectric_ior(const RuntimeMaterialPayload3D* payload) {
     double ior = 1.45;
-    double eta_i = 1.0;
-    double eta_t = 1.45;
-
-    if (!payload || !out_transport) return false;
     if (payload->opticalIor >= 1.0) {
         ior = payload->opticalIor;
     } else if (payload->bsdf.ior > 1.0 + 1e-6) {
         ior = payload->bsdf.ior;
     }
-    if (vec3_dot(vec3_normalize(incident_dir),
-                 vec3_normalize(surface_normal)) >= 0.0) {
-        eta_i = ior;
-        eta_t = 1.0;
-    } else {
-        eta_t = ior;
-    }
-    return RuntimeDielectricTransport3D_ResolveInterface(payload,
-                                                         surface_normal,
-                                                         incident_dir,
-                                                         eta_i,
-                                                         eta_t,
-                                                         out_transport);
+    return ior;
+}
+
+bool RuntimeDielectricTransport3D_Resolve(const RuntimeMaterialPayload3D* payload,
+                                          Vec3 surface_normal,
+                                          Vec3 incident_dir,
+                                          RuntimeDielectricTransport3D* out_transport) {
+    if (!payload) return false;
+    double ior = runtime_dielectric_ior(payload);
+    bool entering = vec3_dot(incident_dir, surface_normal) < 0;
+    return RuntimeDielectricTransport3D_ResolveInterface(payload, surface_normal, incident_dir,
+        entering ? 1.0 : ior, entering ? ior : 1.0, out_transport);
+}
+
+bool RuntimeDielectricTransport3D_ResolveHit(const RuntimeMaterialPayload3D* payload,
+    const HitInfo3D* hit, Vec3 incident_dir, RuntimeDielectricTransport3D* out_transport) {
+    if (!payload || !hit) return false;
+    double ior = runtime_dielectric_ior(payload);
+    bool entering = vec3_dot(incident_dir, HitInfo3D_BoundaryNormal(hit)) < 0;
+    return RuntimeDielectricTransport3D_ResolveSmoothHit(payload, hit, incident_dir,
+        entering ? 1.0 : ior, entering ? ior : 1.0, out_transport);
 }
 
 bool RuntimeDielectricTransport3D_ResolveInterface(
@@ -139,5 +140,37 @@ bool RuntimeDielectricTransport3D_ResolveInterface(
                                 vec3_scale(normal, (eta * cos_i) - cos_t)));
     transport.hasRefraction = true;
     *out_transport = transport;
+    return true;
+}
+
+bool RuntimeDielectricTransport3D_ResolveSmoothHit(
+    const RuntimeMaterialPayload3D* payload, const HitInfo3D* hit,
+    Vec3 incident_dir, double eta_from, double eta_to,
+    RuntimeDielectricTransport3D* out_transport) {
+    if (!hit) return false;
+    Vec3 boundary = HitInfo3D_BoundaryNormal(hit);
+    if (!RuntimeDielectricTransport3D_ResolveInterface(payload, boundary, incident_dir,
+            eta_from, eta_to, out_transport)) return false;
+
+    Vec3 geometric = out_transport->orientedNormal;
+    Vec3 shading = hit->shadingNormal;
+    double length = vec3_length(shading);
+    if (!isfinite(length) || length < 1e-12) return true;
+    shading = vec3_scale(shading, 1.0 / length);
+    if (vec3_dot(shading, geometric) < 0) shading = vec3_scale(shading, -1);
+    Vec3 difference = vec3_sub(shading, geometric);
+    if (vec3_dot(difference, difference) < 1e-24) return true;
+
+    /* At a silhouette or an inconsistent authored corner, a smooth event can
+     * send a ray through the wrong side of the actual triangle. Keep the
+     * geometric event, including its Fresnel weight, for that entire split. */
+    Vec3 outward = out_transport->entering ? shading : vec3_scale(shading, -1);
+    RuntimeDielectricTransport3D smooth;
+    if (RuntimeDielectricTransport3D_ResolveInterface(payload, outward, incident_dir,
+            eta_from, eta_to, &smooth) && smooth.entering == out_transport->entering &&
+        vec3_dot(smooth.reflectionDir, geometric) > 0 &&
+        (!smooth.hasRefraction || vec3_dot(smooth.refractionDir, geometric) < 0)) {
+        *out_transport = smooth;
+    }
     return true;
 }

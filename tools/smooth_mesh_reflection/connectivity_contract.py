@@ -21,7 +21,11 @@ def run(out, compiler):
         'point_touch_crease': ([face, [(0, 0, 0), (0, 0, 1), (-1, 0, 0)]], 'crease_aware'),
         'opposed_ab': ([face, list(reversed(face))], 'smooth'),
         'opposed_ba': ([list(reversed(face)), face], 'smooth'),
+        'right_angle': ([face, [(1, 0, 0), (0, 0, 0), (0, 0, 1)]], 'crease_aware'),
+        'shallow_fold': ([face, [(1, 0, 0), (0, 0, 0), (0, -1, .2)]], 'crease_aware'),
         'connected_coplanar': ([face, [(1, 0, 0), (1, 1, 0), (0, 1, 0)]], 'smooth'),
+        'three_sheets': ([face, [(1, 0, 0), (0, 0, 0), (0, -1, .25)],
+                          [(1, 0, 0), (0, 0, 0), (0, -1, -.25)]], 'crease_aware'),
         'flat_control': ([face, [(0, 0, 0), (0, 0, 1), (-1, 0, 0)]], 'flat'),
     }
     meshes = {}
@@ -41,7 +45,11 @@ def run(out, compiler):
         'smooth_disconnected_fans_split': meshes['point_touch_smooth']['vertex_count'] == 6 and origin_normals(meshes['point_touch_smooth']) == [(0, -1, 0), (0, 0, 1)],
         'crease_disconnected_fans_split': meshes['point_touch_crease']['vertex_count'] == 6 and origin_normals(meshes['point_touch_crease']) == [(0, -1, 0), (0, 0, 1)],
         'opposed_faces_order_independent': origin_normals(meshes['opposed_ab']) == origin_normals(meshes['opposed_ba']),
+        'right_angle_is_sharp': origin_normals(meshes['right_angle']) == [(0, 0, 1), (0, 1, 0)],
+        'shallow_fold_is_smooth': len(origin_normals(meshes['shallow_fold'])) == 1 and
+                                  0 < origin_normals(meshes['shallow_fold'])[0][1] < .2,
         'connected_surface_stays_smooth': meshes['connected_coplanar']['vertex_count'] == 4 and all(n == {'x': 0, 'y': 0, 'z': 1} for n in meshes['connected_coplanar']['normals']),
+        'ambiguous_edge_separates_all_three_sheets': len(set(origin_normals(meshes['three_sheets']))) == 3,
         'flat_has_no_generated_normals': meshes['flat_control'].get('normal_count', 0) == 0,
     }
     report = {'checks': checks, 'failures': [k for k,v in checks.items() if not v],

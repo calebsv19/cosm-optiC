@@ -40,6 +40,29 @@ writes the resolved derivative into `geometry_ref` and the existing
 `extensions.line_drawing.runtime_mesh_path` adapter. The renderer therefore
 consumes actual generated normals, not a flag it does not implement.
 
+For a smooth painted tube with machined edges, select `crease_aware` and
+a 37-degree threshold. The compiler generates angle-weighted normals within edge-connected
+islands and splits them at hard creases. When more than two STL faces share a
+welded edge, managed import uses each face's own normal at both endpoint
+positions. This conservative treatment can leave a visible seam on damaged
+geometry. Disney V3 uses transformed, interpolated normals for opaque diffuse
+and GGX light evaluation and sampling. Geometric normals govern sidedness,
+ray offsets and glass entry/exit. Disney V1, V2 and spectral V3 use each
+integrator's supported glass model with interpolated optical normals. Reflection,
+refraction and Fresnel use the same smooth interface. An optical event that
+would put the outgoing ray on the wrong side falls back to the triangle normal.
+Thin-walled transmission retains its straight-through direction. Smoothing
+does not add geometry or change the integrator's supported materials.
+
+Run `make test-mesh-normal-integrators` for the shared interface checks and
+native flat/smooth renders. Managed import and sharp-edge connectivity are
+covered by `test-managed-mesh-assets` and `test-smooth-mesh-connectivity`.
+
+Existing position-only runtime meshes retain flat shading. To smooth one,
+apply an STL import to the instance and save its generated runtime mesh.
+Previously compiled smooth managed variants can still render. Applying the
+current importer rebuilds those variants with the ambiguous-edge rule.
+
 The stable logical asset ID is separate from each compiled runtime ID. Two
 instances may share a retained STL and use different normal variants. Position,
 rotation, material, visibility, other extensions and unrelated objects remain

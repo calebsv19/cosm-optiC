@@ -275,7 +275,7 @@ Vec3 runtime_caustic_transport_orient_specular_normal(Vec3 normal,
 
 bool runtime_caustic_transport_select_direction_with_normal(
     const RuntimeMaterialPayload3D* payload,
-    Vec3 surface_normal,
+    Vec3 boundary_normal, Vec3 shading_normal,
     Vec3 incident_dir,
     Vec3* out_direction,
     Vec3* out_throughput,
@@ -288,8 +288,9 @@ bool runtime_caustic_transport_select_direction_with_normal(
 
     if (!payload || !out_direction || !out_throughput) return false;
     if (!runtime_caustic_transport_payload_is_eligible(payload)) return false;
-    if (!RuntimeDielectricTransport3D_Resolve(payload,
-                                              surface_normal,
+    HitInfo3D optical_hit = {.geometricNormal=boundary_normal, .shadingNormal=shading_normal};
+    if (!RuntimeDielectricTransport3D_ResolveHit(payload,
+                                              &optical_hit,
                                               incident_dir,
                                               &dielectric)) {
         return false;
@@ -471,7 +472,7 @@ bool runtime_caustic_transport_deposit_surface(
                 return false;
             }
             if (!runtime_caustic_transport_select_direction_with_normal(&receiver_payload,
-                                                                        surface_normal,
+                                                                        surface_normal, receiver.shadingNormal,
                                                                         current_ray.direction,
                                                                         &next_direction,
                                                                         &next_throughput,

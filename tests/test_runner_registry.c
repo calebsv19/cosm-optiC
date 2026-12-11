@@ -208,6 +208,7 @@ int test_runner_main(int argc, char** argv) {
          run_test_runtime_curve_scene_material_dispatch_tests},
         {"runtime_mesh_asset_loader", run_test_runtime_mesh_asset_loader_tests},
         {"runtime_diffuse_temporal", run_test_runtime_diffuse_temporal_tests},
+        {"mesh_normal_interface", run_test_mesh_normal_interface},
         {"runtime_emission_transparency", run_test_runtime_emission_transparency_tests},
         {"runtime_native_3d_denoise", run_test_runtime_native_3d_denoise_tests},
         {"runtime_native_3d_async_render_bridge", run_test_runtime_native_3d_async_render_bridge_tests},

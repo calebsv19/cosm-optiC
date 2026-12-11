@@ -32,4 +32,14 @@ bool RuntimeDielectricTransport3D_ResolveInterface(
     double eta_to,
     RuntimeDielectricTransport3D* out_transport);
 
+bool RuntimeDielectricTransport3D_ResolveHit(const RuntimeMaterialPayload3D* payload,
+    const HitInfo3D* hit, Vec3 incident_dir, RuntimeDielectricTransport3D* out_transport);
+
+/* Use authored mesh normals for the smooth optical event. Boundary orientation
+ * and the permitted hemispheres of both outgoing rays remain geometric. */
+bool RuntimeDielectricTransport3D_ResolveSmoothHit(
+    const RuntimeMaterialPayload3D* payload, const HitInfo3D* hit,
+    Vec3 incident_dir, double eta_from, double eta_to,
+    RuntimeDielectricTransport3D* out_transport);
+
 #endif

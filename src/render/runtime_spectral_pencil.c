@@ -105,20 +105,25 @@ static bool trace_closed_dielectric(const RuntimeScene3D *scene, const RuntimeSp
         Vec3 normal = HitInfo3D_BoundaryNormal(&hit);
         double from = inside ? index : exterior, to = inside ? exterior : index;
         RuntimeDielectricTransport3D event;
-        if (strcmp(hit.source.objectId, p->glass_id) ||
-            !RuntimeDielectricTransport3D_ResolveInterface(&material, normal, ray.direction, from, to,
-                                                           &event) ||
-            event.entering == inside)
+        if (strcmp(hit.source.objectId, p->glass_id)) return false;
+        bool resolved = RuntimeDielectricTransport3D_ResolveSmoothHit(
+            &material, &hit, ray.direction, from, to, &event);
+        if (!resolved || event.entering == inside)
             return false;
         ++out->interfaces;
         if (p->glass_roughness > 0 && from != to) {
             RuntimePhysicalGlass3DSample sample;
             uint64_t id = (line->sample_id * UINT64_C(0x9e3779b97f4a7c15)) ^ ((uint64_t)step << 3);
             if (!RuntimePhysicalGlass3D_Sample(
-                    &material, normal, ray.direction, from, to, RuntimeSpectral_Uniform64(id),
+                    &material, event.orientedNormal, ray.direction, from, to, RuntimeSpectral_Uniform64(id),
                     RuntimeSpectral_Uniform64(id + 1), RuntimeSpectral_Uniform64(id + 2), &sample)) {
                 out->weight = 0;
                 return true; /* native microsurface roulette, zero contribution */
+            }
+            double sides = vec3_dot(ray.direction, normal) * vec3_dot(sample.direction, normal);
+            if (sample.reflected ? sides >= 0 : sides <= 0) {
+                out->weight = 0;
+                return true;
             }
             out->weight *= sample.weight;
             if (!sample.reflected) {

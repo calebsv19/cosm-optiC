@@ -163,7 +163,7 @@ Vec3 runtime_caustic_transport_orient_specular_normal(Vec3 normal,
                                                       bool inside_specular_object);
 bool runtime_caustic_transport_select_direction_with_normal(
     const RuntimeMaterialPayload3D* payload,
-    Vec3 surface_normal,
+    Vec3 boundary_normal, Vec3 shading_normal,
     Vec3 incident_dir,
     Vec3* out_direction,
     Vec3* out_throughput,

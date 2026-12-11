@@ -102,11 +102,11 @@ static double thermal_light_contribution(const RuntimeSpectralThermalVolume *gri
 }
 
 static bool glass_interface(const RuntimeSpectralPencil *profile,double nm,bool inside,
-                            Vec3 normal,Vec3 direction,RuntimeDielectricTransport3D *event) {
+                            const HitInfo3D *hit,Vec3 direction,RuntimeDielectricTransport3D *event) {
     const RuntimeMaterialPayload3D material = {.hasGlassTransportOverride=true};
     double ior=RuntimeSpectralPencil_Index(profile,nm);
     double from=inside?ior:1,to=inside?1:ior;
-    return RuntimeDielectricTransport3D_ResolveInterface(&material,normal,direction,from,to,event)
+    return RuntimeDielectricTransport3D_ResolveSmoothHit(&material,hit,direction,from,to,event)
         && event->entering!=inside;
 }
 
@@ -313,7 +313,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             }
             Vec3 normal=HitInfo3D_BoundaryNormal(&hit);
             RuntimeDielectricTransport3D crossing;
-            if (!glass_interface(context->profile,nm,inside_glass,normal,ray.direction,&crossing)) {
+            if (!glass_interface(context->profile,nm,inside_glass,&hit,ray.direction,&crossing)) {
                 signal.failed=true;return signal;
             }
             GlassBranch branch=GLASS_ROULETTE;
@@ -473,7 +473,8 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
                 }
                 normal=vec3_scale(normal,-1);
             }
-            hit.normal=hit.geometricNormal=hit.shadingNormal=normal;hit.hasReflectionNormalField=false;
+            hit.geometricNormal=normal;
+            hit.normal=HitInfo3D_ShadingNormalForDirection(&hit,view);
             ++stats->surface_events;
             if (material.mirror) {
                 if (depth+1>=p->max_depth) {

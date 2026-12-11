@@ -76,6 +76,7 @@ package-desktop: $(SMOOTH_MESH_RUNTIME_COMPILE_TOOL_BIN)
 		echo "Skipping bundled ffmpeg for TARGET_ARCH=$(TARGET_ARCH)"; \
 	fi
 	@cp "tools/managed_mesh_assets.py" "$(PACKAGE_TOOLS_DIR)/managed_mesh_assets.py"
+	@cp "tools/managed_mesh_boundaries.py" "$(PACKAGE_TOOLS_DIR)/managed_mesh_boundaries.py"
 	@cp "tools/managed_mesh_placement.py" "$(PACKAGE_TOOLS_DIR)/managed_mesh_placement.py"
 	@for helper in scene_editor_save_as_assets.py scene_workflow_bundle.py scene_workflow_dependencies.py scene_asset_storage.py; do cp "tools/$$helper" "$(PACKAGE_TOOLS_DIR)/$$helper"; done
 	@cp "tools/scene_atmosphere_assets.py" "$(PACKAGE_TOOLS_DIR)/scene_atmosphere_assets.py"

@@ -159,8 +159,13 @@ static Vec3 path(const RuntimeScene3D *scene, Ray3D ray, HitInfo3D hit, RuntimeM
                                                           h, &context, probe)));
         }
         RuntimePhysicalGlass3DSample event;
-        (void)RuntimeMaterialPayload3D_ApplyShadingNormal(&p, &hit);
-        Vec3 shading = HitInfo3D_ShadingNormalForReflection(&hit, vec3_scale(ray.direction, -1));
+        if (RuntimeMaterialPayload3D_ApplyShadingNormal(&p, &hit) &&
+            !RuntimeDielectricTransport3D_ResolveSmoothHit(&p, &hit, ray.direction,
+                                                          macro.etaFrom, macro.etaTo, &macro)) {
+            exit_reason = RUNTIME_PATH_EXIT_INVALID_MEDIUM;
+            break;
+        }
+        Vec3 shading = macro.orientedNormal;
         if (!RuntimePhysicalGlass3D_Sample(&p, shading, ray.direction, macro.etaFrom, macro.etaTo,
                                            u, v, choose, &event)) {
             exit_reason = RUNTIME_PATH_EXIT_SAMPLE_REJECTED;
