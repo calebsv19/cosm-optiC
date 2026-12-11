@@ -15,6 +15,7 @@
 #include "render/runtime_light_emitter_3d.h"
 #include "render/runtime_material_response_3d.h"
 #include "render/runtime_native_3d_render.h"
+#include "render/runtime_native_3d_temporal_accum.h"
 #include "render/runtime_ray_3d.h"
 #include "render/runtime_scene_3d.h"
 #include "render/runtime_scene_3d_builder.h"
@@ -1350,10 +1351,18 @@ static int test_runtime_emission_transparency_3d_temporal_skips_stable_emitters(
         "}"
         "}";
     RuntimeSceneBridgePreflight summary = {0};
+    /* Adaptive stopping compares repeated rays through the pixel center.
+     * A progressive camera samples different positions within the pixel. */
+    const RuntimeNative3DSamplingContext center_sampling = {
+        .cameraPixelSampler = RUNTIME_CAMERA_PIXEL_CENTER
+    };
+    enum { side = 33 };
+    const int temporal_budget = RUNTIME_NATIVE_3D_CONVERGENCE_MIN_SAMPLES +
+                                RUNTIME_NATIVE_3D_CONVERGENCE_STABLE_CHECKS + 2;
     RuntimeNative3DRenderStats single_stats = {0};
     RuntimeNative3DRenderStats temporal_stats = {0};
-    uint8_t single_pixels[101 * 101 * RUNTIME_NATIVE_3D_PIXEL_STRIDE_BYTES];
-    uint8_t temporal_pixels[101 * 101 * RUNTIME_NATIVE_3D_PIXEL_STRIDE_BYTES];
+    uint8_t single_pixels[side * side * RUNTIME_NATIVE_3D_PIXEL_STRIDE_BYTES];
+    uint8_t temporal_pixels[side * side * RUNTIME_NATIVE_3D_PIXEL_STRIDE_BYTES];
     bool ok = false;
 
     ok = runtime_scene_bridge_apply_json(runtime_json, &summary);
@@ -1379,32 +1388,36 @@ static int test_runtime_emission_transparency_3d_temporal_skips_stable_emitters(
     ok = RuntimeNative3DRenderToPixelBufferWithSamplingTemporal(
         single_pixels,
         RAY_TRACING_3D_INTEGRATOR_EMISSION_TRANSPARENCY,
-        101,
-        101,
+        side,
+        side,
         0.0,
         0.0,
         -2.0,
-        NULL,
+        &center_sampling,
         1,
         &single_stats);
     assert_true("runtime_emission_transparency_adaptive_single_ok", ok);
     ok = RuntimeNative3DRenderToPixelBufferWithSamplingTemporal(
         temporal_pixels,
         RAY_TRACING_3D_INTEGRATOR_EMISSION_TRANSPARENCY,
-        101,
-        101,
+        side,
+        side,
         0.0,
         0.0,
         -2.0,
-        NULL,
-        4,
+        &center_sampling,
+        temporal_budget,
         &temporal_stats);
     assert_true("runtime_emission_transparency_adaptive_temporal_ok", ok);
     assert_true("runtime_emission_transparency_adaptive_secondary_not_multiplied",
-                temporal_stats.secondaryRayCount == single_stats.secondaryRayCount);
+                temporal_stats.secondaryRayCount <= single_stats.secondaryRayCount);
+    const size_t center = ((side / 2) * side + side / 2) * RUNTIME_NATIVE_3D_PIXEL_STRIDE_BYTES;
     assert_true("runtime_emission_transparency_adaptive_center_preserved",
-                temporal_pixels[(((50 * 101) + 50) * RUNTIME_NATIVE_3D_PIXEL_STRIDE_BYTES) + 2] ==
-                    single_pixels[(((50 * 101) + 50) * RUNTIME_NATIVE_3D_PIXEL_STRIDE_BYTES) + 2]);
+                memcmp(&temporal_pixels[center], &single_pixels[center],
+                       RUNTIME_NATIVE_3D_PIXEL_STRIDE_BYTES) == 0);
+    assert_true("runtime_emission_transparency_adaptive_skips_work",
+                temporal_stats.temporalPixelsRendered > 0 &&
+                temporal_stats.temporalPixelsRendered < temporal_budget * side * side);
 
     sceneSettings = saved_scene;
     animSettings = saved_anim;
