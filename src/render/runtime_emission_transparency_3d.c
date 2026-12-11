@@ -657,8 +657,8 @@ static void runtime_emission_transparency_3d_apply_transparency(
         return;
     }
 
-    (void)RuntimeDielectricTransport3D_Resolve(payload,
-                                               hit->normal,
+    (void)RuntimeDielectricTransport3D_ResolveHit(payload,
+                                               hit,
                                                path_state.incidentDir,
                                                &dielectric);
     runtime_emission_transparency_3d_resolve_mix_weights(payload,

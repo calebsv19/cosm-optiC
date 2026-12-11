@@ -43,6 +43,10 @@ bool spectral_path_material(const RuntimeSpectralSurfacePath *context,
 
 double spectral_path_material_eval(const PathMaterial *m,const HitInfo3D *hit,
     Vec3 view,Vec3 direction,double *pdf) {
+    if (vec3_dot(hit->geometricNormal,direction)<=0) {
+        *pdf=0;
+        return 0;
+    }
     double cosine=fmax(0,vec3_dot(hit->normal,direction));
     double f=m->diffuse*m->rho*cosine/M_PI;
     *pdf=(1-m->probability)*cosine/M_PI;
@@ -64,6 +68,7 @@ bool spectral_path_material_sample(const PathMaterial *m,const HitInfo3D *hit,
         if (m->probability==1) { *pdf=sample.pdf; *weight=m->specular*sample.throughputR; return true; }
     } else {
         *direction=spectral_path_direction(hit->normal,sqrt(u),2*M_PI*v);
+        if (vec3_dot(hit->geometricNormal,*direction)<=0) return false;
         if (m->probability==0) { *pdf=fmax(0,vec3_dot(hit->normal,*direction))/M_PI; *weight=m->diffuse*m->rho; return true; }
     }
     double f=spectral_path_material_eval(m,hit,view,*direction,pdf);

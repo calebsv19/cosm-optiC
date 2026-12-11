@@ -69,7 +69,7 @@ static bool runtime_caustic_transport_emit_to_triangle_target(
         ray.direction,
         false);
     if (!runtime_caustic_transport_select_direction_with_normal(&payload,
-                                                                first_surface_normal,
+                                                                first_surface_normal, hit.shadingNormal,
                                                                 ray.direction,
                                                                 &path_dir,
                                                                 &throughput,

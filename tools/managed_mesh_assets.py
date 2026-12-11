@@ -20,6 +20,7 @@ import tempfile
 # The helper also runs inside a signed app bundle. Importing its sibling module
 # must not create __pycache__ under sealed Contents/Resources at runtime.
 sys.dont_write_bytecode = True
+from managed_mesh_boundaries import isolate_ambiguous_corners
 from managed_mesh_placement import place_new_instance
 
 SCHEMA = 'optic_managed_mesh_assets_v1'
@@ -105,9 +106,10 @@ def effective(cat, setting):
     return chosen if cat['smoothing_enabled'] else policy('flat')
 
 
-def recipe(asset, shading, compiler):
+def recipe(asset, shading, compiler_sha256):
     return {'source_sha256': asset['source_sha256'], 'import': asset['import'],
-            'shading': shading, 'compiler_sha256': digest(compiler),
+            **({'normal_boundary_version': 1} if shading['mode'] != 'flat' else {}),
+            'shading': shading, 'compiler_sha256': compiler_sha256,
             'recipe_version': 2 if asset.get('placement_policy') == 'center_floor_v1' else 1,
             **({'placement_policy': 'center_floor_v1'} if asset.get('placement_policy') == 'center_floor_v1' else {})}
 
@@ -116,7 +118,7 @@ def compile_variant(root, asset, shading, compiler):
     source = path_in(root, asset['source'])
     if digest(source) != asset['source_sha256']:
         raise ValueError('retained STL digest mismatch')
-    spec = recipe(asset, shading, compiler)
+    spec = recipe(asset, shading, digest(compiler))
     key = hashlib.sha256(encode(spec)).hexdigest()
     runtime_id = 'managed_' + key[:40]
     rel = f'assets/mesh_assets/{runtime_id}.runtime.json'
@@ -139,6 +141,7 @@ def compile_variant(root, asset, shading, compiler):
         runtime = json.loads(r.read_text())
         if runtime['asset_id'] != runtime_id or not runtime['mesh']['triangle_count']:
             raise ValueError('compiler returned invalid runtime mesh')
+        adjusted = isolate_ambiguous_corners(runtime['mesh'])
         if asset.get('placement_policy') == 'center_floor_v1':
             bounds = runtime['local_bounds']
             offset = {'x': (bounds['min']['x'] + bounds['max']['x']) / 2,
@@ -150,6 +153,8 @@ def compile_variant(root, asset, shading, compiler):
             for edge in ('min', 'max'):
                 for axis in ('x', 'y', 'z'):
                     bounds[edge][axis] -= offset[axis]
+            adjusted = True
+        if adjusted:
             # Keep the derived runtime compact. Very large meshes still exceed
             # the lightweight loader's cap and use the preview-store recovery.
             data = (json.dumps(runtime, separators=(',', ':'), allow_nan=False) + '\n').encode()
@@ -176,7 +181,7 @@ def resolve_all(root, scene, compiler):
         if digest(source) != asset['source_sha256']:
             raise ValueError('retained STL digest mismatch')
         chosen = effective(cat, setting)
-        spec = recipe(asset, chosen, compiler)
+        spec = recipe(asset, chosen, digest(compiler))
         key = hashlib.sha256(encode(spec)).hexdigest()
         old = setting.get('compiled')
         if old and old.get('recipe') == spec and old.get('runtime_id') == 'managed_' + key[:40] and all(
@@ -222,11 +227,8 @@ def status(scene_path, compiler=None):
         placement = asset.get('placement_policy')
         if placement not in (None, 'center_floor_v1'):
             raise ValueError('unsupported managed placement policy')
-        expected = {'source_sha256': asset['source_sha256'],
-                    'import': asset['import'], 'shading': chosen,
-                    'compiler_sha256': digest(compiler) if compiler else v['recipe']['compiler_sha256'],
-                    'recipe_version': 2 if placement else 1,
-                    **({'placement_policy': placement} if placement else {})}
+        compiler_hash = digest(compiler) if compiler else v['recipe']['compiler_sha256']
+        expected = recipe(asset, chosen, compiler_hash)
         ready = v['recipe'] == expected
         key = hashlib.sha256(encode(v['recipe'])).hexdigest()
         if v['runtime_id'] != 'managed_' + key[:40]:

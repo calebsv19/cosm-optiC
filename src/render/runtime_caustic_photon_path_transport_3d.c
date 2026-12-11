@@ -504,17 +504,17 @@ bool RuntimeCausticPhotonPathTransport3D_Trace(
             continue;
         }
         memset(&dielectric_probe, 0, sizeof(dielectric_probe));
-        if (active->continueTotalInternalReflection &&
-            material.transparency > 1.0e-12 &&
-            !material.thinWalled && medium_interface_resolved &&
-            RuntimeDielectricTransport3D_ResolveInterface(&material,
-                                                          geometric_normal,
-                                                          state.direction,
-                                                          eta_from,
-                                                          eta_to,
-                                                          &dielectric_probe) &&
-            dielectric_probe.totalInternalReflection) {
-            exact_tir = true;
+        Vec3 optical_normal = geometric_normal;
+        if (material.transparency > 1.0e-12 && medium_interface_resolved) {
+            HitInfo3D optical_hit = {.geometricNormal=geometric_normal, .shadingNormal=hit.shadingNormal};
+            if (RuntimeDielectricTransport3D_ResolveSmoothHit(&material, &optical_hit,
+                    state.direction, eta_from, eta_to, &dielectric_probe)) {
+                optical_normal = entering ? dielectric_probe.orientedNormal
+                                          : vec3_scale(dielectric_probe.orientedNormal, -1);
+                incident_cosine = fabs(vec3_dot(state.direction, optical_normal));
+                exact_tir = active->continueTotalInternalReflection && !material.thinWalled &&
+                            dielectric_probe.totalInternalReflection;
+            }
         }
 
         /* Resolve the physical boundary before selecting either lobe. A valid
@@ -613,7 +613,7 @@ bool RuntimeCausticPhotonPathTransport3D_Trace(
                  hit_event->bsdfSelection.lobe,
                  &material,
                  state.direction,
-                 geometric_normal,
+                 optical_normal,
                  &stream.bsdfSample.directionSample,
                  hit_event->bsdfSelection.lobe ==
                              RUNTIME_CAUSTIC_PHOTON_BSDF_LOBE_TRANSMISSION &&

@@ -6,10 +6,10 @@ static bool resolve(RuntimeCameraMedium3D* m,
     RuntimeDielectricTransport3D* out, bool segment_start) {
     if(!p || !h || !out) return false;
     Vec3 boundary_normal=HitInfo3D_BoundaryNormal(h);
-    if(!m) return RuntimeDielectricTransport3D_Resolve(p,boundary_normal,incoming,out);
+    if(!m) return RuntimeDielectricTransport3D_ResolveHit(p,h,incoming,out);
     const RuntimeCausticPhotonMediumEntry3D* top=RuntimeCausticPhotonMediumStack3D_Top(m);
     if(!top) return false;
-    if(p->thinWalled) return RuntimeDielectricTransport3D_ResolveInterface(p,boundary_normal,incoming,
+    if(p->thinWalled) return RuntimeDielectricTransport3D_ResolveSmoothHit(p,h,incoming,
         top->ior,p->opticalIor>=1?p->opticalIor:p->bsdf.ior,out);
     RuntimeCausticPhotonMediumEntry3D boundary={0};
     if(!RuntimeCausticPhotonMediumEntry3D_FromMaterial(p,h->sceneObjectIndex,0,&boundary)) return false;
@@ -25,7 +25,7 @@ static bool resolve(RuntimeCameraMedium3D* m,
     }
     double from,to;
     if(!RuntimeCausticPhotonMediumStack3D_ResolveInterface(m,&boundary,entering,&from,&to)) return false;
-    return RuntimeDielectricTransport3D_ResolveInterface(p,boundary_normal,incoming,from,to,out);
+    return RuntimeDielectricTransport3D_ResolveSmoothHit(p,h,incoming,from,to,out);
 }
 bool RuntimeCameraDielectric3D_Resolve(RuntimeCameraMedium3D* m,
     const RuntimeMaterialPayload3D* p,const HitInfo3D* h,Vec3 incoming,

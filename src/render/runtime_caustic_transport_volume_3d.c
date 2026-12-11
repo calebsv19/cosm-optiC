@@ -144,7 +144,7 @@ bool runtime_caustic_transport_continue_to_outside_medium(
             io_ray->direction,
             inside_specular_object);
         if (!runtime_caustic_transport_select_direction_with_normal(&exit_payload,
-                                                                    surface_normal,
+                                                                    surface_normal, exit_hit.shadingNormal,
                                                                     io_ray->direction,
                                                                     &next_direction,
                                                                     &next_throughput,
