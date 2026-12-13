@@ -233,6 +233,8 @@ CoreResult core_scene_compile_verify_bundle(
         }
         goto cleanup;
     }
+    /* A successful payload check must not turn later provenance refusals into success. */
+    result = (CoreResult){ CORE_ERR_FORMAT, "invalid scene bundle provenance" };
     if (!extract_string(runtime_text, "\"authoring_sha256\":\"", runtime_authoring_sha,
                         sizeof(runtime_authoring_sha)) ||
         !extract_string(runtime_text, "\"dependency_sha256\":\"", runtime_dependency_sha,
@@ -263,7 +265,8 @@ CoreResult core_scene_compile_verify_bundle(
         verify_diag(diagnostics, diagnostics_size, "scene bundle receipt or expected bundle digest mismatch");
         goto cleanup;
     }
-    if (strcmp(verified.compiler_version, CORE_SCENE_COMPILE_VERSION) != 0) {
+    if (strcmp(verified.compiler_version, CORE_SCENE_COMPILE_VERSION) != 0 &&
+        strcmp(verified.compiler_version, "0.8.0") != 0) {
         verify_diag(diagnostics, diagnostics_size, "scene bundle compiler version is unsupported");
         result = (CoreResult){ CORE_ERR_FORMAT, "unsupported compiler version" };
         goto cleanup;

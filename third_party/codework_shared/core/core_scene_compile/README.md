@@ -1,3 +1,7 @@
+## 0.9.0 — optional object-framework compiler adapter
+
+`tools/object_framework.py` resolves admitted placement members against compiled scene rows and validates contained mesh, curve and texture dependencies. It emits a reverse draw index and SHA-256 asset inventory after verification.
+
 # core_scene_compile
 
 Shared authoring-to-runtime scene compiler for the CodeWork scene pipeline.
@@ -120,3 +124,5 @@ Compile `scene_authoring_v1` JSON into deterministic `scene_runtime_v1` JSON tha
 ## 2026-04-01 Update (v0.2.0)
 - implemented NP-3 normalization/validation hardening for trio next-phase rollout.
 - runtime output now includes normalized `hierarchy` lane (preserved/validated from authoring).
+
+Version 0.8.1 fixes late bundle-provenance and expected-digest refusals returning a success status after dependency verification. The verifier explicitly accepts 0.8.0 bundles; normalization and bundle identity rules are unchanged.

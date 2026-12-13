@@ -244,6 +244,13 @@ static int test_bundle_publication_is_atomic_create_only(void) {
         verification.package_manifest_bytes != strlen(package_manifest) ||
         strlen(verification.package_manifest_sha256) != 64u ||
         strcmp(verification.dependency_sha256, manifest_digest) != 0) return 1;
+    result = core_scene_compile_verify_bundle(final_dir,
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        &verification, diagnostics, sizeof(diagnostics));
+    if (result.code == CORE_OK || verification.bundle_sha256[0] != '\0') return 1;
+    result = core_scene_compile_verify_bundle(final_dir, paths.bundle_sha256,
+        &verification, diagnostics, sizeof(diagnostics));
+    if (result.code != CORE_OK || strcmp(verification.bundle_sha256, paths.bundle_sha256) != 0) return 1;
     if (core_scene_compile_dependency_payload_path(dependency.kind,
                                                    dependency.content_sha256,
                                                    payload_relative).code != CORE_OK ||
