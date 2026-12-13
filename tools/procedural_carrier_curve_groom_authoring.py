@@ -325,12 +325,17 @@ def farthest_select(candidates: list[dict], count: int) -> list[dict]:
             item["weight"], item["position"][2], -item["triangle_index"]))
     selected = [first]
     remaining.remove(first)
+    nearest = {}
     while len(selected) < count:
+        newest = selected[-1]["position"]
+        for item in remaining:
+            face = item["triangle_index"]
+            distance = distance2(item["position"], newest)
+            nearest[face] = min(nearest.get(face, math.inf), distance)
         choice = max(
             remaining,
             key=lambda item: (
-                min(distance2(item["position"], other["position"])
-                    for other in selected) * (0.5 + item["weight"]),
+                nearest[item["triangle_index"]] * (0.5 + item["weight"]),
                 item["weight"],
                 -item["triangle_index"],
             ),
