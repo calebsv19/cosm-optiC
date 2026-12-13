@@ -1,8 +1,8 @@
 {
   "schema": "optic_rigid_result_shared_inputs_v1",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "files": {
-    "VERSION": "c92df6bdde330be219d62f48ec6490b01889436f2f59027aab200e74de619168",
+    "VERSION": "b4a9545a385e9701482be56a0efee678d467d9c586ec476f2c5986cfaa24e96c",
     "include/core_scene_rigid.h": "f623b348daafed66f3f5008caeba6e0ba976ea8ef81af60109a3e7be859d2356",
     "include/core_scene_rigid_json.h": "4793d864084ede4308bfc4d234a28750ca989abf6cf5c2b82f333a8425eb2d7f",
     "include/core_scene_rigid_result.h": "541edcacd9117b4ce234dfd26b96219729b780edc0dc6e816574a522dbb984bb",
