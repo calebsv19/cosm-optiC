@@ -4,6 +4,9 @@
 #include "import/runtime_scene_bridge.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <unistd.h>
 #include <string.h>
 
 static int ray_tracing_headless_positive_max_int(int a, int b) {
@@ -104,6 +107,33 @@ static void ray_tracing_headless_object_audit_note_primitive_center(
     entry->center_z += center.z;
 }
 
+/* Optional full-resolution center-ray object IDs for single-frame editor picking.
+ * Jobs own a fresh output directory. A partial map must never be published. */
+static void write_pick_map(const RuntimeNative3DPreparedFrame *frame,const RayTracingAgentRenderRequest *request) {
+    const char *enabled=getenv("RAY_TRACING_NATIVE_3D_PICK_MAP");
+    if (!enabled || strcmp(enabled,"1") || !request || request->frame_count!=1 ||
+        frame->width<1 || frame->width>2048 || frame->height<1 || frame->height>2048) return;
+    char path[PATH_MAX];
+    if (snprintf(path,sizeof(path),"%s/object_ids.u16le",request->output_root)>=(int)sizeof(path)) return;
+    FILE *file=fopen(path,"wbx");
+    if (!file) return;
+    const RuntimeScene3D *scene=frame->traceScene ? frame->traceScene : &frame->scene;
+    bool ok=true;
+    for (int y=0;ok && y<frame->height;y++) {
+        uint8_t row[4096];
+        for (int x=0;x<frame->width;x++) {
+            Ray3D ray=RuntimeCameraProjector3D_MakePrimaryRay(&frame->projector,x,y);
+            HitInfo3D hit={0};
+            unsigned id=0;
+            if (RuntimeRay3D_TraceSceneFirstHit(scene,&ray,frame->projector.nearPlane,1e9,&hit) &&
+                hit.sceneObjectIndex>=0 && hit.sceneObjectIndex<65535) id=(unsigned)hit.sceneObjectIndex+1;
+            row[2*x]=(uint8_t)id;row[2*x+1]=(uint8_t)(id>>8);
+        }
+        ok=fwrite(row,2,frame->width,file)==(size_t)frame->width;
+    }
+    if (fclose(file)!=0 || !ok) unlink(path);
+}
+
 void ray_tracing_headless_audit_prepared_frame(
     RayTracingHeadlessPreflight *preflight,
     const RuntimeNative3DPreparedFrame *frame,
@@ -122,6 +152,7 @@ void ray_tracing_headless_audit_prepared_frame(
         preflight->object_audit_scale_factor = 0;
         return;
     }
+    write_pick_map(frame,request);
     source_max_dimension = ray_tracing_headless_positive_max_int(frame->width, frame->height);
     if (source_max_dimension > max_dimension) {
         stride = ray_tracing_headless_ceil_div_int(source_max_dimension, max_dimension);

@@ -83,6 +83,8 @@ void RuntimeNative3DPixelProbe_Shade(int x, int y,
     pthread_mutex_lock(&output_lock);
     fprintf(stderr, "PIXEL_PROBE {\"stage\":\"shade\",\"x\":%d,\"y\":%d,"
         "\"sequence\":%u,\"subpass\":%u,\"object\":%d,\"triangle\":%d,"
+        "\"local_triangle\":%d,\"barycentric\":[%.12g,%.12g,%.12g],\"strand_index\":%d,\"segment_index\":%d,"
+        "\"curve_u\":%.12g,\"curve_radius\":%.12g,"
         "\"normal\":[%.9g,%.9g,%.9g],\"albedo\":[%.9g,%.9g,%.9g],"
         "\"footprint\":%d,\"unbounded\":%d,\"dx\":[%.9g,%.9g,%.9g],\"dy\":[%.9g,%.9g,%.9g],"
         "\"roughness\":%.9g,\"rgb\":[%.9g,%.9g,%.9g],"
@@ -96,6 +98,8 @@ void RuntimeNative3DPixelProbe_Shade(int x, int y,
         "\"path_emitter_wins\":%d}\n",
         x,y,sampling?sampling->sampleSequence:0,sampling?sampling->temporalSubpassIndex:0,
         r->hitInfo.sceneObjectIndex,r->hitInfo.triangleIndex,
+        r->hitInfo.localTriangleIndex,r->hitInfo.baryU,r->hitInfo.baryV,r->hitInfo.baryW,
+        r->hitInfo.curveStrandIndex,r->hitInfo.curveSegmentIndex,r->hitInfo.curveU,r->hitInfo.curveRadius,
         r->hitInfo.normal.x,r->hitInfo.normal.y,r->hitInfo.normal.z,
         r->principled.baseColorR,r->principled.baseColorG,r->principled.baseColorB,
         r->hitInfo.hasPixelFootprint,r->hitInfo.footprintUnbounded,
