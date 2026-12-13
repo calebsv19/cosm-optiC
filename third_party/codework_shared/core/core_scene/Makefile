@@ -63,3 +63,9 @@ rigid-result-profile-test: $(OBJ_DIR)/core_scene_rigid_result_profile_test
 	$<
 $(OBJ_DIR)/core_scene_rigid_result_profile_test: tests/core_scene_rigid_result_profile_test.c $(RIGID_SRC) src/core_scene_rigid_result.c include/core_scene_rigid_result.h | $(OBJ_DIR)
 	$(CC) $(CFLAGS) $(INC) -I$(CJSON_DIR) $< $(RIGID_SRC) src/core_scene_rigid_result.c -lm -o $@
+
+.PHONY: placement-contract-test
+placement-contract-test: $(OBJ_DIR)/core_scene_placement_test
+	$<
+$(OBJ_DIR)/core_scene_placement_test: tests/core_scene_placement_test.c src/core_scene_placement_json.c include/core_scene_placement_json.h $(CJSON_DIR)/cJSON.c | $(OBJ_DIR)
+	$(CC) $(CFLAGS) $(INC) -I$(CJSON_DIR) tests/core_scene_placement_test.c src/core_scene_placement_json.c $(CJSON_DIR)/cJSON.c -lm -o $@

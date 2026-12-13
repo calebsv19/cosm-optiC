@@ -1,3 +1,7 @@
+## 1.13.0 — optional object-placement admission
+
+The cJSON adapter in `core_scene_placement_json.h` validates definition revisions, local part parents, finite translation and rotation, positive uniform scale, and complete unique scene membership. Compile it alongside cJSON when needed. Run `make placement-contract-test` for its regression suite.
+
 ## 1.12.0 — explicit rigid integration identity and complex result envelope
 
 The optional rigid scene/result adapters recognize `integration_policy` only as
