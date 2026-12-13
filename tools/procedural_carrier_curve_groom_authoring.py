@@ -634,9 +634,29 @@ def command_compile(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_repair_cut(args: argparse.Namespace) -> int:
+    from procedural_groom_cut import repair_cut
+    receipt, curve = repair_cut(args.groom.read_bytes(), args.before.read_bytes(),
+                                args.after.read_bytes(), canonical_bytes, args.drop_removed)
+    if curve is not None and args.output:
+        # Publish only a complete, new file. The inputs and prior revisions remain addressable.
+        with tempfile.TemporaryDirectory(dir=args.output.parent) as stage:
+            candidate = pathlib.Path(stage) / "curve.json"
+            candidate.write_bytes(canonical_bytes(curve))
+            os.link(candidate, args.output)
+    print(json.dumps(receipt, sort_keys=True))
+    return 0 if curve is not None or args.output is None else 2
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(description=__doc__)
     commands = root.add_subparsers(dest="command", required=True)
+    cut = commands.add_parser("repair-cut", help="Audit or transfer exact roots across face deletion")
+    for field in ("groom", "before", "after"):
+        cut.add_argument("--" + field, required=True, type=pathlib.Path)
+    cut.add_argument("--output", type=pathlib.Path, help="New curve asset path; omit for an audit")
+    cut.add_argument("--drop-removed", action="store_true", help="Omit strands whose carrier faces were removed")
+    cut.set_defaults(function=command_repair_cut)
     init = commands.add_parser("init")
     init.add_argument("--mesh", type=pathlib.Path, required=True)
     init.add_argument("--region", type=pathlib.Path, required=True)
