@@ -116,6 +116,7 @@ release-sign: release-bundle-audit
 			codesign --force --sign "$(RELEASE_CODESIGN_IDENTITY)" --timestamp --options runtime "$(PACKAGE_RESOURCES_DIR)/bin/ffmpeg"; \
 		fi; \
 		codesign --force --sign "$(RELEASE_CODESIGN_IDENTITY)" --timestamp --options runtime "$(PACKAGE_MACOS_DIR)/raytracing-bin"; \
+		codesign --force --sign "$(RELEASE_CODESIGN_IDENTITY)" --timestamp --options runtime "$(PACKAGE_MACOS_DIR)/ray_tracing_render_headless" || exit $$?; \
 		codesign --force --sign "$(RELEASE_CODESIGN_IDENTITY)" --timestamp --options runtime "$(PACKAGE_MACOS_DIR)/raytracing-launcher"; \
 		codesign --force --sign "$(RELEASE_CODESIGN_IDENTITY)" --timestamp --options runtime --preserve-metadata=entitlements "$(PACKAGE_TOOLS_DIR)/compile_runtime_fixture"; \
 		codesign --force --sign "$(RELEASE_CODESIGN_IDENTITY)" --timestamp --options runtime "$(PACKAGE_APP_DIR)"; \
