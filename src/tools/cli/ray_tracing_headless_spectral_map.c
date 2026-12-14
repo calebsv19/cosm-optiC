@@ -30,6 +30,26 @@ bool RayTracingHeadlessSpectralMap_Run(const RayTracingAgentRenderRequest *agent
                                        const RuntimeNative3DPreparedFrame *frame, uint8_t *pixels,
                                        RuntimeSpectralReadout *out, char *diag, size_t size) {
     const RuntimeSpectralPencil *request = &agent->spectral;
+    /* A replay frame already owns a map bound to the sealed floor and volume.
+     * Reloading only the VF3D here discards the solid mask and thin density.
+     * Never place these borrowed pointers in the process-wide map cache. */
+    const RuntimeSpectralFrame *prepared=frame->spectralFrame;
+    if (prepared && prepared->recorded_volume_film && request->active_volume &&
+        request->active_volume==prepared->profile.active_volume && request->floor.n &&
+        (!request->sampling.enabled || prepared->owned_thin_layer)) {
+        if (!prepared->map || request->sampling.enabled) {
+            snprintf(diag,size,"Recorded floor transport requires a prepared single film.");
+            return false;
+        }
+        out->map=prepared->stats;
+        out->sampling.enabled=false;
+        if (!pixels) return true;
+        double start=now_ms();
+        bool ok=RuntimeSpectralFilm_Region(&prepared->profile,prepared->map,frame,0,0,
+            frame->width,frame->height,pixels,NULL,0,out,diag,size);
+        out->map.film_ms=now_ms()-start;
+        return ok;
+    }
     if (pixels && request->sampling.enabled)
         return RayTracingHeadlessSpectralMap_Converge(agent,frame,pixels,out,diag,size);
     const RuntimeScene3D *scene = &frame->scene;

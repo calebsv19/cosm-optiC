@@ -1,7 +1,10 @@
 #pragma once
+#include "render/runtime_thin_layer.h"
 #include "render/runtime_spectral_pencil.h"
 
 RuntimeSpectralVolume *RuntimeSpectralVolume_Load(const RuntimeSpectralVolumeConfig *, char *, size_t);
+RuntimeSpectralVolume *RuntimeSpectralVolume_LoadForFloor(const RuntimeSpectralVolumeConfig *,
+    const RuntimeSpectralFloor *, const RuntimeThinLayer *, char *, size_t);
 void RuntimeSpectralVolume_Free(RuntimeSpectralVolume *);
 RuntimeSpectralCameraCache *RuntimeSpectralCameraCache_Create(void);
 void RuntimeSpectralCameraCache_Free(RuntimeSpectralCameraCache *, RuntimeSpectralMapStats *);

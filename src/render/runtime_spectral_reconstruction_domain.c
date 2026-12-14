@@ -208,7 +208,7 @@ bool spectral_domain_build(SpectralReconstruction *r, const RuntimeScene3D *s) {
                               (d->axis[1].knot[y] + d->axis[1].knot[y + 1]) * .5,
                               (d->axis[2].knot[z] + d->axis[2].knot[z + 1]) * .5);
                 if (v->config.kind == SPECTRAL_VOLUME_BOX ||
-                    RuntimeVolume3D_SampleDensityAtPosition(&v->vf, p) > 0)
+                    spectral_field_density(v, p) > 0)
                     d->labels[index_at(d, x, y, z)] = UINT16_MAX;
             }
     size_t capacity = 0;

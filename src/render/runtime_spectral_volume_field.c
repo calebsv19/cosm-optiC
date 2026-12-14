@@ -71,6 +71,18 @@ static bool load_vf(RuntimeSpectralVolume *v, RayTracingSha256Context *hash, cha
 }
 RuntimeSpectralVolume *RuntimeSpectralVolume_Load(const RuntimeSpectralVolumeConfig *cfg, char *diag,
                                                   size_t size) {
+    return RuntimeSpectralVolume_LoadForFloor(cfg,NULL,NULL,diag,size);
+}
+RuntimeSpectralVolume *RuntimeSpectralVolume_LoadForFloor(const RuntimeSpectralVolumeConfig *cfg,
+    const RuntimeSpectralFloor *floor, const RuntimeThinLayer *layer, char *diag, size_t size) {
+    if (floor && (!floor->n || !(floor->radius > 0) || !(floor->radius*floor->radius > 0) ||
+                  !isfinite(floor->radius*floor->radius) || !isfinite(floor->center.x) ||
+                  !isfinite(floor->center.y) || !isfinite(floor->center.z) ||
+                  cfg->kind != SPECTRAL_VOLUME_VF3D || !cfg->direct_single_scatter ||
+                  !cfg->single_scatter_only || cfg->reconstruction != SPECTRAL_RECONSTRUCTION_BOX)) {
+        snprintf(diag,size,"fluid_support_v1 requires direct single-scattering VF3D box replay");
+        return NULL;
+    }
     if ((cfg->higher_scatter_support_m!=0 || cfg->local_refinement_step_m!=0 || cfg->reconstruction==SPECTRAL_RECONSTRUCTION_KERNEL) &&
         (cfg->reconstruction!=SPECTRAL_RECONSTRUCTION_KERNEL || cfg->reconstruction_cell_m!=0 ||
          !isfinite(cfg->higher_scatter_support_m) || !isfinite(cfg->local_refinement_step_m) ||
@@ -116,6 +128,29 @@ RuntimeSpectralVolume *RuntimeSpectralVolume_Load(const RuntimeSpectralVolumeCon
         snprintf(diag, size, "spectral volume requires valid metric field data at exact frame %d",
                  cfg->frame_index);
         goto fail;
+    }
+    if (floor) {
+        if (v->vf.hasPlacement || v->vf.grid.cellCentered) {
+            snprintf(diag,size,"fluid_support_v1 requires world-space nodal VF3D");
+            goto fail;
+        }
+        v->support_center = floor->center;
+        v->support_radius_sq = floor->radius*floor->radius;
+        double geometry[] = {floor->center.x,floor->center.y,floor->center.z,floor->radius};
+        ray_tracing_sha256_update(&hash,"fluid_support_v1",sizeof("fluid_support_v1")-1);
+        ray_tracing_sha256_update(&hash,geometry,sizeof(geometry));
+    }
+    if (layer) {
+        Vec3 a=layer->minimum,b=layer->maximum;
+        if (!floor || a.x<v->lo.x || a.y<v->lo.y || a.z<v->lo.z ||
+            b.x>v->hi.x || b.y>v->hi.y || b.z>v->hi.z) {
+            snprintf(diag,size,"thin layer outside recorded fluid domain");
+            goto fail;
+        }
+        v->layer=layer;
+        ray_tracing_sha256_update(&hash,"thin_layer_v1",sizeof("thin_layer_v1")-1);
+        ray_tracing_sha256_update(&hash,layer,sizeof(*layer)+
+            (size_t)layer->side*layer->side*layer->layers*sizeof(float));
     }
     if (cfg->kind != SPECTRAL_VOLUME_BOX) {
         char readback[65];
@@ -182,9 +217,29 @@ static bool slab(double o, double d, double lo, double hi, double *enter, double
 bool spectral_field_begin(SpectralFieldRay *it, const RuntimeSpectralVolume *v, Ray3D ray, double length,
                           bool cells) {
     *it = (SpectralFieldRay){.v = v, .ray = ray, .end = length, .cells = cells};
-    return slab(ray.origin.x, ray.direction.x, v->lo.x, v->hi.x, &it->t, &it->end) &&
+    bool hit = slab(ray.origin.x, ray.direction.x, v->lo.x, v->hi.x, &it->t, &it->end) &&
            slab(ray.origin.y, ray.direction.y, v->lo.y, v->hi.y, &it->t, &it->end) &&
            slab(ray.origin.z, ray.direction.z, v->lo.z, v->hi.z, &it->t, &it->end);
+    if (!hit || !v->support_radius_sq) return hit;
+    /* Each Gaussian span must lie wholly in fluid. An endpoint test alone
+     * would miss both narrow gaps and chords fully enclosed in one voxel. */
+    Vec3 d = ray.direction;
+    if (d.z > 0) it->t = fmax(it->t, -ray.origin.z/d.z);
+    else if (d.z < 0) it->end = fmin(it->end, -ray.origin.z/d.z);
+    else if (ray.origin.z < 0) return false;
+    if (!(it->end > it->t)) return false;
+    Vec3 delta = vec3_sub(ray.origin,v->support_center);
+    double dd = vec3_dot(d,d);
+    if (!(dd > 0)) return false;
+    double closest = -vec3_dot(delta,d)/dd;
+    Vec3 perpendicular = vec3_add(delta,vec3_scale(d,closest));
+    double chord_sq = v->support_radius_sq-vec3_dot(perpendicular,perpendicular);
+    if (chord_sq > 0) {
+        double half = sqrt(chord_sq/dd);
+        it->solid_enter = closest-half;
+        it->solid_exit = closest+half;
+    }
+    return true;
 }
 /* Distance to next integer plane. Snap coordinate roundoff at a just-crossed face. */
 static double next_plane(double p, double d, double origin, double scale) {
@@ -214,6 +269,10 @@ static Vec3 at(Ray3D r, double t) { return vec3_add(r.origin, vec3_scale(r.direc
 bool spectral_field_next(SpectralFieldRay *it, double *a, double *b) {
     const RuntimeSpectralVolume *v = it->v;
     while (it->t < it->end) {
+        if (it->t >= it->solid_enter && it->t < it->solid_exit) {
+            it->t = it->solid_exit;
+            continue;
+        }
         double start = it->t, step = it->end - start;
         Vec3 p = at(it->ray, start), d = it->ray.direction;
         if (it->cells) step = fmin(step, grid_step(p, d, v->lo,
@@ -238,10 +297,22 @@ bool spectral_field_next(SpectralFieldRay *it, double *a, double *b) {
             step = fmin(step,
                         next_plane((p.x - v->lo.x) / hx - (p.y - v->lo.y) / hy, d.x / hx - d.y / hy, 0, 1));
         }
+        if (v->layer) {
+            const RuntimeThinLayer *l=v->layer;
+            double top=l->layers*l->dz;
+            if (p.z>top && d.z<0 && (top-p.z)/d.z>1e-13)
+                step=fmin(step,(top-p.z)/d.z);
+            else if (p.z<=top+1e-13) {
+                step=fmin(step,next_plane(p.x,d.x,l->x,l->dx));
+                step=fmin(step,next_plane(p.y,d.y,l->y,l->dy));
+                step=fmin(step,next_plane(p.z,d.z,0,l->dz));
+            }
+        }
         if (it->cells && v->reconstruction)
             step = fmin(step, spectral_reconstruction_boundary((RuntimeSpectralVolume *)v,it->ray,start,start+step)-start);
         *a = start;
         *b = it->t = fmin(it->end, fmax(nextafter(start, INFINITY), start + step));
+        if (start < it->solid_enter && *b > it->solid_enter) *b = it->t = it->solid_enter;
         if (v->config.kind == SPECTRAL_VOLUME_WATER) {
             double da = water_depth(v, at(it->ray, *a)), db = water_depth(v, at(it->ray, *b));
             if (da <= 0 && db <= 0) continue;
@@ -262,8 +333,8 @@ double spectral_field_mass(const SpectralFieldRay *it, double a, double b) {
     /* A trilinear field along a line is cubic between consecutive knots. */
     double mid = a + (b - a) * .5, offset = (b - a) * .28867513459481287;
     return (b - a) * .5 *
-           (RuntimeVolume3D_SampleDensityAtPosition(&it->v->vf, at(it->ray, mid - offset)) +
-            RuntimeVolume3D_SampleDensityAtPosition(&it->v->vf, at(it->ray, mid + offset)));
+           (spectral_field_density(it->v, at(it->ray, mid - offset)) +
+            spectral_field_density(it->v, at(it->ray, mid + offset)));
 }
 
 /* Exact ordered segment reuse, privately owned by a camera region. No quantized

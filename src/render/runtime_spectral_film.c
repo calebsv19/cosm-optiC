@@ -94,6 +94,7 @@ static bool spectral_film_region(const RuntimeSpectralPencil *p, const RuntimeSp
                                 const RuntimeNative3DSamplingContext *camera_sampling,
                                 RuntimeSpectralMapPixelConsumer consumer, void *user) {
     const RuntimeScene3D *scene = frame->traceScene ? frame->traceScene : &frame->scene;
+    const RuntimePowderSpectrum *powder = frame->spectralFrame ? &frame->spectralFrame->floor_spectrum : NULL;
     RuntimeSpectralMapStats *st = &out->map;
     RuntimeSpectralSkyLighting *sky = p->diffuse.enabled
         ? RuntimeSpectralSkyLighting_Create(p, scene) : NULL;
@@ -208,7 +209,7 @@ static bool spectral_film_region(const RuntimeSpectralPencil *p, const RuntimeSp
                         }
                         if (p->floor.n && hit.receiver &&
                             !strcmp(scene->primitives[hit.primitive].source.objectId,p->receiver_id)) {
-                            double coating = FloorPowderReflectance(p,hit.position,line.vacuum_nm);
+                            double coating = FloorPowderReflectanceWithSpectrum(p,powder,hit.position,line.vacuum_nm);
                             reflectance *= coating;
                             radiance *= coating;
                         }

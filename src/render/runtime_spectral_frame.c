@@ -15,11 +15,16 @@ void RuntimeSpectralFrame_Free(RuntimeSpectralFrame *s) {
     RuntimeSpectralSurfaceMap_Free(s->map);
     RuntimeSpectralVolume_Free(s->profile.active_volume);
     free(s->owned_floor_coating);
+    free(s->owned_thin_layer);
     free(s);
 }
 
-static RuntimeSpectralFrame *create_frame(const RuntimeSpectralPencil *profile,
-    const RuntimeScene3D *scene,int width,int height,char *diag,size_t size) {
+RuntimeSpectralFrame *RuntimeSpectralFrame_CreateForReplay(const RuntimeSpectralPencil *profile,
+    const RuntimeScene3D *scene,int width,int height,bool fluid_support,const RuntimeThinLayer *layer,char *diag,size_t size) {
+    if (fluid_support && (profile->surface_path.enabled || profile->legacy_direct || !profile->volume.kind)) {
+        snprintf(diag,size,"fluid_support_v1 requires a recorded volume film");
+        return NULL;
+    }
     if (!profile->surface_path.enabled && !profile->legacy_direct && !RuntimeSpectralFilm_Supported(scene, profile)) {
         snprintf(diag, size,
                  "V3 photon deposition requires a closed dielectric, named receiver planes and spectral "
@@ -49,7 +54,8 @@ static RuntimeSpectralFrame *create_frame(const RuntimeSpectralPencil *profile,
     if (profile->legacy_direct) return s;
 
     if (profile->volume.kind) {
-        s->profile.active_volume = RuntimeSpectralVolume_Load(&profile->volume, diag, size);
+        s->profile.active_volume = RuntimeSpectralVolume_LoadForFloor(&profile->volume,
+            fluid_support ? &profile->floor : NULL, layer, diag, size);
         if (!s->profile.active_volume) {
             RuntimeSpectralFrame_Free(s);
             return NULL;
@@ -74,11 +80,11 @@ static RuntimeSpectralFrame *create_frame(const RuntimeSpectralPencil *profile,
 
 RuntimeSpectralFrame *RuntimeSpectralFrame_Create(const RuntimeSpectralPencil *profile,
     const RuntimeScene3D *scene,char *diag,size_t size) {
-    return create_frame(profile,scene,0,0,diag,size);
+    return RuntimeSpectralFrame_CreateForReplay(profile,scene,0,0,false,NULL,diag,size);
 }
 RuntimeSpectralFrame *RuntimeSpectralFrame_CreateForFilm(const RuntimeSpectralPencil *profile,
     const RuntimeScene3D *scene,int width,int height,char *diag,size_t size) {
-    return create_frame(profile,scene,width,height,diag,size);
+    return RuntimeSpectralFrame_CreateForReplay(profile,scene,width,height,false,NULL,diag,size);
 }
 
 /* For existing RGB lights and matte surfaces, reconstruct incident and reflected

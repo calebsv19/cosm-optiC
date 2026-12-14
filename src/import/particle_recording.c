@@ -1,4 +1,6 @@
 #include "import/particle_recording.h"
+#include "particle_powder_spectrum.h"
+#include "particle_thin_layer.h"
 #include "animation/sequence_time.h"
 #include "app/ray_tracing_sha256.h"
 #include "app/scene_atmosphere_assets.h"
@@ -312,10 +314,10 @@ static bool decode_floor(json_object *state, RuntimeSpectralFloor *floor) {
 
 /* A separate fine map lets older recordings keep their original matte floor. */
 static bool decode_coating(json_object *state, RuntimeSpectralFloor *floor,
-                           RuntimeSpectralCoating **owned) {
+                           RuntimeSpectralCoating **owned, RuntimePowderSpectrum *spectrum) {
   json_object *map = get(state, "powder_coating_v1");
   if (!map) return true;
-  if (!integer(map, "side", 2, 256)) return false;
+  if (!integer(map, "side", 2, 256) || !PowderSpectrumDecode(map, spectrum)) return false;
   int side = json_object_get_int(get(map, "side"));
   size_t count = (size_t)side * side;
   double ref;
@@ -340,10 +342,24 @@ static bool decode_coating(json_object *state, RuntimeSpectralFloor *floor,
   return true;
 }
 
-static bool load_floor(const char *path, RuntimeSpectralFloor *floor, RuntimeSpectralCoating **owned) {
+static bool load_floor(const char *path, RuntimeSpectralFloor *floor, RuntimeSpectralCoating **owned,
+                       RuntimePowderSpectrum *spectrum, bool *fluid_support, RuntimeThinLayer **layer) {
   json_object *population=json_object_from_file(path);
   json_object *state = get(population,"floor_state");
-  bool ok=decode_floor(state,floor) && decode_coating(state,floor,owned);
+  json_object *flag = NULL;
+  bool ok = decode_floor(state,floor);
+  if (ok && json_object_object_get_ex(state,"fluid_support_v1",&flag)) {
+    ok = json_object_is_type(flag,json_type_boolean);
+    if (ok && json_object_get_boolean(flag)) {
+      ok = fluid_support != NULL;
+      if (ok) *fluid_support = true;
+    }
+  }
+  json_object *thin = NULL;
+  if (ok && json_object_object_get_ex(state,"thin_layer_v1",&thin))
+    ok = layer && fluid_support && *fluid_support && DecodeThinLayer(thin,floor,layer);
+  ok = ok && decode_coating(state,floor,owned,spectrum);
+  if (!ok && layer) {free(*layer); *layer=NULL;}
   if (population) json_object_put(population);
   return ok;
 }
@@ -353,6 +369,16 @@ bool ParticleRecordingApply(const SequenceEvaluation *at,
                             RuntimeSpectralPencil *profile, RuntimeSpectralCoating **owned_coating,
                             char *message,
                             size_t size) {
+  return ParticleRecordingApplyWithPowder(at, scene_path, profile, owned_coating, NULL, NULL, NULL, message, size);
+}
+
+bool ParticleRecordingApplyWithPowder(const SequenceEvaluation *at, const char *scene_path,
+                                      RuntimeSpectralPencil *profile, RuntimeSpectralCoating **owned_coating,
+                                      RuntimePowderSpectrum *spectrum, bool *fluid_support, RuntimeThinLayer **layer,
+                                      char *message, size_t size) {
+  if (layer) *layer = NULL;
+  if (fluid_support) *fluid_support = false;
+  if (spectrum) *spectrum = (RuntimePowderSpectrum){0};
   RuntimeSpectralVolumeConfig *volume = &profile->volume;
   if (!active || !volume->kind)
     return true;
@@ -367,7 +393,7 @@ bool ParticleRecordingApply(const SequenceEvaluation *at,
              population) ||
       !asset(scene_path, active, "phase_path", "phase_sha256", phase))
     return fail(message, size, "selected sample changed after admission");
-  if (get(active, "floor_motion_v1") && !load_floor(population,&profile->floor,owned_coating))
+  if (get(active, "floor_motion_v1") && !load_floor(population,&profile->floor,owned_coating,spectrum,fluid_support,layer))
     return fail(message,size,"invalid floor state");
   strcpy(volume->path, field);
   strcpy(volume->mie_phase_path, phase);

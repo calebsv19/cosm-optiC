@@ -120,11 +120,11 @@ contains one nonnegative finite value per cell, ordered x-fastest, over the
 same rectangle as the coarse floor. Each value is the sum of the settled
 grains' projected cross sections divided by the cell area. The positive
 `reference_area_per_volume_m_inv` is the cross section per unit volume used
-to normalize the recording's airborne optical coefficients. For a reference
+to normalize the coating coefficients. For a reference
 number density N and reference grain diameter d, this value is N π d² / 4.
 
 The V3 recorded photon-map film samples the fine coating bilinearly at cell
-centres. It uses the volume's wavelength-dependent scattering and absorption
+centres. By default it uses the volume's wavelength-dependent scattering and absorption
 to evaluate a finite two-flux diffuse layer over the matte substrate. The
 optical thickness is the local projected area ratio times the sum of those
 coefficients divided by the reference area per volume. A bare cell returns
@@ -132,3 +132,118 @@ the substrate reflectance. This approximation treats a locally packed layer
 as diffuse. Airborne grains retain the recorded volume phase function.
 The coarse relative loading remains available for the inventory inspector
 and provides the legacy film appearance for recordings without the fine map.
+
+### Independent coating coefficients
+
+A recorded population can supply a separate pair of spectral curves in
+`floor_state.powder_coating_v1.spectrum_v1`. For example, this synthetic
+coating uses a reference projected area per volume of 1 m⁻¹.
+
+```json
+{
+  "side": 2,
+  "projected_area_ratio": [0.0, 0.5, 1.0, 2.0],
+  "reference_area_per_volume_m_inv": 1,
+  "spectrum_v1": {
+    "sigma_a_per_m": [[380, 0.25], [550, 0.20], [780, 0.15]],
+    "sigma_s_per_m": [[380, 1.70], [550, 1.80], [780, 1.90]]
+  }
+}
+```
+
+Both arrays are required and no other keys are accepted inside
+`spectrum_v1`. Each curve contains 2–32 pairs of vacuum wavelength in nm
+and coefficient in m⁻¹. Wavelengths increase strictly from 380 to 780.
+Coefficients must be finite numbers in [0, 10¹²]. optiC interpolates each
+curve linearly. Invalid curves or an explicit null fail the selected sample
+during native frame preparation. Omission retains the original volume
+coupling. Reseal the population and downstream hashes after a change.
+
+To derive each coefficient for a homogeneous mix, weight its absorption or
+scattering efficiencies by each size's projected share of **settled** area,
+sum, and multiply by the coating reference area per volume. Adjust that
+reference only together with both coefficient curves. For a given local
+area ratio, scaling all three by the same factor leaves optical thickness
+unchanged. The coating curves and reference can differ from the airborne
+ones. The air still attenuates incoming and outgoing light, so a change to
+the plume can alter visible floor brightness.
+
+The curves apply across the entire fine map in that sample. Spatial sorting
+within the deposit, roughness and packing-dependent scattering remain
+unresolved. The two-flux response saturates with optical thickness.
+A thick deposit adds no geometric relief. The focused
+`test-spectral-floor-coating` target exercises fallback, independent curves,
+interpolation and invalid inputs.
+
+### Clip density to the replay floor and ball
+
+For a recording with `floor_motion_v1`, the population's `floor_state`
+can include `"fluid_support_v1": true`. This switch applies to that
+sample. It uses the same world-space `center_m` and `radius_m` as the
+recorded opaque sphere and the horizontal plane at z = 0 m. It requires
+the recorded VF3D film, world-space nodal samples, `reconstruction` set
+to `box`, and both `direct_single_scatter` and `single_scatter_only`
+set to true. Unsupported configurations fail during frame preparation.
+The flag must be a JSON boolean. Omitted and false retain the original
+field and digest behavior. Reseal the population and dependent manifests
+when changing the flag or the sphere pose.
+
+Density equals the ordinary trilinear sample where z ≥ 0 and distance
+from the center is at least the radius. Elsewhere it is zero. A stored
+grid coefficient inside the ball can contribute to a valid sample outside
+it. The renderer therefore clips the interpolated function. The ray
+iterator splits integration intervals at the plane and the near and far
+sphere intersections before evaluating density. This preserves narrow
+fluid segments even when a full interpolation stencil cannot fit the
+gap. The opaque sphere visibility check remains separate.
+
+Camera attenuation, direct scattering and shadow columns use the same
+support. Cached camera segments hold the clipped intervals. Clipping
+disables the cardinal-light prefix sum because that shortcut integrates
+raw node values. Shadow integration can therefore cost more. The volume
+digest includes the enabled support convention and the sphere geometry.
+
+The producer must normalize contributions against the surviving fluid
+volume of each interpolation basis. Simply enabling the flag on an old
+unrestricted density field can reduce integrated optical area. Preserve
+the population, record the physical reconstruction width, and check
+integrated count, mass, projected area, spatial moments and convergence
+before using the result. Raw VF3D inspection outside this film route
+still shows the underlying coefficients. This version does not describe
+additional walls, general mesh obstacles or multiple-scattering transport.
+
+From the optiC checkout, select a fresh absolute physical build path and
+run the focused test without rebuilding the headless executable.
+
+```sh
+make -f Makefile -f tests/spectral_fluid_support.mk \
+  BUILD_DIR_BASE="$fresh_root" test-spectral-fluid-support
+```
+
+The test exercises the trilinear sampler, analytical optical lengths,
+subcell gaps, exact contact, tangent rays, a sphere chord inside one
+voxel, camera segment reuse and shadow prefix selection.
+
+### Thin airborne cells in a floor replay
+
+In a recorded box-reconstructed, direct single-scatter film with
+fluid_support_v1 enabled, floor_state may contain thin_layer_v1.
+It stores additional airborne extinction density. Give it exactly four
+fields. The side (2–256) subdivides the existing floor extent along
+both horizontal axes. The layers (1–64) start at Z = 0 with uniform
+dz_m (10 nm–2 mm). The cells array holds 1–65,536 strictly increasing
+pairs [index, density]. Use zero-based index x + side × (y + side × z).
+Density is projected area per volume divided by the airborne reference
+area per volume, encoded as a positive float. The horizontal pitch must
+be at least 1 µm. Keep occupied cells entirely inside the volume and
+outside the solid. Omit the object when empty.
+
+Keep settled, rolling and sliding powder on the coating. Assign airborne
+grains to either a whole thin cell or the normalized clipped VF3D,
+including sphere-cut cells in the latter. Never duplicate a contribution
+across both. Rays sample the piecewise constant layer in addition to
+the background. The prepared replay owns the layer for the life of the
+film. Use single-film headless replay. Progressive thin-layer sampling
+is unsupported. Verify a populated frame by removing only this key in
+a diagnostic copy and checking that camera pixels change. A volume
+file hash by itself cannot establish the presence of this layer.

@@ -29,6 +29,8 @@ static double node_density(const RuntimeVolumeAttachment3D *vf, size_t i) {
 }
 void spectral_prepare_axis_column(const RuntimeSpectralPencil *p, RuntimeSpectralSurfaceMap *m) {
     if (!p->volume.direct_single_scatter || !p->active_volume) return;
+    /* Unclipped nodal prefix sums cannot represent a curved cut cell. */
+    if (p->active_volume->support_radius_sq > 0) return;
     const RuntimeVolumeAttachment3D *vf = &p->active_volume->vf;
     const RuntimeVolumeGrid3D *g = &vf->grid;
     if (vf->hasPlacement || g->cellCentered || !g->cellCount || g->cellCount > 1048576) return;
@@ -59,7 +61,7 @@ static double primitive(const double *sum, const RuntimeVolumeAttachment3D *vf,
 static double light_column(const RuntimeSpectralSurfaceMap *m, const RuntimeSpectralVolume *v,
                            Ray3D ray, double dist) {
     int a = cardinal(ray.direction);
-    if (a < 0 || !m->axis_column[a]) return column(v,ray,dist);
+    if (v->support_radius_sq > 0 || a < 0 || !m->axis_column[a]) return column(v,ray,dist);
     const RuntimeVolumeAttachment3D *vf = &v->vf;
     const RuntimeVolumeGrid3D *g = &vf->grid;
     double h = g->voxelSize;
@@ -146,7 +148,7 @@ void spectral_direct_scatter(const RuntimeSpectralPencil *p, const RuntimeSpectr
                 for (int j = 0; j < 4; ++j) {
                     double t = lo + (b-lo)*nodes[j];
                     Vec3 pos = vec3_add(ray.origin, vec3_scale(ray.direction,t));
-                    double rho = RuntimeVolume3D_SampleDensityAtPosition(&v->vf, pos);
+                    double rho = spectral_field_density(v, pos);
                     if (!(rho > 0)) continue;
                     double dist = vec3_dot(vec3_sub(pos,lamp->origin),lamp->direction);
                     Ray3D incoming = RuntimeRay3D_Make(pos, vec3_scale(lamp->direction,-1));

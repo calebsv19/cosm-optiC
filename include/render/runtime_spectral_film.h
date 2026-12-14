@@ -1,5 +1,7 @@
 #ifndef RENDER_RUNTIME_SPECTRAL_FILM_H
 #define RENDER_RUNTIME_SPECTRAL_FILM_H
+#include "render/runtime_thin_layer.h"
+#include "render/runtime_powder_spectrum.h"
 #include "render/runtime_native_3d_render.h"
 #include "render/runtime_spectral_surface_map.h"
 #include <SDL2/SDL_mutex.h>
@@ -38,6 +40,8 @@ typedef struct RuntimeSpectralFrame {
     SDL_mutex *query_lock; /* Continuous volume caches are owned by one shading tile at a time. */
     RuntimeSpectralPencil profile;
     RuntimeSpectralCoating *owned_floor_coating;
+    RuntimePowderSpectrum floor_spectrum;
+    RuntimeThinLayer *owned_thin_layer;
     RuntimeSpectralSurfaceMap *map;
     RuntimeSpectralMapStats stats;
     RuntimeSpectralSamplingStats sampling;
@@ -53,6 +57,8 @@ RuntimeSpectralFrame *RuntimeSpectralFrame_Create(const RuntimeSpectralPencil *p
                                                   const RuntimeScene3D *scene, char *diag, size_t size);
 RuntimeSpectralFrame *RuntimeSpectralFrame_CreateForFilm(const RuntimeSpectralPencil *,
     const RuntimeScene3D *,int,int,char *,size_t);
+RuntimeSpectralFrame *RuntimeSpectralFrame_CreateForReplay(const RuntimeSpectralPencil *,
+    const RuntimeScene3D *,int,int,bool fluid_support,const RuntimeThinLayer *,char *,size_t);
 void RuntimeSpectralFrame_Free(RuntimeSpectralFrame *state);
 bool RuntimeSpectralFrame_Shade(const RuntimeNative3DPreparedFrame *frame, int x0, int y0, int x1, int y1,
                                 float *radiance, int stride, RuntimeNative3DRenderStats *stats);

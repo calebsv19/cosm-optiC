@@ -84,11 +84,17 @@ bool RuntimeSpectralTransport_Prepare(RuntimeNative3DPreparedFrame *frame,const 
         saved.surface_path.samples=1;saved.surface_path.probe_count=0;saved.surface_path.trace_enabled=false;
     }
     RuntimeSpectralCoating *owned_coating = NULL;
-    if (!ParticleRecordingApply(frame->evaluatedSceneBound && frame->evaluatedScene.has_sequence ?
-            &frame->evaluatedScene.sequence : NULL,scene_path,&saved,&owned_coating,diag,size)) return false;
-    frame->spectralFrame=RuntimeSpectralFrame_CreateForFilm(&saved,&frame->scene,frame->width,frame->height,diag,size);
-    if(!frame->spectralFrame) {free(owned_coating);return false;}
+    RuntimePowderSpectrum spectrum = {0};
+    bool fluid_support = false;
+    RuntimeThinLayer *layer = NULL;
+    if (!ParticleRecordingApplyWithPowder(frame->evaluatedSceneBound && frame->evaluatedScene.has_sequence ?
+            &frame->evaluatedScene.sequence : NULL,scene_path,&saved,&owned_coating,&spectrum,&fluid_support,&layer,diag,size)) return false;
+    frame->spectralFrame=RuntimeSpectralFrame_CreateForReplay(&saved,&frame->scene,frame->width,frame->height,
+                                                            fluid_support,layer,diag,size);
+    if(!frame->spectralFrame) {free(owned_coating);free(layer);return false;}
     frame->spectralFrame->owned_floor_coating=owned_coating;
+    frame->spectralFrame->floor_spectrum=spectrum;
+    frame->spectralFrame->owned_thin_layer=layer;
     frame->spectralFrame->recorded_volume_film = ParticleRecordingActive() && saved.volume.kind && saved.map.enabled;
     frame->spectralFrame->preview=purpose==RUNTIME_SPECTRAL_PREVIEW;
     frame->spectralFrame->requested_samples=requested_samples;
