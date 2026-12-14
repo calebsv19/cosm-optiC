@@ -225,7 +225,18 @@ def sky_response_checks():
         result=probe(render('sky-response-'+label,q,sc,mesh=False))
         actual=result['total_xyz']
         assert max(abs(a/b-1) for a,b in zip(actual,expected))<.03,(label,actual,expected)
-        results.append(dict(source=label,native_xyz=actual,reference_xyz=expected))
+        path['wavelength_sampler']='observer_cdf_v1'
+        weighted=render('observer-response-'+label,q,sc,mesh=False)
+        assert weighted['spectral_transport']['quality']['wavelength_sampler']=='observer_cdf_v1'
+        observed=probe(weighted)['total_xyz']
+        assert max(abs(a/b-1) for a,b in zip(observed,expected))<.03,(label,observed,expected)
+        path['wavelength_sampler']='paired_observer_v1'
+        path['samples']=8191
+        paired=render('paired-response-'+label,q,sc,mesh=False)
+        assert paired['spectral_transport']['quality']['wavelength_sampler']=='paired_observer_v1'
+        coupled=probe(paired)['total_xyz']
+        assert max(abs(a/b-1) for a,b in zip(coupled,expected))<.03,(label,coupled,expected)
+        results.append(dict(source=label,paired_xyz=coupled,native_xyz=actual,observer_xyz=observed,reference_xyz=expected))
     (ROOT/'sky-response.json').write_text(json.dumps(results,indent=2))
     print('PASS broadband sky x selective material spectral response',flush=True)
 
@@ -296,7 +307,7 @@ def defaults_checks():
     dark=render('zero-source',zero,sc,mesh=False)
     assert probe(dark)['total_xyz']==[0,0,0] and dark['spectral_surface_path']['paths']==0
     # Reject typos and wrong types rather than silently choosing a default.
-    for i,(field,value) in enumerate((('samples',True),('max_depth',13),('seed',-1))):
+    for i,(field,value) in enumerate((('samples',True),('max_depth',13),('seed',-1),('wavelength_sampler','unknown'),('sample_grid','0'*255+'x'))):
         invalid=copy.deepcopy(q);invalid['spectral']['surface_path_v1'][field]=value
         d=ROOT/('invalid-'+str(i));d.mkdir();(d/'config').symlink_to(REPO/'config',target_is_directory=True)
         (d/'scene.json').write_text(json.dumps(sc));invalid['scene']={'runtime_scene_path':'scene.json'}
@@ -314,6 +325,59 @@ def defaults_checks():
         assert result.returncode!=0
     print('PASS pinned defaults, display and depth opt-outs, component identity and invalid fields')
 
+def grid_checks():
+    q,scene=setup()
+    q['render'].update(width=16,height=16)
+    path=q['spectral']['surface_path_v1']
+    del path['probes']
+    path.update(wavelength_sampler='paired_observer_v1',linear_components=True)
+    def pixels(label,spp,workers,grid=None):
+        path['samples']=spp
+        if grid is not None:path['sample_grid']=grid
+        q['resources']={'max_workers':workers}
+        report=render(label,q,scene,mesh=False)
+        if grid:assert report['spectral_transport']['quality']['sample_grid']==grid
+        raw=(ROOT/label/'output/frames/frame_0000.bmp.components.npy').read_bytes()
+        return raw[-16*16*33*8:]
+    low=pixels('grid-low',3,1)
+    high=pixels('grid-high',5,1)
+    grid='01'*128
+    data=pixels('grid-mixed',5,2,grid)
+    assert data==pixels('grid-serial',5,1,grid)
+    for i,flag in enumerate(grid):
+        sl=slice(i*264,(i+1)*264)
+        assert data[sl]==(high if flag=='1' else low)[sl]
+    print('PASS adaptive grid reproduces independent odd-SPP component controls')
+
+def band_checks():
+    q,scene=setup()
+    q['render'].update(width=7,height=35)
+    profile=q['spectral']['surface_path_v1']
+    profile.update(samples=8,linear_components=True,sample_audit={'x':3,'y':16,'limit':4},
+                   path_trace={'x':3,'y':16,'sample':0})
+    reference=None
+    for workers in (1,2,4):
+        q['resources']={'max_workers':workers}
+        name='native-bands-'+str(workers)
+        receipt=render(name,q,scene,mesh=False)
+        assert 1<=receipt['spectral_execution']['film_threads']<=workers
+        film=ROOT/name/'output/frames/frame_0000.bmp'
+        transport=receipt['spectral_transport']
+        actual=(film.read_bytes(),Path(str(film)+'.components.npy').read_bytes(),
+                receipt['spectral_surface_path'],transport['path_trace'],transport['sample_audit'])
+        if reference is None:
+            reference=actual
+        else:
+            assert actual==reference
+    # Path replay requests the nearest occluder for diagnostics. Without it
+    # visibility may exit on the first validated instance hit.
+    del profile['path_trace']
+    profile['wavelength_sampler']='shifted_source_cdf_v1'
+    render('visibility-only',q,scene,mesh=False)
+    film=ROOT/'visibility-only/output/frames/frame_0000.bmp'
+    assert (film.read_bytes(),Path(str(film)+'.components.npy').read_bytes())==reference[:2]
+    print('PASS native band display, component film, probes and path replay')
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--cli',type=Path,required=True)
     parser.add_argument('--output',type=Path)
@@ -321,5 +385,5 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory(prefix='optic-surface-path-') as scratch:
         ROOT=(args.output or Path(scratch)).resolve();ROOT.mkdir(parents=True,exist_ok=True)
         CLI=args.cli.resolve();bench.ROOT=ROOT;bench.CLI=CLI
-        reference_checks();transport_checks();angular_checks();sky_response_checks();defaults_checks();opaque_dielectric_checks()
+        grid_checks();band_checks();reference_checks();transport_checks();angular_checks();sky_response_checks();defaults_checks();opaque_dielectric_checks()
     print('PASS native spectral surface path qualification')

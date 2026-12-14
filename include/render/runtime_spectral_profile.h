@@ -26,6 +26,9 @@ typedef struct RuntimeSpectralProfile RuntimeSpectralProfile;
  * Returns NULL for invalid input, unrepresentable CDF or allocation failure. */
 RuntimeSpectralProfile *RuntimeSpectral_Prepare(const RuntimeSpectralKnot *knots, size_t knot_count,
                                                 const RuntimeSpectralLine *lines, size_t line_count);
+/* Build a separate importance proposal without changing the physical spectrum. */
+RuntimeSpectralProfile *RuntimeSpectral_Reweight(const RuntimeSpectralProfile *source,
+                                                 double (*importance)(double nm));
 void RuntimeSpectral_Free(RuntimeSpectralProfile *profile);
 double RuntimeSpectral_TotalWatts(const RuntimeSpectralProfile *profile);
 /* Returns W/nm (continuum) or integrated W (line). */

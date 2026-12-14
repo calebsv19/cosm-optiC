@@ -1,5 +1,9 @@
 #include "render/runtime_triangle_bvh_internal_3d.h"
 
+/* A negative prefix cannot be mistaken for a legacy positive node count.
+ * Old readers reject this payload and rebuild instead of padding twice. */
+static const int padded_bounds_tag = -0x42564831;
+
 static bool runtime_triangle_bvh_write_exact(FILE* file, const void* data, size_t size) {
     return file && data && fwrite(data, 1u, size, file) == size;
 }
@@ -24,7 +28,8 @@ bool RuntimeTriangleMesh3D_WriteBVHCachePayload(FILE* file,
         !bvh->nodes || !bvh->indices) {
         return false;
     }
-    if (!runtime_triangle_bvh_write_exact(file, &bvh->nodeCount, sizeof(bvh->nodeCount)) ||
+    if (!runtime_triangle_bvh_write_exact(file, &padded_bounds_tag, sizeof(padded_bounds_tag)) ||
+        !runtime_triangle_bvh_write_exact(file, &bvh->nodeCount, sizeof(bvh->nodeCount)) ||
         !runtime_triangle_bvh_write_exact(file, &bvh->indexCount, sizeof(bvh->indexCount)) ||
         !runtime_triangle_bvh_write_exact(file, &bvh->leafCount, sizeof(bvh->leafCount)) ||
         !runtime_triangle_bvh_write_exact(file, &bvh->maxDepth, sizeof(bvh->maxDepth)) ||
@@ -87,7 +92,11 @@ bool RuntimeTriangleMesh3D_ReadBVHCachePayload(FILE* file,
                                         "bvh cache import input missing");
         return false;
     }
-    if (!runtime_triangle_bvh_read_exact(file, &node_count, sizeof(node_count)) ||
+    int prefix = 0;
+    if (!runtime_triangle_bvh_read_exact(file,&prefix,sizeof(prefix))) return false;
+    const bool prepared = prefix == padded_bounds_tag;
+    node_count = prefix;
+    if ((prepared && !runtime_triangle_bvh_read_exact(file, &node_count, sizeof(node_count))) ||
         !runtime_triangle_bvh_read_exact(file, &index_count, sizeof(index_count)) ||
         !runtime_triangle_bvh_read_exact(file, &leaf_count, sizeof(leaf_count)) ||
         !runtime_triangle_bvh_read_exact(file, &max_depth, sizeof(max_depth)) ||
@@ -143,6 +152,7 @@ bool RuntimeTriangleMesh3D_ReadBVHCachePayload(FILE* file,
         return false;
     }
     for (int i = 0; i < bvh->nodeCount; ++i) {
+        if (!prepared) bvh_pad_node(&bvh->nodes[i]);
         if (!runtime_triangle_bvh_validate_import_node(&bvh->nodes[i],
                                                        bvh->nodeCount,
                                                        bvh->indexCount)) {

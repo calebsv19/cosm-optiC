@@ -2608,6 +2608,7 @@ RUNTIME_TRIANGLE_BVH_3D_TEST_SRCS := \
 	$(SRC_DIR)/render/runtime_light_set_3d.c \
 	$(SRC_DIR)/render/runtime_environment_3d.c \
 	$(SRC_DIR)/render/runtime_triangle_bvh_3d.c \
+	$(SRC_DIR)/render/runtime_triangle_bvh_cache_3d.c \
 	$(SRC_DIR)/render/runtime_triangle_bvh_trace_3d.c \
 	$(SRC_DIR)/render/runtime_volume_3d.c
 

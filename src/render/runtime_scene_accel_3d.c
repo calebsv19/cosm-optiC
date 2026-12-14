@@ -2,7 +2,7 @@
 
 #include "render/runtime_dynamic_geometry_accel_3d.h"
 #include "render/runtime_scene_curve_3d.h"
-#include "render/runtime_triangle_bvh_3d.h"
+#include "render/runtime_triangle_bvh_internal_3d.h"
 
 #include <float.h>
 #include <math.h>
@@ -40,6 +40,41 @@ static int gRuntimeSceneAcceleration3DTLASNodeCount;
 static int gRuntimeSceneAcceleration3DTLASNodeCapacity;
 static RuntimeSceneAcceleration3DDiagnostics gRuntimeSceneAcceleration3DTLASDiagnostics;
 static RuntimeSceneAcceleration3DTraceStats gRuntimeSceneAcceleration3DTraceStats;
+static _Thread_local RuntimeSceneAcceleration3DTraceStats *thread_trace_stats;
+
+void RuntimeSceneAcceleration3D_BindThreadStats(RuntimeSceneAcceleration3DTraceStats *stats) {
+    thread_trace_stats = stats;
+}
+
+static inline RuntimeSceneAcceleration3DTraceStats *trace_counters(void) {
+    return thread_trace_stats ? thread_trace_stats : &gRuntimeSceneAcceleration3DTraceStats;
+}
+
+void RuntimeSceneAcceleration3D_MergeThreadStats(const RuntimeSceneAcceleration3DTraceStats *band) {
+    RuntimeSceneAcceleration3DTraceStats *total = trace_counters();
+    total->traceCalls += band->traceCalls;
+    total->traceHits += band->traceHits;
+    total->traceMisses += band->traceMisses;
+    total->traceUnready += band->traceUnready;
+    total->traceUnsupported += band->traceUnsupported;
+    total->traceErrors += band->traceErrors;
+    total->tlasNodeTests += band->tlasNodeTests;
+    total->tlasNodeHits += band->tlasNodeHits;
+    total->tlasInstanceTests += band->tlasInstanceTests;
+    total->blasTraceCalls += band->blasTraceCalls;
+    total->blasTraceHits += band->blasTraceHits;
+    total->curveBlasTraceCalls += band->curveBlasTraceCalls;
+    total->curveBlasTraceHits += band->curveBlasTraceHits;
+    total->identityRemapMapHits += band->identityRemapMapHits;
+    total->identityRemapFallbackScans += band->identityRemapFallbackScans;
+    total->identityRemapFailures += band->identityRemapFailures;
+    total->identityRemapTriangleLookupFailures += band->identityRemapTriangleLookupFailures;
+    total->identityRemapRayDirectionFailures += band->identityRemapRayDirectionFailures;
+    total->identityRemapRangeFailures += band->identityRemapRangeFailures;
+    total->identityRemapRangeToleranceClamps += band->identityRemapRangeToleranceClamps;
+}
+#include <pthread.h>
+static pthread_mutex_t trace_diagnostic_mutex = PTHREAD_MUTEX_INITIALIZER;
 static char gRuntimeSceneAcceleration3DLastDiagnostics[1024] = "ok";
 
 static double runtime_scene_accel_3d_elapsed_ms_since(const struct timespec* start_time) {
@@ -53,10 +88,12 @@ static double runtime_scene_accel_3d_elapsed_ms_since(const struct timespec* sta
 }
 
 static void runtime_scene_accel_3d_set_diag(const char* message) {
+    pthread_mutex_lock(&trace_diagnostic_mutex);
     snprintf(gRuntimeSceneAcceleration3DLastDiagnostics,
              sizeof(gRuntimeSceneAcceleration3DLastDiagnostics),
              "%s",
              (message && message[0]) ? message : "ok");
+    pthread_mutex_unlock(&trace_diagnostic_mutex);
 }
 
 static Vec3 runtime_scene_accel_3d_min(Vec3 a, Vec3 b) {
@@ -562,6 +599,7 @@ bool RuntimeSceneAcceleration3D_BindPreparedSceneForTracing(const RuntimeScene3D
             gRuntimeSceneAcceleration3DPreparedTriangleCount ||
         scene->curveInstanceCount !=
             gRuntimeSceneAcceleration3DPreparedCurveInstanceCount)) {
+        pthread_mutex_lock(&trace_diagnostic_mutex);
         snprintf(gRuntimeSceneAcceleration3DLastDiagnostics,
                  sizeof(gRuntimeSceneAcceleration3DLastDiagnostics),
                  "TLAS bind skipped: prepared scene geometry counts differ "
@@ -573,6 +611,7 @@ bool RuntimeSceneAcceleration3D_BindPreparedSceneForTracing(const RuntimeScene3D
                  gRuntimeSceneAcceleration3DPreparedTriangleCount,
                  gRuntimeSceneAcceleration3DPreparedCurveInstanceCount,
                  dynamic_water_compatibility_reason);
+        pthread_mutex_unlock(&trace_diagnostic_mutex);
         gRuntimeSceneAcceleration3DTLASDiagnostics.tlasBindMs +=
             runtime_scene_accel_3d_elapsed_ms_since(&bind_start);
         return false;
@@ -645,12 +684,12 @@ static int runtime_scene_accel_3d_remap_scene_triangle(
             instance->sceneTriangleIndexByLocalTriangle[local_triangle_index];
         if (scene_triangle_index >= 0 &&
             scene_triangle_index < scene->triangleMesh.triangleCount) {
-            gRuntimeSceneAcceleration3DTraceStats.identityRemapMapHits += 1u;
+            trace_counters()->identityRemapMapHits += 1u;
             return scene_triangle_index;
         }
     }
 
-    gRuntimeSceneAcceleration3DTraceStats.identityRemapFallbackScans += 1u;
+    trace_counters()->identityRemapFallbackScans += 1u;
     for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
         const RuntimeTriangle3D* triangle = &scene->triangleMesh.triangles[i];
         if (triangle->primitiveIndex == instance->primitiveIndex &&
@@ -665,7 +704,7 @@ static bool runtime_scene_accel_3d_remap_hit(
     const RuntimeScene3D* scene,
     const RuntimeSceneAcceleration3DInstanceBounds* instance,
     const Ray3D* world_ray,
-    const HitInfo3D* local_hit,
+    const BVHCandidate* local_hit,
     double t_min,
     double t_max,
     HitInfo3D* out_hit,
@@ -685,7 +724,7 @@ static bool runtime_scene_accel_3d_remap_hit(
     if (scene_triangle_index < 0 ||
         scene_triangle_index >= scene->triangleMesh.triangleCount) {
         if (out_identity_failure) *out_identity_failure = true;
-        gRuntimeSceneAcceleration3DTraceStats.identityRemapTriangleLookupFailures += 1u;
+        trace_counters()->identityRemapTriangleLookupFailures += 1u;
         return false;
     }
 
@@ -825,6 +864,27 @@ runtime_scene_accel_3d_trace_primitive_instance(
     return RUNTIME_SCENE_ACCEL_3D_TRACE_HIT;
 }
 
+static _Thread_local const Ray3D *visibility_ray;
+
+typedef struct {
+    const RuntimeScene3D *scene;
+    const RuntimeSceneAcceleration3DInstanceBounds *instance;
+    const Ray3D *ray;
+    double minimum, maximum;
+    HitInfo3D *hit;
+    bool accepted, failed;
+} ShadowProbe;
+
+/* A local hit alone cannot establish visibility under nonuniform transforms.
+ * Rejecting it keeps the ordered closest-hit fallback available, including
+ * the shared-edge retry below. */
+static bool accept_shadow_triangle(const BVHCandidate *candidate, void *user) {
+    ShadowProbe *probe=user;
+    probe->accepted=runtime_scene_accel_3d_remap_hit(probe->scene,probe->instance,
+        probe->ray,candidate,probe->minimum,probe->maximum,probe->hit,&probe->failed);
+    return probe->accepted || probe->failed;
+}
+
 static RuntimeSceneAcceleration3DTraceStatus runtime_scene_accel_3d_trace_instance(
     const RuntimeScene3D* scene,
     const RuntimeSceneAcceleration3DInstanceBounds* instance,
@@ -838,7 +898,7 @@ static RuntimeSceneAcceleration3DTraceStatus runtime_scene_accel_3d_trace_instan
     double local_t_min = 0.0;
     double local_t_max = DBL_MAX;
     double world_t_tolerance = 0.0;
-    HitInfo3D local_hit = {0};
+    BVHCandidate local_hit = {0};
     RuntimeTriangleBVH3DTraceResult blas_result;
     bool identity_failure = false;
 
@@ -846,7 +906,7 @@ static RuntimeSceneAcceleration3DTraceStatus runtime_scene_accel_3d_trace_instan
         return RUNTIME_SCENE_ACCEL_3D_TRACE_UNREADY;
     }
     if (instance->kind == RUNTIME_SCENE_ACCEL_3D_INSTANCE_CURVE) {
-        gRuntimeSceneAcceleration3DTraceStats.curveBlasTraceCalls += 1u;
+        trace_counters()->curveBlasTraceCalls += 1u;
         if (!instance->curveInstance ||
             !RuntimeCurveAsset3D_HasReadyBLAS(&instance->curveInstance->asset)) {
             return RUNTIME_SCENE_ACCEL_3D_TRACE_UNREADY;
@@ -860,7 +920,7 @@ static RuntimeSceneAcceleration3DTraceStatus runtime_scene_accel_3d_trace_instan
                 out_hit)) {
             return RUNTIME_SCENE_ACCEL_3D_TRACE_MISS;
         }
-        gRuntimeSceneAcceleration3DTraceStats.curveBlasTraceHits += 1u;
+        trace_counters()->curveBlasTraceHits += 1u;
         return RUNTIME_SCENE_ACCEL_3D_TRACE_HIT;
     }
     if (!instance->meshAccelerated || !instance->localMesh) {
@@ -897,12 +957,20 @@ static RuntimeSceneAcceleration3DTraceStatus runtime_scene_accel_3d_trace_instan
      * the authoritative world-space interval is not an instance miss: the next
      * surface can still lie inside that interval (notably a solid's exit). */
     for (int retry=0;retry<8;++retry) {
-        gRuntimeSceneAcceleration3DTraceStats.blasTraceCalls += 1u;
-        blas_result = RuntimeTriangleBVH3D_TraceFirstHitStatus(instance->localMesh,
+        trace_counters()->blasTraceCalls += 1u;
+        ShadowProbe probe={scene,instance,world_ray,t_min,t_max,out_hit,false,false};
+        blas_result = RuntimeTriangleBVH3D_Candidate(instance->localMesh,
                                                                &local_ray,
                                                                local_t_min,
                                                                local_t_max,
-                                                               &local_hit);
+                                                               &local_hit,
+                                                               world_ray==visibility_ray ? accept_shadow_triangle : NULL,
+                                                               &probe);
+        if (probe.failed) {
+            trace_counters()->identityRemapFailures += 1u;
+            return RUNTIME_SCENE_ACCEL_3D_TRACE_ERROR;
+        }
+        if (probe.accepted) goto valid_mesh_hit;
         if (blas_result == RUNTIME_TRIANGLE_BVH_3D_TRACE_MISS)
             return RUNTIME_SCENE_ACCEL_3D_TRACE_MISS;
         if (blas_result == RUNTIME_TRIANGLE_BVH_3D_TRACE_OVERFLOW)
@@ -911,7 +979,7 @@ static RuntimeSceneAcceleration3DTraceStatus runtime_scene_accel_3d_trace_instan
                                                t_min,t_max,out_hit,&identity_failure))
             goto valid_mesh_hit;
         if (identity_failure) {
-            gRuntimeSceneAcceleration3DTraceStats.identityRemapFailures += 1u;
+            trace_counters()->identityRemapFailures += 1u;
             return RUNTIME_SCENE_ACCEL_3D_TRACE_ERROR;
         }
         /* A local shared-edge hit can choose a triangle that rejects the
@@ -937,8 +1005,23 @@ static RuntimeSceneAcceleration3DTraceStatus runtime_scene_accel_3d_trace_instan
     /* Preserve the flattened fallback if numerical remapping cannot progress. */
     return RUNTIME_SCENE_ACCEL_3D_TRACE_UNSUPPORTED;
 valid_mesh_hit:;
-    gRuntimeSceneAcceleration3DTraceStats.blasTraceHits += 1u;
+    trace_counters()->blasTraceHits += 1u;
     return RUNTIME_SCENE_ACCEL_3D_TRACE_HIT;
+}
+
+/* Preserve the route callback, parity checks and failure accounting. Scope
+ * the shortcut to this exact ray so nested traces still resolve closest hits. */
+
+
+bool RuntimeSceneAcceleration3D_Occluded(const RuntimeScene3D *scene, const Ray3D *ray,
+                                         double minimum, double limit) {
+    HitInfo3D unused;
+    const Ray3D *previous = visibility_ray;
+    visibility_ray = RuntimeRay3D_CurrentTraceRoute() == RUNTIME_RAY_3D_TRACE_ROUTE_TLAS_BLAS
+        ? ray : NULL;
+    bool hit = RuntimeRay3D_TraceSceneFirstHit(scene, ray, minimum, limit, &unused);
+    visibility_ray = previous;
+    return hit;
 }
 
 RuntimeSceneAcceleration3DTraceStatus RuntimeSceneAcceleration3D_TraceFirstHit(
@@ -956,10 +1039,10 @@ RuntimeSceneAcceleration3DTraceStatus RuntimeSceneAcceleration3D_TraceFirstHit(
     bool stack_overflow = false;
     HitInfo3D water_hit = {0};
 
-    gRuntimeSceneAcceleration3DTraceStats.traceCalls += 1u;
+    trace_counters()->traceCalls += 1u;
     if (out_hit) HitInfo3D_Reset(out_hit);
     if (!scene || !ray || !out_hit) {
-        gRuntimeSceneAcceleration3DTraceStats.traceUnready += 1u;
+        trace_counters()->traceUnready += 1u;
         runtime_scene_accel_3d_set_diag("TLAS trace unready: missing scene, ray, or output hit");
         return RUNTIME_SCENE_ACCEL_3D_TRACE_UNREADY;
     }
@@ -974,10 +1057,10 @@ RuntimeSceneAcceleration3DTraceStatus RuntimeSceneAcceleration3D_TraceFirstHit(
     if (!runtime_scene_accel_3d_scene_is_compatible(scene)) {
         if (found) {
             *out_hit = best_hit;
-            gRuntimeSceneAcceleration3DTraceStats.traceHits += 1u;
+            trace_counters()->traceHits += 1u;
             return RUNTIME_SCENE_ACCEL_3D_TRACE_HIT;
         }
-        gRuntimeSceneAcceleration3DTraceStats.traceUnready += 1u;
+        trace_counters()->traceUnready += 1u;
         runtime_scene_accel_3d_set_diag("TLAS trace unready: scene is not bound to prepared TLAS");
         return RUNTIME_SCENE_ACCEL_3D_TRACE_UNREADY;
     }
@@ -987,10 +1070,10 @@ RuntimeSceneAcceleration3DTraceStatus RuntimeSceneAcceleration3D_TraceFirstHit(
         !gRuntimeSceneAcceleration3DInstanceOrder) {
         if (found) {
             *out_hit = best_hit;
-            gRuntimeSceneAcceleration3DTraceStats.traceHits += 1u;
+            trace_counters()->traceHits += 1u;
             return RUNTIME_SCENE_ACCEL_3D_TRACE_HIT;
         }
-        gRuntimeSceneAcceleration3DTraceStats.traceUnready += 1u;
+        trace_counters()->traceUnready += 1u;
         runtime_scene_accel_3d_set_diag("TLAS trace unready: accelerator unavailable");
         return RUNTIME_SCENE_ACCEL_3D_TRACE_UNREADY;
     }
@@ -1004,7 +1087,7 @@ RuntimeSceneAcceleration3DTraceStatus RuntimeSceneAcceleration3D_TraceFirstHit(
             continue;
         }
         node = &gRuntimeSceneAcceleration3DTLASNodes[node_index];
-        gRuntimeSceneAcceleration3DTraceStats.tlasNodeTests += 1u;
+        trace_counters()->tlasNodeTests += 1u;
         if (!runtime_scene_accel_3d_intersect_aabb(ray,
                                                    node->min,
                                                    node->max,
@@ -1012,7 +1095,7 @@ RuntimeSceneAcceleration3DTraceStatus RuntimeSceneAcceleration3D_TraceFirstHit(
                                                    found ? fmin(t_max, best_hit.t + 1e-9) : t_max)) {
             continue;
         }
-        gRuntimeSceneAcceleration3DTraceStats.tlasNodeHits += 1u;
+        trace_counters()->tlasNodeHits += 1u;
         if (node->leaf) {
             for (int i = 0; i < node->instanceCount; ++i) {
                 int order_index = node->firstInstance + i;
@@ -1037,7 +1120,7 @@ RuntimeSceneAcceleration3DTraceStatus RuntimeSceneAcceleration3D_TraceFirstHit(
                                                            found ? fmin(t_max, best_hit.t + 1e-9) : t_max)) {
                     continue;
                 }
-                gRuntimeSceneAcceleration3DTraceStats.tlasInstanceTests += 1u;
+                trace_counters()->tlasInstanceTests += 1u;
                 status = runtime_scene_accel_3d_trace_instance(scene,
                                                                instance,
                                                                ray,
@@ -1045,6 +1128,13 @@ RuntimeSceneAcceleration3DTraceStatus RuntimeSceneAcceleration3D_TraceFirstHit(
                                                                found ? fmin(t_max, best_hit.t + 1e-9) : t_max,
                                                                &candidate);
                 if (status == RUNTIME_SCENE_ACCEL_3D_TRACE_HIT) {
+                    /* Accept only an authoritative world-space hit. Never
+                     * suppress an already observed accelerator failure. */
+                    if (ray == visibility_ray && !saw_error && !saw_unsupported && !stack_overflow) {
+                        *out_hit = candidate;
+                        trace_counters()->traceHits += 1u;
+                        return RUNTIME_SCENE_ACCEL_3D_TRACE_HIT;
+                    }
                     if (runtime_scene_accel_3d_hit_better(&candidate, &best_hit, found)) {
                         best_hit = candidate;
                         found = true;
@@ -1074,22 +1164,22 @@ RuntimeSceneAcceleration3DTraceStatus RuntimeSceneAcceleration3D_TraceFirstHit(
     }
 
     if (saw_error || stack_overflow) {
-        gRuntimeSceneAcceleration3DTraceStats.traceErrors += 1u;
+        trace_counters()->traceErrors += 1u;
         if (stack_overflow) {
             runtime_scene_accel_3d_set_diag("TLAS trace failed: traversal stack overflow");
         }
         return RUNTIME_SCENE_ACCEL_3D_TRACE_ERROR;
     }
     if (saw_unsupported) {
-        gRuntimeSceneAcceleration3DTraceStats.traceUnsupported += 1u;
+        trace_counters()->traceUnsupported += 1u;
         return RUNTIME_SCENE_ACCEL_3D_TRACE_UNSUPPORTED;
     }
     if (found) {
         *out_hit = best_hit;
-        gRuntimeSceneAcceleration3DTraceStats.traceHits += 1u;
+        trace_counters()->traceHits += 1u;
         return RUNTIME_SCENE_ACCEL_3D_TRACE_HIT;
     }
-    gRuntimeSceneAcceleration3DTraceStats.traceMisses += 1u;
+    trace_counters()->traceMisses += 1u;
     return RUNTIME_SCENE_ACCEL_3D_TRACE_MISS;
 }
 
@@ -1134,5 +1224,9 @@ void RuntimeSceneAcceleration3D_ResetTLASForTests(void) {
 }
 
 const char* RuntimeSceneAcceleration3D_LastDiagnostics(void) {
-    return gRuntimeSceneAcceleration3DLastDiagnostics;
+    static _Thread_local char snapshot[sizeof(gRuntimeSceneAcceleration3DLastDiagnostics)];
+    pthread_mutex_lock(&trace_diagnostic_mutex);
+    memcpy(snapshot,gRuntimeSceneAcceleration3DLastDiagnostics,sizeof(snapshot));
+    pthread_mutex_unlock(&trace_diagnostic_mutex);
+    return snapshot;
 }

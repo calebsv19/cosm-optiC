@@ -4,6 +4,10 @@
 #include "render/runtime_scene_accel_3d.h"
 #include "render/runtime_scene_curve_3d.h"
 
+/* Boolean query. No hit identity is exposed to the caller. */
+bool RuntimeSceneAcceleration3D_Occluded(const RuntimeScene3D *scene, const Ray3D *ray,
+                                         double minimum, double limit);
+
 typedef enum RuntimeSceneAcceleration3DInstanceKind {
     RUNTIME_SCENE_ACCEL_3D_INSTANCE_TRIANGLE = 0,
     RUNTIME_SCENE_ACCEL_3D_INSTANCE_CURVE = 1

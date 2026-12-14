@@ -16,8 +16,8 @@ void RuntimeSpectralSurfacePath_Write(FILE *f, const RuntimeSpectralPencil *p,
                                      const RuntimeSpectralReadout *out) {
     const RuntimeSpectralSurfacePathReadout *s = &out->surface_path;
     fprintf(f, "  \"spectral_execution\":{\"route\":\"local_headless_surface_path_v1\","
-        "\"static_frames\":1,\"progressive\":false,\"denoise\":false,\"output_component\":\"%s\"},\n",
-        component_names[p->surface_path.output_component]);
+        "\"film_threads\":%d,\"static_frames\":1,\"progressive\":false,\"denoise\":false,\"output_component\":\"%s\"},\n",
+        s->film_threads, component_names[p->surface_path.output_component]);
     fprintf(f, "  \"spectral_quality\":{\"profile\":\"surface_path_v1\",\"seed\":%d,"
         "\"exposure\":%.17g,\"display_transform\":\"%s\",\"wavelength_observer\":\"cie1931_sample_wavelength\","
         "\"pixel_sampling\":\"%s\",\"camera_sampler\":\"%s\",\"direct_mis\":true,\"surface_bounces\":%s,"
@@ -133,7 +133,13 @@ fail:
 static json_object *quality_json(const RuntimeSpectralPencil *profile) {
     const RuntimeSpectralSurfacePathConfig *p=&profile->surface_path;
     json_object *o=json_object_new_object();if(!o)return NULL;
-    S(o,"profile","surface_path_v1");I(o,"samples_per_pixel",p->samples);I(o,"max_surface_interactions",p->max_depth);
+    S(o,"profile","surface_path_v1");
+    if (p->sample_grid[0]) {
+        S(o,"sample_grid",p->sample_grid);
+        I(o,"maximum_samples_per_pixel",p->samples);
+        I(o,"minimum_samples_per_pixel",(p->samples+1)/2);
+    } else I(o,"samples_per_pixel",p->samples);
+    I(o,"max_surface_interactions",p->max_depth);
     I(o,"max_path_events",32);I(o,"seed",p->seed);N(o,"exposure",profile->exposure);
     S(o,"display_transform",profile->soft_display?"spectral_soft_v1":"legacy_clip");S(o,"pixel_sampler",p->camera_qmc?"owen_sobol_2d_v1":"jittered_v1");
     S(o,"volume_direction_sampling",p->volume_rectangle_mis?"rectangle_mis":p->volume_light_only?"light_only":p->volume_light_mis?"light_mis":"phase");
@@ -142,8 +148,8 @@ static json_object *quality_json(const RuntimeSpectralPencil *profile) {
     I(o,"maximum_camera_branches",spectral_path_max_branches(p));
     S(o,"camera_sampler",p->camera_qmc?"scrambled_path_v1":"hashed_v1");
     if (!RuntimeSpectralSurfacePath_AddCameraLensJSON(o, p)) goto fail;
-    S(o,"sample_error_model","within_pixel_iid_heuristic; use independent seeds for uncertainty");
-    S(o,"wavelength_sampler","shifted_source_cdf_v1");S(o,"observer","cie1931_sample_wavelength");
+    S(o,"sample_error_model",p->paired_sampling?"correlated_pairs; use independent seeds for uncertainty":"within_pixel_iid_heuristic; use independent seeds for uncertainty");
+    S(o,"wavelength_sampler",p->paired_sampling?"paired_observer_v1":p->observer_sampling?"observer_cdf_v1":"shifted_source_cdf_v1");S(o,"observer","cie1931_sample_wavelength");
     S(o,"component",component_names[p->output_component]);
     return o;
 fail:json_object_put(o);return NULL;
@@ -339,6 +345,7 @@ json_object *RuntimeSpectralSurfacePath_GlassReadoutJSON(const RuntimeSpectralPe
     I(o,"seed",c->caustic_seed);I(o,"continuum_bins",c->caustic_bands);
     N(o,"bulk_absorption_per_m",c->caustic_absorption);
     S(o,"photon_launch",c->caustic_guided?"glass_guided":"cosine");
+    if(c->area_continuation) S(o,"continuation","area_mis");
     S(o,"camera_fresnel",c->glass_split_camera_exit?"split_camera_exit":c->glass_split_bounded?"split_bounded":c->glass_split_first?"split_first":"roulette");
     S(o,"launch_power_measure",c->caustic_guided?"importance_weighted_estimate":"emitted_flux");
     S(o,"pass_policy","one cumulative photon map with deterministic launch prefix");
@@ -428,6 +435,7 @@ json_object *RuntimeSpectralSurfacePath_JSON(const RuntimeSpectralPencil *p,cons
       "direct:no_medium_no_prior_surface; surface_indirect:no_medium_prior_surface; volume:any_medium_scatter");
     ADD(o,"quality",quality_json(p));ADD(o,"sources",sources_json(p,scene,readout));
     if(readout) {
+        I(o,"film_threads",readout->surface_path.film_threads);
         ADD(o,"film_components_xyz",components_json(&readout->surface_path,glass,c->medium));
         ADD(o,"scattering_orders",orders_json(&readout->surface_path));
         ADD(o,"linear_components",export_json(p,&readout->surface_path));

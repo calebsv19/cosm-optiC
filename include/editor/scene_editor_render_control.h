@@ -11,6 +11,8 @@ typedef enum { EDITOR_GATHER_SCENE, EDITOR_GATHER_ADAPTIVE, EDITOR_GATHER_FIXED 
 typedef struct SceneEditorRenderOptions {int width,height,temporal_frames,frame,integrator;uint32_t sample_sequence;SceneEditorDeposition deposition;int spectral_photons;int spectral_exposure_stops;SceneEditorGather gather;int spectral_sampling;int spectral_max_passes;int spectral_camera_samples; SceneEditorShutter shutter;
     bool override_lens, lens_preview;
     RuntimeSpectralCameraLens lens;
+    int spectral_workers;
+    int spectral_wavelength; /* scene, source, observer, paired observer */
 } SceneEditorRenderOptions;
 /* The seed is written only at create. Older documents carry no preference. */
 bool SceneEditorWriteNewRenderPreset(json_object *root, const char *label);

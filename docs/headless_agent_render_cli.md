@@ -10,14 +10,17 @@ versioned request and exposure receipt. The [desktop and sealed worker workflow]
 For ordinary opaque spectral indirect lighting, see the [V3 surface path workflow](spectral_surface_path.md) and [backend contract](spectral_transport_backend.md). Native rendering, editor jobs and local headless v2 requests share the versioned quality default, scene policy and diagnostics. Explicit per-object spectra, native RGB adapters, mesh geometry and a homogeneous scattering medium are supported within the documented limits. The prism calibration and glass photon-map estimator remain separate routes.
 
 Disney V3 Spectral is available on the local headless route using a v2 request
-with a saved/default ordinary scene profile or explicit calibration spectra. Successful preflight returns
-`spectral_execution` with the effective film schedule and capabilities.
-The local film uses one serial pass for one frame. An ordinary V3
+with a saved/default ordinary scene profile or explicit calibration spectra. The completed render reports its execution settings in `spectral_execution`.
+The local film uses one pass for one frame. For an ordinary local surface-path render,
+set `"resources": {"max_workers": 4}` at the request root to trace eight-row bands
+in one process. The worker limit accepts integers from 1 through 64. The CPU
+budget and band count cap the pool size. The completed receipt reports the
+actual count in `spectral_execution.film_threads`. Omitting the budget retains
+serial rendering. An ordinary V3
 request can set `render.start_frame` to render an absolute authored frame
 address, including the camera's focus track at that time. The request may spell
 out `temporal_frames: 1`, `frame_count: 1`, `denoise_enabled: false` and
-`use_tiled_renderer: false`. Additional temporal passes, tiles, explicit worker
-scheduling, denoise and checkpoint/resume require a different route. Detached
+`use_tiled_renderer: false`. Additional temporal passes, tile scheduling, denoise and checkpoint/resume require a different route. Detached
 submission rejects spectral requests before creating a job. Worker protocol v1
 reserves optional capability bit 7 for spectral transport.
 

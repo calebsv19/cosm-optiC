@@ -245,6 +245,10 @@ typedef struct {
     double g, caustic_cell_m;
     double lens_focus_distance_m, lens_aperture_diameter_m;
     bool lens_focus_locked; /* Explicit one-render lens override. */
+    bool observer_sampling;
+    bool paired_sampling, area_continuation;
+    char sample_grid[257]; /* 16 x 16 independent pilot allocation, row major */
+    int film_worker_limit; /* per-job Desktop budget, zero preserves serial execution */
     bool camera_qmc; /* Explicit candidate; defaults remain hashed until qualified. */
     bool sample_audit_enabled;
     int sample_audit_x, sample_audit_y, sample_audit_limit;
@@ -284,6 +288,7 @@ typedef struct {
     double nee_sum, nee_sum2, nee_max, hit_sum, hit_sum2, hit_max;
 } RuntimeSpectralVolumeLightBucket;
 typedef struct {
+    int film_threads;
     RuntimeSpectralVolumeLightBucket volume_light[16];
     Vec3 film_nonscattered_indirect[5];
     unsigned long long surface_nee_after_multiple_scattering, surface_nee_pdf_mismatches;

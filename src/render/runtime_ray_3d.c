@@ -2,7 +2,7 @@
 
 #include "render/runtime_ray_3d.h"
 #include "render/runtime_scene_curve_3d.h"
-#include "render/runtime_triangle_bvh_3d.h"
+#include "render/runtime_triangle_bvh_internal_3d.h"
 
 #include <float.h>
 #include <math.h>
@@ -14,6 +14,7 @@ static const double kRuntimeRay3DMinimumOffsetEpsilon = 1e-9;
 static const RuntimeRay3DTraceRoute kRuntimeRay3DDefaultTraceRoute =
     RUNTIME_RAY_3D_TRACE_ROUTE_TLAS_BLAS;
 static RuntimeRay3DTraceContext gRuntimeRay3DDefaultTraceContext;
+static _Thread_local RuntimeRay3DTraceContext *worker_context;
 static bool gRuntimeRay3DDefaultTraceContextInitialized = false;
 
 static void runtime_ray_3d_counter_increment(uint64_t* counter) {
@@ -70,6 +71,7 @@ void RuntimeRay3DTraceContext_Init(RuntimeRay3DTraceContext* context) {
 }
 
 static RuntimeRay3DTraceContext* runtime_ray_3d_default_trace_context(void) {
+    if (worker_context) return worker_context;
     if (!gRuntimeRay3DDefaultTraceContextInitialized) {
         RuntimeRay3DTraceContext_Init(&gRuntimeRay3DDefaultTraceContext);
         gRuntimeRay3DDefaultTraceContextInitialized = true;
@@ -414,6 +416,19 @@ bool RuntimeRay3D_IntersectTriangle(const Ray3D* ray,
                                     FISICS_DIM(length) FISICS_UNIT(meter) double t_min,
                                     FISICS_DIM(length) FISICS_UNIT(meter) double t_max,
                                     HitInfo3D* out_hit) {
+    BVHCandidate candidate;
+    if (!out_hit || !RuntimeRay3D_TriangleCandidate(ray,triangle,triangle_index,t_min,t_max,&candidate))
+        return false;
+    RuntimeRay3D_ResolveCandidate(ray,triangle,&candidate,out_hit);
+    return true;
+}
+
+bool RuntimeRay3D_TriangleCandidate(const Ray3D* ray,
+                                    const RuntimeTriangle3D* triangle,
+                                    int triangle_index,
+                                    FISICS_DIM(length) FISICS_UNIT(meter) double t_min,
+                                    FISICS_DIM(length) FISICS_UNIT(meter) double t_max,
+                                    BVHCandidate* out_hit) {
     Vec3 edge1;
     Vec3 edge2;
     Vec3 pvec;
@@ -423,9 +438,7 @@ bool RuntimeRay3D_IntersectTriangle(const Ray3D* ray,
     double inv_det = 0.0;
     double bary_v = 0.0;
     double bary_w = 0.0;
-    double bary_u = 0.0;
     FISICS_DIM(length) FISICS_UNIT(meter) double t = 0.0;
-    HitInfo3D hit;
 
     if (!ray || !triangle || !out_hit) return false;
     if (vec3_length(ray->direction) <= 1e-9) return false;
@@ -465,6 +478,16 @@ bool RuntimeRay3D_IntersectTriangle(const Ray3D* ray,
         return false;
     }
 
+    *out_hit=(BVHCandidate){t,bary_v,bary_w,triangle_index,triangle->localTriangleIndex,
+        triangle->primitiveIndex,vec3_dot(runtime_ray_3d_triangle_normal(triangle),ray->direction)<0.0};
+    return true;
+}
+
+void RuntimeRay3D_ResolveCandidate(const Ray3D *ray,const RuntimeTriangle3D *triangle,
+                                  const BVHCandidate *candidate,HitInfo3D *out_hit) {
+    HitInfo3D hit;
+    int triangle_index=candidate->triangleIndex;
+    double t=candidate->t, bary_u, bary_v=candidate->bary_v, bary_w=candidate->bary_w;
     if (inclusive_triangle_edges) {
         bary_v = fmin(1.0, fmax(0.0, bary_v));
         bary_w = fmin(1.0 - bary_v, fmax(0.0, bary_w));
@@ -481,7 +504,7 @@ bool RuntimeRay3D_IntersectTriangle(const Ray3D* ray,
                                        &hit.geometricNormal,
                                        &hit.shadingNormal);
     hit.hasBoundaryOrientation = true;
-    hit.boundaryEntering = vec3_dot(runtime_ray_3d_triangle_normal(triangle),ray->direction) < 0.0;
+    hit.boundaryEntering = candidate->boundaryEntering;
     hit.normal = hit.shadingNormal;
     hit.constantShadingNormal = !triangle->hasVertexNormals;
     if(triangle->hasVertexNormals) {
@@ -559,7 +582,6 @@ bool RuntimeRay3D_IntersectTriangle(const Ray3D* ray,
         triangle->proceduralSolidMaterialRuntimeProgram;
 
     *out_hit = hit;
-    return true;
 }
 
 static void runtime_ray_3d_apply_source_ref(const RuntimeScene3D* scene, HitInfo3D* hit) {
@@ -608,6 +630,36 @@ void RuntimeRay3D_SetTraceRouteForTests(RuntimeRay3DTraceRoute route) {
 
 void RuntimeRay3D_ResetTraceRouteForTests(void) {
     RuntimeRay3D_SetTraceRoute(RuntimeRay3D_DefaultTraceRoute());
+}
+
+void RuntimeRay3D_InitWorkerContext(RuntimeRay3DTraceContext *context) {
+    *context = *runtime_ray_3d_default_trace_context();
+    RuntimeRay3DTraceContext_ResetRouteStats(context);
+}
+
+void RuntimeRay3D_BindWorkerContext(RuntimeRay3DTraceContext *context) {
+    worker_context = context;
+}
+
+void RuntimeRay3D_MergeWorkerContext(const RuntimeRay3DTraceContext *context) {
+    RuntimeRay3DRouteStats *total = &runtime_ray_3d_default_trace_context()->routeStats;
+    const RuntimeRay3DRouteStats *band = &context->routeStats;
+    total->traceCalls += band->traceCalls;
+    total->flattenedTraceCalls += band->flattenedTraceCalls;
+    total->tlasTraceCalls += band->tlasTraceCalls;
+    total->tlasTraceHits += band->tlasTraceHits;
+    total->tlasTraceMisses += band->tlasTraceMisses;
+    total->tlasTraceUnready += band->tlasTraceUnready;
+    total->tlasTraceUnsupported += band->tlasTraceUnsupported;
+    total->tlasTraceErrors += band->tlasTraceErrors;
+    total->accelerationFailureCalls += band->accelerationFailureCalls;
+    total->flattenedFallbackCalls += band->flattenedFallbackCalls;
+    total->parityCheckedRays += band->parityCheckedRays;
+    total->parityMismatches += band->parityMismatches;
+    if (band->accelerationFailureCalls)
+        memcpy(total->lastAccelerationFailureStatus,band->lastAccelerationFailureStatus,sizeof(total->lastAccelerationFailureStatus));
+    if (band->parityMismatches)
+        memcpy(total->lastParityMismatchReason,band->lastParityMismatchReason,sizeof(total->lastParityMismatchReason));
 }
 
 void RuntimeRay3D_ResetRouteStats(void) {

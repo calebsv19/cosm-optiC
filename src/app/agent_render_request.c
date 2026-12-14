@@ -203,7 +203,7 @@ bool ray_tracing_agent_render_request_load_file(const char *request_path,
         (spectral_schema && !agent_render_request_parse_spectral(root,request_dir, &request.spectral)) ||
         (!spectral_schema && json_object_object_get(root, "spectral"))) {
         RayTracingRequestSetDiag(out_diagnostics, out_diagnostics_size,
-            "spectral V3 requires a v2 local request, supported optical fields, one serial frame and one temporal pass with denoise off");
+            "spectral V3 requires a v2 local request, supported optical fields, one frame and one temporal pass with denoise off");
         json_object_put(root);
         return false;
     }
@@ -408,7 +408,7 @@ bool ray_tracing_agent_render_request_load_file(const char *request_path,
             request.has_resource_budget = true;
             request.resource_reserve_cpu_count = int_value;
         }
-    } else {
+    } else if (!spectral_schema) {
         if (RayTracingEnvGetInt("CODEWORK_RAY_TRACING_DEFAULT_CPU_PERCENT", &int_value)) {
             request.has_resource_budget = true;
             request.resource_cpu_percent = int_value;

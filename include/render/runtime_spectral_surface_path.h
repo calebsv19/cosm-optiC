@@ -5,6 +5,7 @@
 #include <stdio.h>
 
 typedef struct RuntimeSpectralSurfacePath RuntimeSpectralSurfacePath;
+void RuntimeSpectralSurfacePath_SetWorkerBudget(RuntimeSpectralSurfacePath *, int height, const RuntimeNative3DResourceBudget *);
 bool RuntimeSpectralSurfacePath_ConfigureOutput(RuntimeSpectralSurfacePath *,const char *,bool);
 /* Optional row-major consumer of the unexposed per-pixel transport mean. */
 typedef bool (*RuntimeSpectralPixelConsumer)(const RuntimeSpectralPathProbe *, void *);

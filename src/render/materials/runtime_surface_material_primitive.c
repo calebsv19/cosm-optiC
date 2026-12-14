@@ -7,8 +7,8 @@
 #include <string.h>
 
 static bool primitive(int index,RuntimeSceneBridgePrimitiveSeed* out,int* ordinal) {
-    static RuntimeSceneBridge3DPrimitiveSeedState seeds;
-    static unsigned long long cached_revision=~0ull;
+    static _Thread_local RuntimeSceneBridge3DPrimitiveSeedState seeds;
+    static _Thread_local unsigned long long cached_revision=~0ull;
     if(cached_revision!=RuntimeSurfaceMappingRevision()) {
         runtime_scene_bridge_get_last_3d_primitive_seed_state(&seeds);
         cached_revision=RuntimeSurfaceMappingRevision();

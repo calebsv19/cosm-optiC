@@ -7,7 +7,7 @@ bool agent_render_request_parse_spectral(json_object *root, const char *dir, Run
     json_object *inspection = json_object_object_get(root, "inspection");
     json_object *progress = json_object_object_get(root, "progress");
     if (!ONLY(root, "schema_version", "scene", "spectral", "render", "inspection", "progress", "output",
-              "run_id") ||
+              "run_id", "resources") ||
         !ONLY(json_object_object_get(root, "scene"), "runtime_scene_path", "camera_id") ||
         !ONLY(json_object_object_get(root, "output"), "root", "overwrite") ||
         (progress && !ONLY(progress, "summary_path", "progress_path")) ||
@@ -16,6 +16,16 @@ bool agent_render_request_parse_spectral(json_object *root, const char *dir, Run
               "use_tiled_renderer", "frame_count", "start_frame", "recorded_subframe"))
         return false;
 
+    json_object *budget = NULL;
+    if (json_object_object_get_ex(root,"resources",&budget)) {
+        int value;
+        if ((s && !json_object_object_get(s,"surface_path_v1")) ||
+            !ONLY(budget,"max_workers","cpu_percent","reserve_cpu_count") ||
+            !integer(budget,"max_workers",1,64,&value) ||
+            (json_object_object_get_ex(budget,"cpu_percent",NULL) && !integer(budget,"cpu_percent",0,100,&value)) ||
+            (json_object_object_get_ex(budget,"reserve_cpu_count",NULL) && !integer(budget,"reserve_cpu_count",0,64,&value)))
+            return false;
+    }
     /* The common RGB parser accepts partial vectors and coerces dimensions.
      * The calibration request requires finite camera coordinates and a bounded film. */
     /* Accept an explicit request for the same single, unfiltered pass as omission. */

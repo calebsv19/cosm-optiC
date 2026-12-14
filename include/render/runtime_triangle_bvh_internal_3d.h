@@ -26,6 +26,31 @@ typedef struct RuntimeTriangleBVH3DNode {
     int count;
 } RuntimeTriangleBVH3DNode;
 
+/* The node is private. Pad once after construction or legacy import, never
+ * on copies or on reloading a prepared cache. */
+static inline void bvh_pad_axis(double *lo, double *hi) {
+    double e=1e-9*fmax(1.0,fmax(fabs(*lo),fabs(*hi)));
+    *lo-=e;
+    *hi+=e;
+}
+static inline void bvh_pad_node(RuntimeTriangleBVH3DNode *n) {
+    bvh_pad_axis(&n->min.x,&n->max.x);
+    bvh_pad_axis(&n->min.y,&n->max.y);
+    bvh_pad_axis(&n->min.z,&n->max.z);
+}
+
+typedef struct {
+    double t, bary_v, bary_w;
+    int triangleIndex, localTriangleIndex, primitiveIndex;
+    bool boundaryEntering;
+} BVHCandidate;
+
+bool RuntimeRay3D_TriangleCandidate(const Ray3D *,const RuntimeTriangle3D *,int,double,double,BVHCandidate *);
+void RuntimeRay3D_ResolveCandidate(const Ray3D *,const RuntimeTriangle3D *,const BVHCandidate *,HitInfo3D *);
+typedef bool (*BVHAcceptHit)(const BVHCandidate *,void *);
+RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_Candidate(const RuntimeTriangleMesh3D *,
+    const Ray3D *,double,double,BVHCandidate *,BVHAcceptHit,void *);
+
 typedef struct RuntimeTriangleBVH3DBoundsF {
     float x;
     float y;

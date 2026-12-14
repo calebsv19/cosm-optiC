@@ -7,7 +7,7 @@
 
 #include "render/runtime_ray_3d.h"
 #include "render/runtime_scene_3d.h"
-#include "render/runtime_triangle_bvh_3d.h"
+#include "render/runtime_triangle_bvh_internal_3d.h"
 
 static int g_failures = 0;
 
@@ -524,7 +524,42 @@ static void test_bvh_opposing_boundaries_keep_distance_order(void) {
 
 #include "test_runtime_bvh_query_edges.h"
 
+static void test_prepared_cache(void) {
+    RuntimeScene3D scene;
+    RuntimeScene3D_Init(&scene);
+    assert_true("cache scene",build_test_scene(&scene));
+    RuntimeTriangleMesh3D *mesh=&scene.triangleMesh;
+    size_t bytes=(size_t)mesh->bvh->nodeCount*sizeof(*mesh->bvh->nodes);
+    void *copy=malloc(bytes);
+    FILE *file=tmpfile();
+    assert_true("cache fixtures",file && copy);
+    if(file && copy) {
+        memcpy(copy,mesh->bvh->nodes,bytes);
+        assert_true("cache write",RuntimeTriangleMesh3D_WriteBVHCachePayload(file,mesh));
+        rewind(file);
+        char diag[160];
+        assert_true("cache read",RuntimeTriangleMesh3D_ReadBVHCachePayload(file,mesh,mesh->triangleCount,diag,sizeof(diag)));
+        assert_true("cache padding applied once",!memcmp(copy,mesh->bvh->nodes,bytes));
+        /* Legacy payload has no prefix and stores the original bounds. */
+        rewind(file);
+        int header[]={mesh->bvh->nodeCount,mesh->bvh->indexCount,mesh->bvh->leafCount,
+                      mesh->bvh->maxDepth,mesh->bvh->maxLeafTriangleCount};
+        mesh->bvh->nodes[0].min.x=-1;
+        mesh->bvh->nodes[0].max.x=1;
+        fwrite(header,sizeof(header),1,file);
+        fwrite(mesh->bvh->nodes,bytes,1,file);
+        fwrite(mesh->bvh->indices,sizeof(int),mesh->triangleCount,file);
+        rewind(file);
+        assert_true("legacy cache",RuntimeTriangleMesh3D_ReadBVHCachePayload(file,mesh,mesh->triangleCount,diag,sizeof(diag)));
+        assert_true("legacy padding",mesh->bvh->nodes[0].min.x==-1-1e-9 && mesh->bvh->nodes[0].max.x==1+1e-9);
+    }
+    if(file)fclose(file);
+    free(copy);
+    RuntimeScene3D_Free(&scene);
+}
+
 int main(void) {
+    test_prepared_cache();
     RuntimeRay3D_SetTraceRouteForTests(RUNTIME_RAY_3D_TRACE_ROUTE_FLATTENED_BVH);
     test_bvh_matches_flat_trace();
     test_bvh_query_edges();

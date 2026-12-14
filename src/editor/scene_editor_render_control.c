@@ -84,6 +84,10 @@ bool SceneEditorRenderOptionsValid(const SceneEditorRenderOptions* o) {
             o->deposition || o->spectral_camera_samples || o->sample_sequence ||
             (uint64_t)o->width * o->height > 1048576) return false;
     }
+    if (o && (o->spectral_workers || o->spectral_wavelength) &&
+        (o->integrator!=RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL || o->deposition ||
+         o->shutter.mode!=EDITOR_SHUTTER_OFF || o->spectral_workers<0 || o->spectral_workers>64 ||
+         o->spectral_wavelength<0 || o->spectral_wavelength>3)) return false;
     return o && (!o->lens_preview ||
         (o->integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL &&
          !o->deposition && o->shutter.mode==EDITOR_SHUTTER_OFF &&
@@ -143,6 +147,7 @@ SceneEditorRenderOptions SceneEditorRenderOptionsGet(void) {
         selected.integrator = preset;
         selected.deposition = EDITOR_SPECTRAL_DIRECT;
         selected.gather = EDITOR_GATHER_SCENE;
+        selected.spectral_workers=selected.spectral_wavelength=0;
         selected.spectral_camera_samples=0;selected.spectral_photons=selected.spectral_exposure_stops=0;selected.spectral_sampling=selected.spectral_max_passes=0;
         if (preset != RAY_TRACING_3D_INTEGRATOR_DISNEY_V2) selected.temporal_frames = 1;
     }
@@ -162,6 +167,8 @@ static json_object* options_json(SceneEditorRenderOptions selected) {
             selected.deposition==EDITOR_SPECTRAL_SURFACE ? "surface" : "scene")))goto failure;
     if(selected.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL && !selected.deposition)
         if(!SceneEditorReceiptJsonAdd(o,"camera_samples_override",json_object_new_int(selected.spectral_camera_samples)))goto failure;
+    if (selected.spectral_workers && !SceneEditorReceiptJsonAdd(o,"film_worker_limit",json_object_new_int(selected.spectral_workers)))goto failure;
+    if (selected.spectral_wavelength && !SceneEditorReceiptJsonAdd(o,"wavelength_override",json_object_new_int(selected.spectral_wavelength)))goto failure;
     if (selected.deposition) {
         if(!SceneEditorReceiptJsonAdd(o,"sampling_override",json_object_new_int(selected.spectral_sampling)))goto failure;
         if(!SceneEditorReceiptJsonAdd(o,"max_passes_override",json_object_new_int(selected.spectral_max_passes)))goto failure;
@@ -307,10 +314,15 @@ static bool start_frame(const char* id,const SceneEditorRenderOptions* o,unsigne
        !RuntimeSpectralProfile_FromScene(document_authoring_root(),SceneEditorDocumentPath(),
            o->deposition==EDITOR_SPECTRAL_SURFACE,&profile))
         return refuse(message,size,"Invalid saved V3 spectral transport profile.");
-    if(o->spectral_camera_samples) {
+    if(o->spectral_camera_samples || o->spectral_workers || o->spectral_wavelength) {
         if(RuntimeSpectralTransport_Route(&profile)==RUNTIME_SPECTRAL_UNRESOLVED)RuntimeSpectralSurfacePath_Defaults(&profile);
-        if(!profile.surface_path.enabled)return refuse(message,size,"Camera sample override requires ordinary V3 surface transport.");
-        profile.surface_path.samples=o->spectral_camera_samples;
+        if(!profile.surface_path.enabled)return refuse(message,size,"Film override requires ordinary V3 surface transport.");
+        if(o->spectral_camera_samples)profile.surface_path.samples=o->spectral_camera_samples;
+        profile.surface_path.film_worker_limit=o->spectral_workers;
+        if(o->spectral_wavelength) {
+            profile.surface_path.observer_sampling=o->spectral_wavelength>=2;
+            profile.surface_path.paired_sampling=o->spectral_wavelength==3;
+        }
     }
     RuntimeSpectralCameraLens effective_lens = {0};
     const bool reports_lens = o->integrator == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL &&

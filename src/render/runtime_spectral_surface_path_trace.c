@@ -18,14 +18,14 @@ static double mis_weight(double a, double b) {
     return 1 / (1 + ratio * ratio);
 }
 
-static bool medium_interval(const RuntimeSpectralSurfacePathConfig *p, Ray3D ray,
+static bool box_interval(Vec3 lower,Vec3 upper,Ray3D ray,
                             double distance, double *lo, double *hi) {
     *lo = 0;
     *hi = distance;
     double origin[] = {ray.origin.x, ray.origin.y, ray.origin.z};
     double dir[] = {ray.direction.x, ray.direction.y, ray.direction.z};
-    double low[] = {p->medium_lo.x, p->medium_lo.y, p->medium_lo.z};
-    double high[] = {p->medium_hi.x, p->medium_hi.y, p->medium_hi.z};
+    double low[] = {lower.x, lower.y, lower.z};
+    double high[] = {upper.x, upper.y, upper.z};
     for (int i = 0; i < 3; ++i) {
         if (fabs(dir[i]) < 1e-15) {
             if (origin[i] < low[i] || origin[i] >= high[i]) return false;
@@ -44,7 +44,7 @@ static double transmission(const RuntimeSpectralSurfacePath *context, Ray3D ray,
     if (p->thermal_volume.id[0])
         return spectral_thermal_segment(context,ray,distance,0,false,INFINITY).transmittance;
     double a, b;
-    return p->medium && medium_interval(p, ray, distance, &a, &b)
+    return p->medium && box_interval(p->medium_lo,p->medium_hi, ray, distance, &a, &b)
         ? exp(-sigma_t * (b - a)) : 1;
 }
 
@@ -62,6 +62,9 @@ static bool source_visible(const RuntimeSpectralSurfacePath *context, Vec3 at, c
     Ray3D ray = RuntimeRay3D_Make(at, s->direction);
     double limit = isfinite(s->distance) ? s->distance - minimum
                                         : RUNTIME_RAY_3D_UNBOUNDED_SCENE_DISTANCE;
+    const RuntimeSpectralSurfacePathConfig *p=&context->profile->surface_path;
+    if (!p->trace_enabled && !p->ember.id[0] && !s->ember)
+        return !RuntimeSceneAcceleration3D_Occluded(scene,&ray,minimum,limit);
     bool hit=RuntimeRay3D_TraceSceneFirstHit(scene, &ray, minimum, limit, &obstruction);
     if (!s->ember && spectral_ember_intersection(context, ray, minimum) <
         (hit ? obstruction.t : limit)) {
@@ -189,6 +192,30 @@ static Vec3 primary_surface_view(int mode, const PathMaterial *m, const HitInfo3
     return vec3(value,value,value);
 }
 
+/* A sampled window direction is only a proposal. Follow the actual
+ * transport (including intervening glass) with the mixture density. */
+static bool sample_continuation(const RuntimeSpectralSurfacePath *context,
+    const PathMaterial *material,const HitInfo3D *hit,Vec3 position,Vec3 view,
+    double nm,double guide,PathRandom *rng,Vec3 *next,double *pdf,double *weight) {
+    if (!guide) return spectral_path_material_sample(material,hit,view,rng,next,pdf,weight);
+    double fcos,area_pdf;
+    if (spectral_path_random(rng)<guide) {
+        SourceSample sample=spectral_path_sample_source(context,position,nm,rng);
+        if (!sample.valid) return false;
+        *next=sample.direction;
+        area_pdf=sample.pdf;
+        fcos=spectral_path_material_eval(material,hit,view,*next,pdf);
+    } else {
+        if (!spectral_path_material_sample(material,hit,view,rng,next,pdf,weight)) return false;
+        Ray3D projected=RuntimeRay3D_Make(position,*next);
+        area_pdf=spectral_path_source_pdf(context,projected,spectral_path_source_intersection(context,projected));
+        fcos=(*pdf)*(*weight);
+    }
+    *pdf=(1-guide)*(*pdf)+guide*area_pdf;
+    *weight=*pdf>0 ? fcos/(*pdf) : 0;
+    return *pdf>0 && isfinite(*weight);
+}
+
 static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ray, double nm,
     RuntimeSpectralMeasure measure,PathContinuation state,double initial_beta,SplitBudget *budget,
     PathRandom *rng, RuntimeSpectralSurfacePathReadout *stats, RuntimeSpectralSurfacePathReadout *trace) {
@@ -216,7 +243,18 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
          * continuations so a nearby entry face remains in the ray interval. */
         bool near_boundary=delta_tail || context->glass_primitive>=0;
         double minimum=near_boundary ? boundary_epsilon(ray.origin) : 1e-7;
-        bool found=RuntimeRay3D_TraceSceneFirstHit(scene,&ray,minimum,RUNTIME_RAY_3D_UNBOUNDED_SCENE_DISTANCE,&hit);
+        SpectralPrimary *primary=event==0 ? rng->primary : NULL;
+        bool found;
+        if (primary && rng->reuse_primary) {
+            found=primary->found;
+            if (found) hit=primary->hit;
+        } else {
+            found=RuntimeRay3D_TraceSceneFirstHit(scene,&ray,minimum,RUNTIME_RAY_3D_UNBOUNDED_SCENE_DISTANCE,&hit);
+            if (primary) {
+                primary->found=found;
+                if (found) primary->hit=hit;
+            }
+        }
         double source_t=spectral_path_source_intersection(context,ray);
         double distance=found ? hit.t : INFINITY;
         double ember_t=spectral_ember_intersection(context,ray,minimum);
@@ -245,7 +283,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
         }
         if (!skip_medium && !inside_glass && p->medium && sigma_t>0) {
             double a,b;
-            if (medium_interval(p,ray,distance,&a,&b)) {
+            if (box_interval(p->medium_lo,p->medium_hi,ray,distance,&a,&b)) {
                 if (sigma_s==0) {
                     double before=beta,tr=exp(-sigma_a*(b-a));
                     beta*=tr;
@@ -566,6 +604,16 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             position=vec3_add(hit.position,vec3_scale(normal,epsilon));
             /* A surface vertex retains its area/sky/native light proposal even
              * after earlier fog collisions. Its BSDF-hit MIS uses that same PDF. */
+            /* Choose before light sampling, independent of shadow visibility. */
+            double guide=0;
+            if (p->area_continuation && event==0 && depth+1<p->max_depth &&
+                vec3_dot(p->normal,vec3_sub(position,p->origin))>1e-7) {
+                Vec3 delta=vec3_sub(p->origin,position);
+                double a,b;
+                if (box_interval(context->guide_lo,context->guide_hi,
+                        RuntimeRay3D_Make(position,vec3_normalize(delta)),vec3_length(delta),&a,&b))
+                    guide=.25;
+            }
             SourceSample light=spectral_path_sample_source(context,position,nm,rng);
             const char *blocked=NULL;
             bool visible=source_visible(context,position,&light,epsilon,&blocked);
@@ -596,6 +644,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
                 spectral_surface_pdf_audit(context,stats,position,&light,volume_events);
                 double pdf=0,fcos=spectral_path_material_eval(&material,&hit,view,light.direction,&pdf);
                 double tr=transmission(context,RuntimeRay3D_Make(position,light.direction),light.distance,sigma_t);
+                if (guide) pdf=(1-guide)*pdf+guide*light.pdf;
                 double weight=depth+1==p->max_depth || light.delta ? 1 : mis_weight(light.pdf,pdf);
                 double radiance=1;
                 if (context->area_spectrum)
@@ -632,7 +681,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             after_diffuse=true;
             last_nondelta_volume=false;
             Vec3 next;double pdf,weight;
-            if(!spectral_path_material_sample(&material,&hit,view,rng,&next,&pdf,&weight)) {
+            if(!sample_continuation(context,&material,&hit,position,view,nm,guide,rng,&next,&pdf,&weight)) {
                 ++stats->absorbed;++stats->bsdf_rejected;
                 spectral_path_event(trace,"terminated",id,"bsdf_rejected",hit.position,ray.direction,nm,beta,0,depth,volume_events);
                 return signal;

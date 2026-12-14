@@ -433,6 +433,7 @@ static int runtime_triangle_bvh_build_node(RuntimeTriangleBVH3D* bvh,
 
     bvh->nodes[node_index].min = bounds_min;
     bvh->nodes[node_index].max = bounds_max;
+    bvh_pad_node(&bvh->nodes[node_index]);
     bvh->nodes[node_index].start = start;
     bvh->nodes[node_index].count = count;
 

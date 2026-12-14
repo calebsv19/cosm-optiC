@@ -101,6 +101,17 @@ def qualify(root, cli, *, package_config=None):
     for i,x in enumerate(pure['film_components_xyz']['total']):
         expected = sum(f[k][i] for k in ('direct','surface_indirect','volume')) + g['camera_replaced_source_xyz'][i]
         assert math.isclose(x, expected, rel_tol=2e-10, abs_tol=1e-10)
+    # A window proposal changes the path distribution, never emitter energy.
+    guided = run('window_continuation', lambda _,p: p.update(
+        caustics={'passes':0, 'continuation':'area_mis'}))
+    assert guided['smooth_glass']['continuation']=='area_mis'
+    assert not guided['photon_maps_used']
+    for key in ('direct','total'):
+        control=pure['film_components_xyz'][key][1]
+        assert abs(guided['film_components_xyz'][key][1]/control-1)<.05
+    run('invalid_mapped_guide', lambda _,p: p.update(
+        caustics={'passes':1, 'continuation':'area_mis'}),valid=False)
+    print('PASS glass window continuation MIS energy and map exclusion')
     black = run('black_receiver', lambda _,p: p['materials'][0].update(reflectance=[[380,0],[780,0]]))
     assert black['smooth_glass']['map_key'] == g['map_key']
     assert black['film_components_xyz']['caustic_bounce'][1] < .1*f['caustic_bounce'][1]

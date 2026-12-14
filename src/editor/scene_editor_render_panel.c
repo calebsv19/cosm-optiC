@@ -26,6 +26,7 @@ static RuntimeSpectralCameraLens last_thin_lens = {5, .030};
 static SDL_Rect lens_tab, lens_back, lens_mode, lens_default, lens_apply, lens_pick, lens_preview;
 static int field=-1;
 static SceneEditorRenderOptions draft_options={.width=320,.height=200,.temporal_frames=1};
+static SDL_Rect worker_limit,wavelength_mode;
 static SDL_Rect toggle,panel,fields[PANEL_FIELD_COUNT],shutter_mode,shutter_alignment,shutter_save,shutter_rigid,mode,deposition,photons,exposure,gather,sampling,start,cancel,results_button,close_button;
 static char panel_job_id[64];
 static char input[48],rows[PANEL_FIELD_COUNT][96],status[512],feedback[256],result_summary[128];
@@ -62,6 +63,8 @@ bool SceneEditorRenderPanelControl(const char* name,SDL_Rect* out) {
     else if (!strcmp(name,"lens_mode")) *out=lens_mode;
     else if (!strcmp(name,"lens_use_default")) *out=lens_default;
     else if (!strcmp(name,"lens_apply")) *out=lens_apply;
+    else if (!strcmp(name,"workers")) *out=worker_limit;
+    else if (!strcmp(name,"wavelength")) *out=wavelength_mode;
     else if (!strcmp(name,"shutter_mode")) *out=shutter_mode;
     else if (!strcmp(name,"shutter_alignment")) *out=shutter_alignment;
     else if (!strcmp(name,"shutter_save")) *out=shutter_save;
@@ -83,6 +86,7 @@ static bool time_input(SequenceTime *result) {
 
 static void shutter_for_v3(void) {
     draft_options.integrator=RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL;
+    draft_options.spectral_workers=draft_options.spectral_wavelength=0;
     draft_options.deposition=EDITOR_SPECTRAL_SCENE;
     draft_options.gather=EDITOR_GATHER_SCENE;
     draft_options.temporal_frames=1;
@@ -247,6 +251,17 @@ bool SceneEditorRenderPanelEvent(SDL_Event* e) {
             return true;
         }
         for(int i=0;i<PANEL_FIELD_COUNT;++i) if(hit(fields[i],x,y)) {field=i;input[0]=0;do{scene_editor_shared_field_begin(input,sizeof(input),0);SDL_StartTextInput();}while(0);return true;}
+        if (hit(worker_limit,x,y)) {
+            SceneEditorRenderPanelReleaseFocus();
+            int n=draft_options.spectral_workers;
+            draft_options.spectral_workers=n==0?2:n==2?4:n==4?8:0;
+            return true;
+        }
+        if (hit(wavelength_mode,x,y)) {
+            SceneEditorRenderPanelReleaseFocus();
+            draft_options.spectral_wavelength=(draft_options.spectral_wavelength+1)%4;
+            return true;
+        }
         if (hit(shutter_mode,x,y)) {
             SceneEditorRenderPanelReleaseFocus();
             draft_options.shutter.mode=(SceneEditorShutterMode)((draft_options.shutter.mode+1)%3);
@@ -268,10 +283,11 @@ bool SceneEditorRenderPanelEvent(SDL_Event* e) {
                 snprintf(feedback,sizeof(feedback),"Shutter defaults updated. Save scene to persist.");
             return true;
         }
-        if(hit(mode,x,y)) {SceneEditorRenderPanelReleaseFocus();draft_options.override_lens=false;draft_options.shutter.mode=EDITOR_SHUTTER_OFF;draft_options.shutter.reconstruct=false;draft_options.integrator=draft_options.integrator==0?RAY_TRACING_3D_INTEGRATOR_DISNEY_V2:
+        if(hit(mode,x,y)) {SceneEditorRenderPanelReleaseFocus();draft_options.spectral_workers=draft_options.spectral_wavelength=0;draft_options.override_lens=false;draft_options.shutter.mode=EDITOR_SHUTTER_OFF;draft_options.shutter.reconstruct=false;draft_options.integrator=draft_options.integrator==0?RAY_TRACING_3D_INTEGRATOR_DISNEY_V2:
             draft_options.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V2?RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL:0;
             draft_options.spectral_camera_samples=0;draft_options.spectral_photons=draft_options.spectral_exposure_stops=0;draft_options.spectral_sampling=draft_options.spectral_max_passes=0;draft_options.deposition=EDITOR_SPECTRAL_DIRECT;draft_options.gather=EDITOR_GATHER_SCENE;if(draft_options.integrator!=RAY_TRACING_3D_INTEGRATOR_DISNEY_V2) draft_options.temporal_frames=1;return true;}
         if(hit(deposition,x,y)) {SceneEditorRenderPanelReleaseFocus();draft_options.override_lens=false;draft_options.deposition=(draft_options.deposition+1)%3;
+            draft_options.spectral_workers=draft_options.spectral_wavelength=draft_options.spectral_camera_samples=0;
             if(!draft_options.deposition) {draft_options.spectral_camera_samples=0;draft_options.spectral_photons=draft_options.spectral_exposure_stops=0;draft_options.spectral_sampling=draft_options.spectral_max_passes=0;draft_options.gather=EDITOR_GATHER_SCENE;}
             return true;}
         if(hit(sampling,x,y)) {draft_options.spectral_sampling=(draft_options.spectral_sampling+1)%3;return true;}
@@ -336,6 +352,15 @@ static void draw_render_settings(SDL_Renderer *r, bool shutter, bool held,
         SceneEditorSharedUiPanelButton(r, 6, 426, lens_tab, "Lens >", false, editable);
     }
     if (!shutter && draft_options.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL) {
+        if (!draft_options.deposition) {
+            worker_limit=(SDL_Rect){panel.x+8,panel.y+136,170,28};
+            wavelength_mode=(SDL_Rect){panel.x+184,panel.y+136,166,28};
+            char workers[32];
+            snprintf(workers,sizeof(workers),"Worker cap %d",draft_options.spectral_workers?draft_options.spectral_workers:1);
+            const char *choices[]={"Spectrum Scene","Spectrum Source","Spectrum Observer","Spectrum Paired"};
+            SceneEditorSharedUiPanelButton(r,6,429,worker_limit,workers,false,editable);
+            SceneEditorSharedUiPanelButton(r,6,430,wavelength_mode,choices[draft_options.spectral_wavelength],false,editable);
+        }
         deposition=(SDL_Rect){panel.x+184,panel.y+40,166,28};
         const char *modes[]={"Scene transport","Surface photons","Surface + volume"};
         SceneEditorSharedUiPanelButton(r,6,385,deposition,modes[draft_options.deposition],false,!SceneEditorRenderActive());
@@ -390,7 +415,7 @@ static void draw_render_settings(SDL_Renderer *r, bool shutter, bool held,
 void SceneEditorRenderPanelDraw(SDL_Renderer* r) {
     memset(fields,0,sizeof(fields));
     lens_pick=lens_preview=lens_tab=lens_back=lens_mode=lens_default=lens_apply=(SDL_Rect){0};
-    shutter_mode=shutter_alignment=shutter_save=shutter_rigid=sampling=gather=exposure=photons=deposition=mode=start=cancel=results_button=close_button=toggle=panel=(SDL_Rect){0};SceneEditorPaneLayout layout;
+    worker_limit=wavelength_mode=shutter_mode=shutter_alignment=shutter_save=shutter_rigid=sampling=gather=exposure=photons=deposition=mode=start=cancel=results_button=close_button=toggle=panel=(SDL_Rect){0};SceneEditorPaneLayout layout;
     if (!r || !SceneEditorGetPaneLayout(&layout)) return;
     const bool render_workspace = SceneEditorWorkspaceProfileGet() == SCENE_WORKSPACE_RENDER;
     SceneEditorPreviewPanelDraw(r, render_workspace ? layout.viewport_rect : (SDL_Rect){0});
@@ -400,7 +425,8 @@ void SceneEditorRenderPanelDraw(SDL_Renderer* r) {
     toggle=(SDL_Rect){layout.viewport_rect.x+8,layout.viewport_rect.y+8,132,28};SceneEditorSharedUiPanelButton(r,6,128,toggle,"Render frame",open && !SceneEditorPreviewPanelOpen(),true);if(!open || (render_workspace && SceneEditorPreviewPanelOpen())) return;
     bool shutter=draft_options.shutter.mode!=EDITOR_SHUTTER_OFF;
     bool held=draft_options.shutter.mode==EDITOR_SHUTTER_HELD_WORLD;
-    int extra=shutter || draft_options.deposition ? 64 : 0;
+    int extra=shutter || draft_options.deposition ? 64 :
+        draft_options.integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL ? 32 : 0;
     RuntimeSpectralCameraLens lens;
     const bool lens_available = lens_settings(&lens);
     if (lens_open && !lens_available) {

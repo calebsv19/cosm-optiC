@@ -2,6 +2,7 @@
 #include "tools/ray_tracing_headless_spectral_map.h"
 #include "tools/ray_tracing_render_headless_internal.h"
 #include "render/runtime_spectral_transport.h"
+#include "render/runtime_spectral_surface_path.h"
 #include <time.h>
 
 bool RayTracingHeadlessSpectral_IsOrdinary(const RayTracingAgentRenderRequest *request) {
@@ -38,6 +39,9 @@ bool RayTracingHeadlessSpectral_RenderNative(const RayTracingAgentRenderRequest 
     NativeProgress context={.request=request};clock_gettime(CLOCK_MONOTONIC,&context.start);
     bool ok;
     if(RuntimeSpectralTransport_IsSurfacePath(&frame)) {
+        RuntimeNative3DResourceBudget budget;
+        RuntimeSpectralSurfacePath_SetWorkerBudget(frame.spectralFrame->surface_path, frame.height,
+            ray_tracing_headless_request_resource_budget(request, &budget));
         ok=RuntimeSpectralTransport_Render(&frame,pixels,NULL,progress,&context,NULL);
         *out=frame.spectralFrame->readout;
         snprintf(diag,size,"%s",frame.spectralFrame->diagnostic);

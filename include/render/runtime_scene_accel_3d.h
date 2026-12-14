@@ -116,6 +116,9 @@ static inline int RuntimeSceneAcceleration3D_FirstHitCallback(
     FISICS_DIM(length) FISICS_UNIT(meter) double t_max, HitInfo3D* out_hit) {
     return (int)RuntimeSceneAcceleration3D_TraceFirstHit(scene, ray, t_min, t_max, out_hit);
 }
+/* Divert traversal counters into one worker's private band until unbound. */
+void RuntimeSceneAcceleration3D_BindThreadStats(RuntimeSceneAcceleration3DTraceStats *);
+void RuntimeSceneAcceleration3D_MergeThreadStats(const RuntimeSceneAcceleration3DTraceStats *);
 void RuntimeSceneAcceleration3D_ResetTraceStats(void);
 void RuntimeSceneAcceleration3D_SnapshotTraceStats(
     RuntimeSceneAcceleration3DTraceStats* out_stats);

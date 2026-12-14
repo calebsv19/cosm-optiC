@@ -543,10 +543,39 @@ Unknown profile names and malformed settings fail validation.
 | Medium sampler | `analog` | `surface_path_v1.medium_sampling: "split_first"` is experimental; see [bounded estimators](spectral_estimator.md) |
 | Continuation roulette | `throughput` | `fog_survival` is experimental; see [qualification](spectral_estimator.md#november-13-continuation-roulette-after-fog-scattering) |
 | Repeated-volume direction/light proposal | `phase` | `surface_path_v1.volume_direction_sampling`: `light_mis` is experimental and `light_only` is its angular-light-only ablation, and `rectangle_mis` tests a tighter solid-angle proposal; see [qualification](spectral_estimator.md#november-13-repeated-scatter-angular-light-and-direction-mis) |
+| Wavelength sampler | `shifted_source_cdf_v1` | `surface_path_v1.wavelength_sampler` also accepts `observer_cdf_v1` and `paired_observer_v1` |
 | Seed | 19 | `surface_path_v1.seed`: 0–2147483647 |
 | Exposure | 1 | `spectral.exposure`: positive finite value |
 | Display | `spectral_soft_v1` | `spectral.display_transform: "legacy_clip"` |
 | Displayed component | `total` | `direct`, `surface_indirect`, `volume` |
+
+The optional `observer_cdf_v1` camera sampler weights the source proposal by
+0.05 + X + Y + Z from the CIE observer, retaining discrete spectral lines and
+subdividing continuum intervals to at most 5 nm. Transport still evaluates the
+original spectrum and divides by the new sampling density or line mass.
+The receipt records the selection in `spectral_transport.quality.wavelength_sampler`.
+Use independent seeds to assess noise, especially for small bright reflections.
+Changing samplers changes the sampled wavelengths and the resulting pixels.
+
+The optional `paired_observer_v1` sampler shares camera and transport random
+numbers across two separated observer wavelength strata. Each wavelength
+still traces its own path with its own density. An odd sample count leaves one
+unpaired path. This trades independent spatial samples for less color noise
+when the paths remain similar. Compare luminance and color across independent
+seeds. Per-pixel error estimates ignore pair correlation.
+
+In the Desktop Render workspace, choose Disney V3 Spectral and Scene transport.
+With shutter off, Worker cap cycles through 1 (default), 2, 4 and 8. Spectrum
+cycles through Scene (saved choice), Source, Observer and Paired. These are
+job overrides for ordinary surface transport. Check `film_threads` and
+`quality.wavelength_sampler` in the completed transport report for the
+resolved settings. The available CPU budget and film height can limit workers.
+
+For ordinary local headless frames, `resources.max_workers` opts into parallel
+bands. Pixel samples depend on coordinates and seed. The coordinator commits
+bands in scanline order. Film-wide floating-point diagnostic sums may differ
+from serial accumulation due to grouping. See the [CLI guide](headless_agent_render_cli.md).
+
 
 Russian roulette starts after the fourth path event with survival compensation.
 A hard limit of 32 surface/volume events also applies. Finite depth and sample
@@ -903,3 +932,50 @@ and a surface-light PDF consistency ledger; see
 These observational subsets do not change the beauty-film component schema or
 require a scene opt-in. Experimental volume light proposals apply at volume
 vertices, never at later surface vertices merely because the path contains fog.
+
+### Progressive local camera passes
+
+For a static scene directory containing `scene.json`, `request.json` and its
+resources, use Python with NumPy and a fresh output directory.
+
+```sh
+python3 tools/spectral_progressive.py --cli "$CLI" --base "$SCENE" \
+  --output "$NEW_OUTPUT" --passes 8 --spp 8 --seconds 120 --adaptive
+```
+
+This tool reads the saved V3 surface profile. The request must reference
+`scene.json` directly without a spectral override. Use a plain camera film
+without probes, tracing or sample audits. Smooth glass requires zero photon
+passes. The runner writes unexposed float64 `XYZ.npy` after each complete
+production pass and records seed and pass counts in `progress.json`. The time
+limit bounds render subprocesses. Setup, writing results and termination can
+add overhead. A timed-out pass contributes nothing. If no production pass
+completes, increase the budget or reduce samples per pass.
+
+Without `--adaptive`, each pass uses the requested samples throughout the film.
+With it, two independent pilots of up to four samples each measure disagreement
+in XYZ. Their pixels never contribute to the production estimate. The frozen
+`surface_path_v1.sample_grid` string has 256 binary digits in row-major order.
+Each of the 16 by 16 cells uses either the requested count (`1`) or half rounded
+up (`0`). The upper half by mean squared disagreement, including ties, gets
+full sampling. The maximum still governs work admission. All production passes
+use the same allocation and are averaged equally. Pilot overhead can exceed
+savings on short runs. Rare paths can be missed by both pilots.
+
+### Glass and indirect lighting
+
+For a single rectangular area emitter, smooth glass, vacuum and zero photon
+passes, `caustics.continuation` optionally accepts `area_mis` in place of
+`bsdf`. At an opaque camera hit whose segment to the window center crosses the glass
+bounds, the sampler chooses a direction
+toward the rectangle with probability 0.25 and the ordinary material proposal
+otherwise. Both techniques use their joint probability density, including
+the competing density for direct lighting. An intervening dielectric still
+refracts or reflects the path, and an opaque blocker still blocks it.
+This experimental option can reduce noise in window-lit shadows while
+increasing variance where the source is a poor directional guide.
+
+A hollow globe may consume four surface interactions on the way to the
+background alone. Compare depth limits on the raw film before tuning opacity.
+For a constant-index reference use `"glass":"constant","ior":1.5168` on the
+smooth glass material. The default dispersive glass uses Schott N-BK7.

@@ -211,6 +211,10 @@ void RuntimeRay3D_SetSceneAccelerationTraceFirstHit(
 void RuntimeRay3D_SetTraceRoute(RuntimeRay3DTraceRoute route);
 void RuntimeRay3D_SetTraceRouteForTests(RuntimeRay3DTraceRoute route);
 void RuntimeRay3D_ResetTraceRouteForTests(void);
+/* A worker inherits the prepared traversal route and owns its diagnostics. */
+void RuntimeRay3D_InitWorkerContext(RuntimeRay3DTraceContext *);
+void RuntimeRay3D_BindWorkerContext(RuntimeRay3DTraceContext *);
+void RuntimeRay3D_MergeWorkerContext(const RuntimeRay3DTraceContext *);
 void RuntimeRay3D_ResetRouteStats(void);
 void RuntimeRay3D_SnapshotRouteStats(RuntimeRay3DRouteStats* out_stats);
 

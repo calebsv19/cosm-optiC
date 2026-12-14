@@ -113,11 +113,13 @@ void RuntimeSpectralSurfacePath_Defaults(RuntimeSpectralPencil *p) {
     p->exposure=1;p->soft_display=true;
 }
 
-static double default_caustic_radius(const RuntimeScene3D *scene,int glass) {
+static double glass_bounds(const RuntimeScene3D *scene,int glass,Vec3 *lo,Vec3 *hi) {
     RuntimeSceneAcceleration3DInstanceBounds *bounds=NULL;
     int count=0;double radius=0;
     if (!RuntimeSceneAcceleration3D_CaptureInstanceBounds(scene,&bounds,&count,NULL)) return 0;
     for (int i=0;i<count;++i) if (bounds[i].primitiveIndex==glass) {
+        if (lo) *lo=bounds[i].min;
+        if (hi) *hi=bounds[i].max;
         Vec3 extents=vec3_sub(bounds[i].max,bounds[i].min);
         radius=.03*fmax(extents.x,fmax(extents.y,extents.z));
         break;
@@ -135,7 +137,7 @@ static bool setup_caustics(RuntimeSpectralSurfacePath *state,char *diag,size_t s
     if (!map) {snprintf(diag,size,"surface_path_v1: cannot allocate caustic profile");return false;}
     *map=*profile;
     if (!(map->receiver_radius_m>0))
-        map->receiver_radius_m=default_caustic_radius(state->scene,state->glass_primitive);
+        map->receiver_radius_m=glass_bounds(state->scene,state->glass_primitive,NULL,NULL);
     if (!(map->receiver_radius_m>0)) {
         snprintf(diag,size,"surface_path_v1: cannot resolve caustic radius from glass bounds");return false;
     }
@@ -216,6 +218,12 @@ static bool build_caustics(RuntimeSpectralSurfacePath *state,RuntimeSpectralRead
     return true;
 }
 
+static double observer_importance(double nm) {
+    Vec3 xyz=RuntimeSpectral_CIE1931(nm);
+    /* A positive floor keeps support even at the edges of the visible band. */
+    return 0.05 + xyz.x + xyz.y + xyz.z;
+}
+
 RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpectralPencil *profile,
     const RuntimeScene3D *scene,int width,int height,char *diag,size_t size) {
     const RuntimeSpectralSurfacePathConfig *p=&profile->surface_path;
@@ -238,6 +246,10 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
     if(!state) {snprintf(diag,size,"surface_path_v1: cannot allocate frame transport");return NULL;}
     state->profile=profile;state->scene=scene;
     if(!supported(profile,scene,state->mapping,&state->glass_primitive,diag,size)) {free(state);return NULL;}
+    if (p->area_continuation && !(glass_bounds(scene,state->glass_primitive,&state->guide_lo,&state->guide_hi)>0)) {
+        snprintf(diag,size,"surface_path_v1: missing glass bounds for window guidance");
+        free(state);return NULL;
+    }
     if(!spectral_path_prepare_sources(state,diag,size)) {RuntimeSpectralSurfacePath_Free(state);return NULL;}
     const RuntimeSpectralThermalVolume *grid = &p->thermal_volume;
     state->thermal_cells = grid->cells;
@@ -272,8 +284,20 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
         state->spectrum = RuntimeSpectral_Prepare(p->knots, p->knot_count, p->lines, p->line_count);
     }
     if(!state->spectrum) {snprintf(diag,size,"surface_path_v1: invalid spectrum or unrepresentable CDF mass");RuntimeSpectralSurfacePath_Free(state);return NULL;}
+    if (p->observer_sampling) {
+        state->camera_proposal=RuntimeSpectral_Reweight(state->spectrum,observer_importance);
+        if (!state->camera_proposal) {
+            snprintf(diag,size,"surface_path_v1: invalid observer proposal");
+            RuntimeSpectralSurfacePath_Free(state);
+            return NULL;
+        }
+    }
     if (!setup_caustics(state,diag,size)) {RuntimeSpectralSurfacePath_Free(state);return NULL;}
     for(int i=380;i<780;++i)state->native_normalization+=RuntimeSpectral_CIE1931(i+.5).y;
+    if (p->film_worker_limit>0) {
+        RuntimeNative3DResourceBudget budget={.maxWorkerThreads=p->film_worker_limit};
+        RuntimeSpectralSurfacePath_SetWorkerBudget(state,height,&budget);
+    }
     return state;
 }
 void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *state,
@@ -313,6 +337,7 @@ void RuntimeSpectralSurfacePath_Free(RuntimeSpectralSurfacePath *state) {
             RuntimeSpectralVolume_Free(state->photon_profile->active_volume);
         free(state->photon_profile);
         free(state->owned_thermal_cells);
+        RuntimeSpectral_Free(state->camera_proposal);
         RuntimeSpectral_Free(state->area_spectrum);RuntimeSpectral_Free(state->spectrum);free(state);
     }
 }
@@ -332,19 +357,37 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
     }
     if (!build_caustics(state,out,diag,size)) return false;
     bool previous=RuntimeRay3D_SetInclusiveTriangleEdges(true),ok=true;
-    double total=RuntimeSpectral_TotalWatts(state->spectrum);
+    const RuntimeSpectralProfile *proposal=state->camera_proposal ? state->camera_proposal : state->spectrum;
+    double total=RuntimeSpectral_TotalWatts(proposal);
+    /* A paired stream has identical pixel and lens draws. Cache unshaded
+     * geometry only. Limit scratch per concurrent band and fall back on OOM. */
+    int pairs=p->paired_sampling ? p->samples/2 : 0;
+    if (pairs>128) pairs=128;
+    SpectralPrimary *primary=pairs ? malloc(sizeof(*primary)*pairs) : NULL;
     for(int y=y0;y<y1 && ok;++y)for(int x=x0;x<x1 && ok;++x) {
         Vec3 surface_view={0};
         RuntimeSpectralPathProbe value={0};double sum_y2=0;
         uint64_t pixel=(uint64_t)y*frame->width+x;
         double shift=RuntimeSpectral_Uniform64(pixel^((uint64_t)p->seed<<32));
-        for(int sample=0;sample<p->samples && total>0;++sample) {
+        /* The grid is frozen before this pass. Never stop on this pixel's
+         * own draws, which would bias rare high-contribution paths. */
+        int spp=p->samples;
+        if (p->sample_grid[0] && p->sample_grid[(16*y/frame->height)*16+16*x/frame->width]=='0')
+            spp=(spp+1)/2;
+        for(int sample=0;sample<spp && total>0;++sample) {
             if((sample%64)==0 && RuntimeNative3DTileSchedulerCancelToken_IsRequested(cancel)) {
                 snprintf(diag,size,"surface_path_v1: canceled before pixel commitment");ok=false;break;
             }
-            RuntimeSpectralDraw draw;double u=(sample+shift)/p->samples;
-            if(!RuntimeSpectral_Sample(state->spectrum,u,&draw)) {snprintf(diag,size,"surface_path_v1: wavelength proposal failed");ok=false;break;}
-            PathRandom rng=spectral_path_random_init(pixel,(unsigned)p->seed,(unsigned)sample,p->camera_qmc);
+            RuntimeSpectralDraw draw;double u=(sample+shift)/spp;
+            if(!RuntimeSpectral_Sample(proposal,u,&draw)) {snprintf(diag,size,"surface_path_v1: wavelength proposal failed");ok=false;break;}
+            /* Reuse transport draws across opposite CDF strata. Every wavelength
+             * retains its own PDF and path evaluation. Odd counts leave one singleton. */
+            unsigned stream=p->paired_sampling ? sample%((spp+1)/2) : sample;
+            PathRandom rng=spectral_path_random_init(pixel,(unsigned)p->seed,stream,p->camera_qmc);
+            if (primary && stream<(unsigned)pairs) {
+                rng.primary=&primary[stream];
+                rng.reuse_primary=stream!=(unsigned)sample;
+            }
             double px=x+spectral_path_random(&rng)-.5,py=y+spectral_path_random(&rng)-.5;
             Ray3D ray=RuntimeCameraProjector3D_MakePrimaryRay(&frame->projector,px,py);
             if (p->lens_aperture_diameter_m > 0.0) {
@@ -372,34 +415,34 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
             if (p->output_component>=VIEW_BASE_COLOR) {
                 Vec3 v=p->output_component>=VIEW_DIRECT_DIFFUSE ?
                     vec3_scale(color,signal.surface_view.x) : signal.surface_view;
-                surface_view=vec3_add(surface_view,vec3_scale(v,1.0/p->samples));
+                surface_view=vec3_add(surface_view,vec3_scale(v,1.0/spp));
             }
             if(audit)spectral_path_audit_sample(&out->surface_path,p->sample_audit_limit,sample,draw.nm,weight,px,py,color,&signal,
                 out->surface_path.source_hit-hits_before,out->surface_path.volume_events-volume_before);
-            value.direct=vec3_add(value.direct,vec3_scale(color,signal.direct/p->samples));
-            value.indirect=vec3_add(value.indirect,vec3_scale(color,signal.indirect/p->samples));
-            value.volume=vec3_add(value.volume,vec3_scale(color,signal.volume/p->samples));
-            value.volume_caustic=vec3_add(value.volume_caustic,vec3_scale(color,signal.volume_caustic/p->samples));
+            value.direct=vec3_add(value.direct,vec3_scale(color,signal.direct/spp));
+            value.indirect=vec3_add(value.indirect,vec3_scale(color,signal.indirect/spp));
+            value.volume=vec3_add(value.volume,vec3_scale(color,signal.volume/spp));
+            value.volume_caustic=vec3_add(value.volume_caustic,vec3_scale(color,signal.volume_caustic/spp));
             if (signal.replaced_source>0)
                 out->surface_path.film_replaced_source=vec3_add(out->surface_path.film_replaced_source,
-                    vec3_scale(color,signal.replaced_source/p->samples));
-            value.caustic=vec3_add(value.caustic,vec3_scale(color,signal.caustic/p->samples));
-            value.caustic_bounce=vec3_add(value.caustic_bounce,vec3_scale(color,signal.caustic_bounce/p->samples));
+                    vec3_scale(color,signal.replaced_source/spp));
+            value.caustic=vec3_add(value.caustic,vec3_scale(color,signal.caustic/spp));
+            value.caustic_bounce=vec3_add(value.caustic_bounce,vec3_scale(color,signal.caustic_bounce/spp));
             double sy=color.y*(signal.direct+signal.indirect+signal.volume+signal.caustic+signal.caustic_bounce);
             sum_y2+=sy*sy;
             for(int k=0;k<4;++k) {
-                value.volume_order[k]=vec3_add(value.volume_order[k],vec3_scale(color,signal.volume_order[k]/p->samples));
+                value.volume_order[k]=vec3_add(value.volume_order[k],vec3_scale(color,signal.volume_order[k]/spp));
                 if(signal.volume_order[k]!=0)++out->surface_path.volume_order_contributions[k];
             }
-            for(int k=0;k<5;++k)value.nonscattered_indirect[k]=vec3_add(value.nonscattered_indirect[k],vec3_scale(color,signal.nonscattered_indirect[k]/p->samples));
-            value.mean_nm+=draw.nm/p->samples;
-            for(int k=0;k<SPECTRAL_PATH_DEPTHS;++k)value.depth_radiance[k]+=color.y*signal.depth[k]/p->samples;
+            for(int k=0;k<5;++k)value.nonscattered_indirect[k]=vec3_add(value.nonscattered_indirect[k],vec3_scale(color,signal.nonscattered_indirect[k]/spp));
+            value.mean_nm+=draw.nm/spp;
+            for(int k=0;k<SPECTRAL_PATH_DEPTHS;++k)value.depth_radiance[k]+=color.y*signal.depth[k]/spp;
         }
         if(!ok)break;
         value.total=vec3_add(vec3_add(value.direct,value.indirect),value.volume);
         if (state->photon_profile)
             value.total=vec3_add(value.total,vec3_add(value.caustic,value.caustic_bounce));
-        if(p->samples>1)value.luminance_variance=fmax(0,sum_y2-p->samples*value.total.y*value.total.y)/(p->samples*(p->samples-1.));
+        if(spp>1)value.luminance_variance=fmax(0,sum_y2-spp*value.total.y*value.total.y)/(spp*(spp-1.));
         for(int i=0;i<p->probe_count;++i)if(x==p->probes[i].x && y==p->probes[i].y)out->surface_path.probes[i]=value;
         if(x==frame->width/2 && y==frame->height/2)out->center_pixel_xyz=value.total;
         out->surface_path.film_direct=vec3_add(out->surface_path.film_direct,value.direct);
@@ -431,9 +474,12 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
         if(radiance) {size_t i=((size_t)(y-y0)*stride+x-x0)*RUNTIME_NATIVE_3D_RADIANCE_CHANNELS;
             radiance[i]=rgb.x;radiance[i+1]=rgb.y;radiance[i+2]=rgb.z;radiance[i+3]=0;}
     }
+    free(primary);
     RuntimeRay3D_SetInclusiveTriangleEdges(previous);
     return ok;
 }
+
+#include "runtime_spectral_surface_path_bands.inc"
 
 bool RuntimeSpectralSurfacePath_Render(RuntimeSpectralSurfacePath *state,
     const RuntimeNative3DPreparedFrame *frame,uint8_t *pixels,RuntimeSpectralReadout *out,
@@ -448,8 +494,15 @@ bool RuntimeSpectralSurfacePath_Render(RuntimeSpectralSurfacePath *state,
         state->component_writer=spectral_components_begin(state->component_path,frame->width,frame->height);
         if(!state->component_writer) {snprintf(diag,size,"surface_path_v1: cannot open linear component output");return false;}
     }
+    out->surface_path.film_threads=state->band_workers>1 ? state->band_workers : 1;
     int bands=(frame->height+7)/8;
-    for(int band=0;band<bands;++band) {
+    if (state->band_workers > 1) {
+        if (RuntimeNative3DTileSchedulerCancelToken_IsRequested(cancel)) {
+            snprintf(diag,size,"surface_path_v1: canceled before band dispatch");goto abort;
+        }
+        if (!build_caustics(state,out,diag,size) ||
+            !render_parallel_bands(state,frame,pixels,out,cancel,callback,user,diag,size)) goto abort;
+    } else for(int band=0;band<bands;++band) {
         int y=band*8,end=y+8<frame->height?y+8:frame->height;
         if(!RuntimeSpectralSurfacePath_Region(state,frame,0,y,frame->width,end,pixels,NULL,0,out,cancel,diag,size))goto abort;
         IntegratorTile tile={.originX=0,.originY=y,.width=frame->width,.height=end-y};

@@ -105,9 +105,14 @@ static void v3_transport_acceptance(SceneEditor *editor,bool reopen) {
     render_mcp_control(editor,"width");authoring_text(editor,"32");
     render_mcp_control(editor,"height");authoring_text(editor,"24");
     render_mcp_control(editor,"temporal_frames");authoring_text(editor,"16");
+    render_mcp_control(editor,"workers");
+    for (int i=0;i<3;i++)render_mcp_control(editor,"wavelength");
     render_mcp_control(editor,"start");char ui_id[64];snprintf(ui_id,sizeof(ui_id),"%s",SceneEditorRenderLatestId());
     render_mcp_wait(editor);render_mcp_control(editor,"results");capture(editor,"v3-results.ppm");
     job=v3_job(ui_id,"completed");json_object_object_add(expected,"v3-ui",job);
+    json_object *ui_report=authoring_t1_member(job,"spectral_transport");
+    assert(json_object_get_int(authoring_t1_member(ui_report,"film_threads"))==2);
+    assert(!strcmp(json_object_get_string(authoring_t1_member(authoring_t1_member(ui_report,"quality"),"wavelength_sampler")),"paired_observer_v1"));
     /* Alias the generated UI id in the expected file for fresh-process verification. */
     json_object_object_add(expected,"ui_job_id",json_object_new_string(ui_id));
     json_object_put(v3_profile_set(legacy,SceneEditorDocumentRevision(),true));

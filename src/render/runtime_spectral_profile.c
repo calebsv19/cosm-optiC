@@ -152,6 +152,47 @@ bool RuntimeSpectral_Covers(const RuntimeSpectralProfile *p, const RuntimeSpectr
     return true;
 }
 
+RuntimeSpectralProfile *RuntimeSpectral_Reweight(const RuntimeSpectralProfile *source,
+                                                 double (*importance)(double nm)) {
+    if (!source || !importance) return NULL;
+    /* Retain all original breakpoints. The bounded 400 nm domain adds at
+     * most 80 interior points when subdividing into intervals <= 5 nm. */
+    size_t capacity = source->segments + 81, atoms = source->count - source->segments;
+    RuntimeSpectralKnot *knots = calloc(capacity, sizeof(*knots));
+    RuntimeSpectralLine *lines = calloc(atoms ? atoms : 1, sizeof(*lines));
+    RuntimeSpectralProfile *proposal = NULL;
+    if (!knots || !lines) goto done;
+    size_t count = 0;
+    for (size_t i=0; i<source->segments; ++i) {
+        const Component *c = &source->parts[i];
+        int steps = (int)ceil((c->hi - c->lo) / 5.0);
+        if (steps < 1) steps = 1;
+        for (int j=0; j<steps; ++j) {
+            double nm = c->lo + (c->hi - c->lo) * j / steps;
+            if (count >= capacity) goto done;
+            knots[count++] = (RuntimeSpectralKnot){nm, density(c,nm) * importance(nm)};
+        }
+    }
+    if (source->segments) {
+        const Component *last = &source->parts[source->segments-1];
+        if (count >= capacity) goto done;
+        knots[count++] = (RuntimeSpectralKnot){last->hi, last->right * importance(last->hi)};
+    }
+    for (size_t i=0; i<atoms; ++i) {
+        const Component *c = &source->parts[source->segments+i];
+        lines[i] = (RuntimeSpectralLine){c->lo, c->left * importance(c->lo)};
+    }
+    proposal = RuntimeSpectral_Prepare(knots,count,lines,atoms);
+    if (!RuntimeSpectral_Covers(proposal,source)) {
+        RuntimeSpectral_Free(proposal);
+        proposal = NULL;
+    }
+done:
+    free(knots);
+    free(lines);
+    return proposal;
+}
+
 bool RuntimeSpectral_EmissionWatts(const RuntimeSpectralProfile *source, RuntimeSpectralDraw draw,
                                    double emitter_probability, size_t trials, double *watts) {
     if (!source || !watts || !trials || !(emitter_probability > 0 && emitter_probability <= 1) ||

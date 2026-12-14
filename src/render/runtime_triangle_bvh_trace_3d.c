@@ -108,7 +108,47 @@ void RuntimeTriangleBVH3D_SetTraversalStackLimitForTests(int max_stack_depth) {
     atomic_store_explicit(&g_traversal_stack_limit, max_stack_depth, memory_order_relaxed);
 }
 
+/* A zero reciprocal marks a parallel slab, including signed zero. Bounds already include their conservative margin. */
+static inline double slab_inverse(double d) {
+    return fabs(d) <= 1e-12 ? 0.0 : 1.0 / d;
+}
+
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+/* The two lanes follow sibling bounds in near-order traversal. Keep the
+ * scalar parallel-slab test for zero and near-zero direction components. */
+static inline unsigned intersect_siblings(const Ray3D *ray,const double inv[3],
+    const RuntimeTriangleBVH3DNode *a,const RuntimeTriangleBVH3DNode *b,
+    double low,double high,double *left,double *right) {
+    double margin=1e-9*fmax(1.0,fmax(fabs(low),fabs(high)));
+    float64x2_t enter=vdupq_n_f64(low-margin),exit=vdupq_n_f64(high+margin);
+    const double origin[]={ray->origin.x,ray->origin.y,ray->origin.z};
+    const float64x2_t lo[]={{a->min.x,b->min.x},{a->min.y,b->min.y},{a->min.z,b->min.z}};
+    const float64x2_t hi[]={{a->max.x,b->max.x},{a->max.y,b->max.y},{a->max.z,b->max.z}};
+    uint64x2_t valid=vdupq_n_u64(UINT64_MAX);
+    for (int k=0;k<3;k++) {
+        float64x2_t o=vdupq_n_f64(origin[k]);
+        if (inv[k]==0) {
+            valid=vandq_u64(valid,vandq_u64(vcleq_f64(lo[k],o),vcleq_f64(o,hi[k])));
+            continue;
+        }
+        float64x2_t x=vmulq_n_f64(vsubq_f64(lo[k],o),inv[k]);
+        float64x2_t y=vmulq_n_f64(vsubq_f64(hi[k],o),inv[k]);
+        enter=vmaxq_f64(enter,vminq_f64(x,y));
+        exit=vminq_f64(exit,vmaxq_f64(x,y));
+    }
+    valid=vandq_u64(valid,vcleq_f64(enter,exit));
+    *left=vgetq_lane_f64(enter,0);
+    *right=vgetq_lane_f64(enter,1);
+    unsigned mask=(vgetq_lane_u64(valid,0)&1u)|(vgetq_lane_u64(valid,1)&2u);
+    runtime_triangle_bvh_counter_add(&g_aabb_tests,2u);
+    runtime_triangle_bvh_counter_add(&g_aabb_hits,(mask&1u)+(mask>>1));
+    return mask;
+}
+#endif
+
 static bool runtime_triangle_bvh_intersect_aabb(const Ray3D* ray,
+                                                const double inverse[3],
                                                 Vec3 min,
                                                 Vec3 max,
                                                 double t_min,
@@ -119,23 +159,19 @@ static bool runtime_triangle_bvh_intersect_aabb(const Ray3D* ray,
     double enter = t_min - interval_epsilon;
     double exit = t_max + interval_epsilon;
     const double origins[3] = {ray->origin.x, ray->origin.y, ray->origin.z};
-    const double dirs[3] = {ray->direction.x, ray->direction.y, ray->direction.z};
     const double mins[3] = {min.x, min.y, min.z};
     const double maxs[3] = {max.x, max.y, max.z};
 
     runtime_triangle_bvh_counter_add(&g_aabb_tests, 1u);
     for (int axis = 0; axis < 3; ++axis) {
-        double bounds_epsilon =
-            1e-9 * fmax(1.0, fmax(fabs(mins[axis]), fabs(maxs[axis])));
-        double padded_min = mins[axis] - bounds_epsilon;
-        double padded_max = maxs[axis] + bounds_epsilon;
-        if (fabs(dirs[axis]) <= 1e-12) {
+        double padded_min = mins[axis], padded_max = maxs[axis];
+        if (inverse[axis] == 0.0) {
             if (origins[axis] < padded_min || origins[axis] > padded_max) {
                 return false;
             }
             continue;
         }
-        double inv_dir = 1.0 / dirs[axis];
+        double inv_dir = inverse[axis];
         double t0 = (padded_min - origins[axis]) * inv_dir;
         double t1 = (padded_max - origins[axis]) * inv_dir;
         if (t0 > t1) {
@@ -153,8 +189,8 @@ static bool runtime_triangle_bvh_intersect_aabb(const Ray3D* ray,
     return true;
 }
 
-static bool runtime_triangle_bvh_hit_better(const HitInfo3D* candidate,
-                                            const HitInfo3D* best,
+static bool runtime_triangle_bvh_hit_better(const BVHCandidate* candidate,
+                                            const BVHCandidate* best,
                                             bool found) {
     if (!candidate) return false;
     if (!found || !best) return true;
@@ -162,7 +198,6 @@ static bool runtime_triangle_bvh_hit_better(const HitInfo3D* candidate,
      * closer than the display-oriented identity tie tolerance. Skipping the
      * nearer exit can turn the next face into an impossible second entry. */
     if (candidate->primitiveIndex == best->primitiveIndex &&
-        candidate->hasBoundaryOrientation && best->hasBoundaryOrientation &&
         candidate->boundaryEntering != best->boundaryEntering &&
         candidate->t != best->t) return candidate->t < best->t;
     if (candidate->t < best->t - 1e-9) return true;
@@ -173,24 +208,27 @@ static bool runtime_triangle_bvh_hit_better(const HitInfo3D* candidate,
     return false;
 }
 
-RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_TraceFirstHitStatus(
+RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_Candidate(
     const RuntimeTriangleMesh3D* mesh,
     const Ray3D* ray,
     double t_min,
     double t_max,
-    HitInfo3D* out_hit) {
+    BVHCandidate* out_hit, BVHAcceptHit accept, void *context) {
     int stack[RUNTIME_TRIANGLE_BVH_MAX_STACK];
     double tested_limit[RUNTIME_TRIANGLE_BVH_MAX_STACK];
     int stack_count = 0;
     int stack_limit = runtime_triangle_bvh_traversal_stack_limit();
-    HitInfo3D best_hit;
+    BVHCandidate best_hit;
     bool found = false;
     if (!RuntimeTriangleMesh3D_HasReadyBVH(mesh) || !ray || !out_hit) {
         return RUNTIME_TRIANGLE_BVH_3D_TRACE_MISS;
     }
 
     runtime_triangle_bvh_counter_add(&g_trace_calls, 1u);
-    HitInfo3D_Reset(&best_hit);
+    const double inverse[3] = {slab_inverse(ray->direction.x),
+                               slab_inverse(ray->direction.y),
+                               slab_inverse(ray->direction.z)};
+
     tested_limit[stack_count] = NAN; /* Root has no parent test. */
     stack[stack_count++] = 0;
     runtime_triangle_bvh_counter_max(&g_max_stack_depth, (uint64_t)stack_count);
@@ -203,7 +241,7 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_TraceFirstHitStatus(
         if (node_index < 0 || node_index >= mesh->bvh->nodeCount) continue;
         node = &mesh->bvh->nodes[node_index];
         runtime_triangle_bvh_counter_add(&g_node_visits, 1u);
-        if (cached_limit != current_limit && !runtime_triangle_bvh_intersect_aabb(ray,
+        if (cached_limit != current_limit && !runtime_triangle_bvh_intersect_aabb(ray, inverse,
                                                  node->min,
                                                  node->max,
                                                  t_min,
@@ -216,10 +254,9 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_TraceFirstHitStatus(
             runtime_triangle_bvh_counter_add(&g_leaf_visits, 1u);
             for (int i = 0; i < node->count; ++i) {
                 int triangle_index = mesh->bvh->indices[node->start + i];
-                /* Successful triangle tests initialize the complete record. */
-                HitInfo3D hit;
+                BVHCandidate hit;
                 runtime_triangle_bvh_counter_add(&g_triangle_tests, 1u);
-                if (!RuntimeRay3D_IntersectTriangle(ray,
+                if (!RuntimeRay3D_TriangleCandidate(ray,
                                                     &mesh->triangles[triangle_index],
                                                     triangle_index,
                                                     t_min,
@@ -228,6 +265,11 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_TraceFirstHitStatus(
                     continue;
                 }
                 runtime_triangle_bvh_counter_add(&g_triangle_hits, 1u);
+                if (accept && accept(&hit,context)) {
+                    *out_hit=hit;
+                    runtime_triangle_bvh_counter_add(&g_trace_hits,1u);
+                    return RUNTIME_TRIANGLE_BVH_3D_TRACE_HIT;
+                }
                 if (runtime_triangle_bvh_hit_better(&hit, &best_hit, found)) {
                     best_hit = hit;
                     found = true;
@@ -239,26 +281,32 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_TraceFirstHitStatus(
         if (node->left >= 0 && node->right >= 0) {
             double left_enter = 0.0;
             double right_enter = 0.0;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+            unsigned mask=intersect_siblings(ray,inverse,&mesh->bvh->nodes[node->left],
+                &mesh->bvh->nodes[node->right],t_min,current_limit,&left_enter,&right_enter);
+            bool hit_left=(mask&1u)!=0,hit_right=(mask&2u)!=0;
+#else
             bool hit_left = runtime_triangle_bvh_intersect_aabb(
-                ray,
+                ray, inverse,
                 mesh->bvh->nodes[node->left].min,
                 mesh->bvh->nodes[node->left].max,
                 t_min,
                 found ? fmin(t_max, best_hit.t + 1e-9) : t_max,
                 &left_enter);
             bool hit_right = runtime_triangle_bvh_intersect_aabb(
-                ray,
+                ray, inverse,
                 mesh->bvh->nodes[node->right].min,
                 mesh->bvh->nodes[node->right].max,
                 t_min,
                 found ? fmin(t_max, best_hit.t + 1e-9) : t_max,
                 &right_enter);
+#endif
             if (hit_left && hit_right) {
                 int near_node = left_enter <= right_enter ? node->left : node->right;
                 int far_node = left_enter <= right_enter ? node->right : node->left;
                 if (stack_count + 2 > stack_limit) {
                     atomic_fetch_add_explicit(&g_trace_overflows, 1u, memory_order_relaxed);
-                    HitInfo3D_Reset(out_hit);
+
                     return RUNTIME_TRIANGLE_BVH_3D_TRACE_OVERFLOW;
                 }
                 tested_limit[stack_count] = current_limit;
@@ -269,7 +317,7 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_TraceFirstHitStatus(
             } else if (hit_left) {
                 if (stack_count + 1 > stack_limit) {
                     atomic_fetch_add_explicit(&g_trace_overflows, 1u, memory_order_relaxed);
-                    HitInfo3D_Reset(out_hit);
+
                     return RUNTIME_TRIANGLE_BVH_3D_TRACE_OVERFLOW;
                 }
                 tested_limit[stack_count] = current_limit;
@@ -278,7 +326,7 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_TraceFirstHitStatus(
             } else if (hit_right) {
                 if (stack_count + 1 > stack_limit) {
                     atomic_fetch_add_explicit(&g_trace_overflows, 1u, memory_order_relaxed);
-                    HitInfo3D_Reset(out_hit);
+
                     return RUNTIME_TRIANGLE_BVH_3D_TRACE_OVERFLOW;
                 }
                 tested_limit[stack_count] = current_limit;
@@ -289,13 +337,24 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_TraceFirstHitStatus(
     }
 
     if (!found) {
-        HitInfo3D_Reset(out_hit);
+
         runtime_triangle_bvh_counter_add(&g_trace_misses, 1u);
         return RUNTIME_TRIANGLE_BVH_3D_TRACE_MISS;
     }
     *out_hit = best_hit;
     runtime_triangle_bvh_counter_add(&g_trace_hits, 1u);
     return RUNTIME_TRIANGLE_BVH_3D_TRACE_HIT;
+}
+
+RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_TraceFirstHitStatus(
+    const RuntimeTriangleMesh3D *mesh,const Ray3D *ray,double t_min,double t_max,HitInfo3D *out) {
+    if (!out) return RUNTIME_TRIANGLE_BVH_3D_TRACE_MISS;
+    BVHCandidate winner;
+    RuntimeTriangleBVH3DTraceResult status=RuntimeTriangleBVH3D_Candidate(mesh,ray,t_min,t_max,&winner,NULL,NULL);
+    if (status==RUNTIME_TRIANGLE_BVH_3D_TRACE_HIT)
+        RuntimeRay3D_ResolveCandidate(ray,&mesh->triangles[winner.triangleIndex],&winner,out);
+    else HitInfo3D_Reset(out);
+    return status;
 }
 
 bool RuntimeTriangleBVH3D_TraceFirstHit(const RuntimeTriangleMesh3D* mesh,

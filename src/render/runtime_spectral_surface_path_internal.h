@@ -7,6 +7,13 @@
 #include "render/runtime_surface_views.h"
 
 typedef struct {
+    bool found;
+    HitInfo3D hit;
+} SpectralPrimary;
+
+typedef struct {
+    SpectralPrimary *primary;
+    bool reuse_primary;
     uint64_t key, stream_key;
     unsigned dimension, event, sample_index, cached_pair;
     double pair[2];
@@ -65,13 +72,14 @@ typedef struct {
 } SpectralThermalPlane;
 struct RuntimeSpectralSurfacePath {
     char component_path[4096];
+    int band_workers;
     bool component_overwrite;
     SpectralComponentWriter *component_writer;
     RuntimeSpectralPixelConsumer pixel_consumer;
     void *pixel_consumer_context;
     const RuntimeSpectralPencil *profile;
     const RuntimeScene3D *scene;
-    RuntimeSpectralProfile *spectrum, *area_spectrum;
+    RuntimeSpectralProfile *spectrum, *area_spectrum, *camera_proposal;
     int mapping[SPECTRAL_PATH_MATERIALS], source_count, native_source_indices[32];
     SpectralThermalPlane thermal_planes[SPECTRAL_THERMAL_PLANES];
     int emitting_plane_count;
@@ -82,6 +90,7 @@ struct RuntimeSpectralSurfacePath {
     double thermal_light_radius;
     double native_normalization;
     int glass_primitive;
+    Vec3 guide_lo,guide_hi;
     bool volume_caustics;
     RuntimeSpectralPencil *photon_profile;
     RuntimeSpectralSurfaceMap *caustic_map;
