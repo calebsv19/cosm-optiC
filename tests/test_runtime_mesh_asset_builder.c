@@ -1393,7 +1393,35 @@ static void test_unbounded_far_limit_preserves_near_exclusion(double sign_x) {
     RuntimeSceneAcceleration3D_ResetTLASForTests();
 }
 
+/* A fresh group loaded after the table fills must not replace its own first
+ * slot while preparing the remaining meshes. Use the existing small fixtures. */
+static void test_mesh_blas_full_table_keeps_current_group(void) {
+    RayTracingRuntimeMeshAssetSet set;
+    char diagnostics[256] = {0};
+    RuntimeMeshBLASCache3D_ResetForTests();
+    bool ok = ray_tracing_runtime_mesh_assets_load_scene_file(
+        kMrt0ScenePath, &set, diagnostics, sizeof(diagnostics));
+    assert_true("full_table_fixture", ok && set.asset_count == 3);
+    if (ok && set.asset_count == 3) {
+        for (int group = 0; group <= RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS / 3 + 1; ++group) {
+            for (int i = 0; i < set.asset_count; ++i) {
+                RayTracingRuntimeMeshAsset *asset = &set.assets[i];
+                asset->source_sha256[0] = 0; /* Exercise the in-memory builder. */
+                snprintf(asset->asset_id, sizeof(asset->asset_id), "group_%d_%d", group, i);
+            }
+            assert_true("full_table_prepare", RuntimeMeshBLASCache3D_PrepareAssetSet(&set));
+            for (int i = 0; i < set.asset_count; ++i) {
+                RuntimeMeshBLASCache3DView view;
+                assert_true("full_table_keeps_asset", RuntimeMeshBLASCache3D_FindAsset(&set.assets[i], &view));
+            }
+        }
+    }
+    ray_tracing_runtime_mesh_asset_set_free(&set);
+    RuntimeMeshBLASCache3D_ResetForTests();
+}
+
 int main(void) {
+    test_mesh_blas_full_table_keeps_current_group();
     test_unbounded_far_limit_preserves_near_exclusion(1);
     test_unbounded_far_limit_preserves_near_exclusion(-1);
     test_append_mesh_asset_set_preserves_scene_object_lookup();

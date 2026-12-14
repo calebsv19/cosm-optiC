@@ -60,72 +60,73 @@ bool RuntimeSceneAcceleration3D_CaptureInstanceBounds(
         return false;
     }
 
-    for (int primitive_index = 0; primitive_index < scene->primitiveCount; ++primitive_index) {
-        RuntimeSceneAcceleration3DInstanceBounds bounds;
-        bool valid = false;
-        int max_local_triangle_index = -1;
-        if (RuntimeDynamicGeometryAcceleration3D_OwnsScenePrimitive(scene,
-                                                                    primitive_index)) {
+    /* Accumulate by primitive in two mesh-wide passes. Primitives may be
+     * interleaved, empty or owned by the dynamic geometry route. Compact
+     * only after filling the identity maps so order and picking stay stable. */
+    for (int p = 0; p < scene->primitiveCount; ++p) {
+        RuntimeSceneAcceleration3DInstanceBounds *bounds = &instances[p];
+        bounds->primitiveIndex = -1;
+        if (RuntimeDynamicGeometryAcceleration3D_OwnsScenePrimitive(scene, p)) continue;
+        bounds->primitiveIndex = p;
+        bounds->min = vec3(DBL_MAX, DBL_MAX, DBL_MAX);
+        bounds->max = vec3(-DBL_MAX, -DBL_MAX, -DBL_MAX);
+        bounds->curveSceneInstanceIndex = -1;
+        bounds->kind = RUNTIME_SCENE_ACCEL_3D_INSTANCE_TRIANGLE;
+        bounds->sceneObjectIndex = scene->primitives[p].source.sceneObjectIndex;
+        snprintf(bounds->objectId, sizeof(bounds->objectId), "%s",
+                 scene->primitives[p].source.objectId);
+    }
+    for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
+        const RuntimeTriangle3D *tri = &scene->triangleMesh.triangles[i];
+        int p = tri->primitiveIndex;
+        if (p < 0 || p >= scene->primitiveCount || instances[p].primitiveIndex < 0) continue;
+        RuntimeSceneAcceleration3DInstanceBounds *bounds = &instances[p];
+        const Vec3 points[] = {tri->p0, tri->p1, tri->p2};
+        for (int k = 0; k < 3; ++k) {
+            bounds->min = runtime_scene_accel_3d_instances_min(bounds->min, points[k]);
+            bounds->max = runtime_scene_accel_3d_instances_max(bounds->max, points[k]);
+        }
+        if (tri->localTriangleIndex == INT_MAX) {
+            bounds->sceneTriangleIndexByLocalTriangleCount = -1;
+        } else if (bounds->sceneTriangleIndexByLocalTriangleCount >= 0 &&
+                   tri->localTriangleIndex >= bounds->sceneTriangleIndexByLocalTriangleCount) {
+            bounds->sceneTriangleIndexByLocalTriangleCount = tri->localTriangleIndex + 1;
+        }
+    }
+    for (int p = 0; p < scene->primitiveCount; ++p) {
+        RuntimeSceneAcceleration3DInstanceBounds *bounds = &instances[p];
+        int count = bounds->sceneTriangleIndexByLocalTriangleCount;
+        if (count > 0 && (size_t)count <= SIZE_MAX / sizeof(int))
+            bounds->sceneTriangleIndexByLocalTriangle = malloc((size_t)count * sizeof(int));
+        if (!bounds->sceneTriangleIndexByLocalTriangle) {
+            bounds->sceneTriangleIndexByLocalTriangleCount = 0;
             continue;
         }
-        memset(&bounds, 0, sizeof(bounds));
-        bounds.min = vec3(DBL_MAX, DBL_MAX, DBL_MAX);
-        bounds.max = vec3(-DBL_MAX, -DBL_MAX, -DBL_MAX);
-        bounds.primitiveIndex = primitive_index;
-        bounds.curveSceneInstanceIndex = -1;
-        bounds.kind = RUNTIME_SCENE_ACCEL_3D_INSTANCE_TRIANGLE;
-        bounds.sceneObjectIndex = scene->primitives[primitive_index].source.sceneObjectIndex;
-        snprintf(bounds.objectId,
-                 sizeof(bounds.objectId),
-                 "%s",
-                 scene->primitives[primitive_index].source.objectId);
-
-        for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
-            const RuntimeTriangle3D* triangle = &scene->triangleMesh.triangles[i];
-            const Vec3 points[3] = {triangle->p0, triangle->p1, triangle->p2};
-            if (triangle->primitiveIndex != primitive_index) continue;
-            for (int j = 0; j < 3; ++j) {
-                bounds.min = runtime_scene_accel_3d_instances_min(bounds.min, points[j]);
-                bounds.max = runtime_scene_accel_3d_instances_max(bounds.max, points[j]);
-            }
-            if (triangle->localTriangleIndex > max_local_triangle_index) {
-                max_local_triangle_index = triangle->localTriangleIndex;
-            }
-            valid = true;
+        for (int k = 0; k < count; ++k) bounds->sceneTriangleIndexByLocalTriangle[k] = -1;
+    }
+    for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
+        const RuntimeTriangle3D *tri = &scene->triangleMesh.triangles[i];
+        int p = tri->primitiveIndex, local = tri->localTriangleIndex;
+        if (p < 0 || p >= scene->primitiveCount || local < 0) continue;
+        RuntimeSceneAcceleration3DInstanceBounds *bounds = &instances[p];
+        if (local >= bounds->sceneTriangleIndexByLocalTriangleCount) continue;
+        if (bounds->sceneTriangleIndexByLocalTriangle[local] >= 0) {
+            /* Ambiguous local IDs use the existing fallback. */
+            free(bounds->sceneTriangleIndexByLocalTriangle);
+            bounds->sceneTriangleIndexByLocalTriangle = NULL;
+            bounds->sceneTriangleIndexByLocalTriangleCount = 0;
+        } else {
+            bounds->sceneTriangleIndexByLocalTriangle[local] = i;
         }
-        if (!valid) continue;
-        if (max_local_triangle_index >= 0 && max_local_triangle_index < INT_MAX) {
-            const int map_count = max_local_triangle_index + 1;
-            bool duplicate_local_triangle_index = false;
-            bounds.sceneTriangleIndexByLocalTriangle =
-                (int*)malloc((size_t)map_count * sizeof(*bounds.sceneTriangleIndexByLocalTriangle));
-            if (bounds.sceneTriangleIndexByLocalTriangle) {
-                bounds.sceneTriangleIndexByLocalTriangleCount = map_count;
-                for (int i = 0; i < map_count; ++i) {
-                    bounds.sceneTriangleIndexByLocalTriangle[i] = -1;
-                }
-                for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
-                    const RuntimeTriangle3D* triangle = &scene->triangleMesh.triangles[i];
-                    const int local_index = triangle->localTriangleIndex;
-                    if (triangle->primitiveIndex != primitive_index ||
-                        local_index < 0 ||
-                        local_index >= map_count) {
-                        continue;
-                    }
-                    if (bounds.sceneTriangleIndexByLocalTriangle[local_index] >= 0) {
-                        duplicate_local_triangle_index = true;
-                        break;
-                    }
-                    bounds.sceneTriangleIndexByLocalTriangle[local_index] = i;
-                }
-                if (duplicate_local_triangle_index) {
-                    free(bounds.sceneTriangleIndexByLocalTriangle);
-                    bounds.sceneTriangleIndexByLocalTriangle = NULL;
-                    bounds.sceneTriangleIndexByLocalTriangleCount = 0;
-                }
-            }
+    }
+    for (int p = 0; p < scene->primitiveCount; ++p) {
+        if (instances[p].primitiveIndex < 0) continue;
+        if (instances[p].min.x > instances[p].max.x) {
+            free(instances[p].sceneTriangleIndexByLocalTriangle);
+            continue;
         }
-        instances[instance_count++] = bounds;
+        if (p != instance_count) instances[instance_count] = instances[p];
+        ++instance_count;
     }
 
     for (int curve_index = 0; curve_index < scene->curveInstanceCount; ++curve_index) {

@@ -1,6 +1,7 @@
 #include "render/runtime_mesh_blas_cache_3d.h"
 
 #include "core_io.h"
+#include "import/runtime_mesh_cache_integrity.h"
 #include "import/runtime_mesh_asset_pack.h"
 #include "import/runtime_mesh_asset_loader_authored_material.h"
 #include "math/vec3.h"
@@ -17,9 +18,9 @@
 #include <unistd.h>
 #include <time.h>
 
-#define RUNTIME_MESH_BLAS_CACHE_3D_ACCEL_SCHEMA_VERSION 2u
+#define RUNTIME_MESH_BLAS_CACHE_3D_ACCEL_SCHEMA_VERSION 3u
 #define RUNTIME_MESH_BLAS_CACHE_3D_BLAS_BUILDER_VERSION 1u
-#define RUNTIME_MESH_BLAS_CACHE_3D_TRIANGLE_LAYOUT_VERSION 3u
+#define RUNTIME_MESH_BLAS_CACHE_3D_TRIANGLE_LAYOUT_VERSION 4u
 #define RUNTIME_MESH_BLAS_CACHE_3D_BVH_LAYOUT_VERSION 1u
 #define RUNTIME_MESH_BLAS_CACHE_3D_BVH_BUILDER_POLICY_VERSION 1u
 #define RUNTIME_MESH_BLAS_CACHE_3D_ACCEL_POLICY_STATIC_TLAS_BLAS 1u
@@ -27,6 +28,7 @@
 typedef struct RuntimeMeshBLASCache3DEntry {
     bool valid;
     char asset_id[64];
+    char source_sha256[65];
     unsigned long long graph_generation;
     char graph_owner[64];
     char effective_graph_digest[65];
@@ -162,21 +164,28 @@ static bool runtime_mesh_blas_cache_3d_accel_cache_dir(char* out_dir,
     return true;
 }
 
-static bool runtime_mesh_blas_cache_3d_accel_cache_path(const char* source_path,
-                                                        char* out_path,
-                                                        size_t out_path_size) {
-    char cache_dir[RAY_TRACING_RUNTIME_MESH_ASSET_PATH_MAX] = {0};
-    if (out_path && out_path_size > 0u) out_path[0] = '\0';
-    if (!source_path || !source_path[0] || !out_path || out_path_size == 0u) {
+/* Path-independent persistent records contain geometry only. Material and
+ * graph bindings are resolved for the active owner after loading the BLAS. */
+static bool accel_path(const char *root, const char *digest, char *path, size_t capacity) {
+    if (!root || !root[0] || !path || !capacity || !ray_tracing_sha256_is_valid_hex(digest))
         return false;
-    }
-    if (!runtime_mesh_blas_cache_3d_accel_cache_dir(cache_dir, sizeof(cache_dir))) {
-        return false;
-    }
-    return RuntimeMeshAccelPack3D_CachePathForSource(cache_dir,
-                                                     source_path,
-                                                     out_path,
-                                                     out_path_size);
+    int n = snprintf(path, capacity, "%s/blas-v%u-core%u-b%u-t%u-h%u-p%u-a%u-abi%zu-%s.rtmaccel",
+                     root, RUNTIME_MESH_BLAS_CACHE_3D_ACCEL_SCHEMA_VERSION,
+                     (unsigned)CORE_MESH_ASSET_SCHEMA_VERSION_1,
+                     RUNTIME_MESH_BLAS_CACHE_3D_BLAS_BUILDER_VERSION,
+                     RUNTIME_MESH_BLAS_CACHE_3D_TRIANGLE_LAYOUT_VERSION,
+                     RUNTIME_MESH_BLAS_CACHE_3D_BVH_LAYOUT_VERSION,
+                     RUNTIME_MESH_BLAS_CACHE_3D_BVH_BUILDER_POLICY_VERSION,
+                     RUNTIME_MESH_BLAS_CACHE_3D_ACCEL_POLICY_STATIC_TLAS_BLAS,
+                     sizeof(void *), digest);
+    return n > 0 && (size_t)n < capacity;
+}
+
+bool RuntimeMeshAccelPack3D_CachePathForSource(const char *root, const char *source,
+                                               char *path, size_t capacity) {
+    char digest[RAY_TRACING_SHA256_HEX_SIZE];
+    if (path && capacity) path[0] = 0;
+    return source && runtime_mesh_cache_file_digest(source, digest) && accel_path(root, digest, path, capacity);
 }
 
 static void runtime_mesh_blas_cache_3d_stamp_path(const char* path,
@@ -201,23 +210,11 @@ static void runtime_mesh_blas_cache_3d_stamp_path(const char* path,
 
 static void runtime_mesh_blas_cache_3d_accel_key(
     const RayTracingRuntimeMeshAsset* asset,
-    long long mtime_sec,
-    long long mtime_nsec,
-    long long file_size,
-    uint64_t checksum,
     RuntimeMeshAccelPack3DKey* out_key) {
-    if (!out_key) return;
     memset(out_key, 0, sizeof(*out_key));
-    if (asset && asset->path[0]) {
-        snprintf(out_key->source_key.source_path,
-                 sizeof(out_key->source_key.source_path),
-                 "%s",
-                 asset->path);
-    }
-    out_key->source_key.source_mtime_sec = (int64_t)mtime_sec;
-    out_key->source_key.source_mtime_nsec = (int64_t)mtime_nsec;
-    out_key->source_key.source_size_bytes = (int64_t)file_size;
-    out_key->source_key.source_checksum = checksum;
+    snprintf(out_key->source_key.source_path, sizeof(out_key->source_key.source_path),
+             "sha256:%s", asset->source_sha256);
+    out_key->source_key.source_size_bytes = asset->file_size_bytes;
     out_key->source_key.core_mesh_asset_schema_version = CORE_MESH_ASSET_SCHEMA_VERSION_1;
     out_key->source_key.ray_tracing_cache_schema_version =
         RUNTIME_MESH_BLAS_CACHE_3D_ACCEL_SCHEMA_VERSION;
@@ -276,6 +273,7 @@ static bool runtime_mesh_blas_cache_3d_entry_matches(
     }
     return entry && entry->valid && asset &&
            strcmp(entry->asset_id, asset->asset_id) == 0 &&
+           strcmp(entry->source_sha256, asset->source_sha256) == 0 &&
            strcmp(entry->graph_owner, asset->graph_owner) == 0 &&
            strcmp(entry->path, asset->path) == 0 &&
            strcmp(entry->effective_graph_digest, asset->effective_graph_digest) == 0 &&
@@ -314,10 +312,13 @@ static int runtime_mesh_blas_cache_3d_find(
     return -1;
 }
 
-static int runtime_mesh_blas_cache_3d_slot_for(const RayTracingRuntimeMeshAsset* asset) {
-    int free_slot = -1;
+static int runtime_mesh_blas_cache_3d_slot_for(const RayTracingRuntimeMeshAsset* asset,
+                                               const bool *in_use) {
+    int free_slot = -1, victim = -1;
     if (!asset) return -1;
     for (int i = 0; i < RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS; ++i) {
+        if (in_use[i]) continue;
+        if (victim < 0) victim = i;
         RuntimeMeshBLASCache3DEntry* entry = &gRuntimeMeshBLASCache3D[i];
         if (!entry->valid) {
             if (free_slot < 0) free_slot = i;
@@ -334,10 +335,10 @@ static int runtime_mesh_blas_cache_3d_slot_for(const RayTracingRuntimeMeshAsset*
     }
     if (free_slot >= 0) return free_slot;
 
-    RuntimeTriangleMesh3D_Free(&gRuntimeMeshBLASCache3D[0].local_mesh);
-    memset(&gRuntimeMeshBLASCache3D[0], 0, sizeof(gRuntimeMeshBLASCache3D[0]));
-    gRuntimeMeshBLASCache3DDiagnostics.blasCacheInvalidations += 1u;
-    return 0;
+    /* The caller replaces the victim after the new BLAS is ready. Never
+     * evict a slot already selected by this preparation pass. */
+    if (victim >= 0) ++gRuntimeMeshBLASCache3DDiagnostics.blasCacheInvalidations;
+    return victim;
 }
 
 static Vec3 runtime_mesh_blas_cache_3d_vertex_position(
@@ -552,6 +553,7 @@ bool RuntimeMeshBLASCache3D_PrepareAssetSet(
         return true;
     }
 
+    bool in_use[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS] = {false};
     had_assets = true;
     for (int i = 0; i < mesh_assets->asset_count; ++i) {
         const RayTracingRuntimeMeshAsset* asset = &mesh_assets->assets[i];
@@ -566,7 +568,7 @@ bool RuntimeMeshBLASCache3D_PrepareAssetSet(
         char accel_cache_path[RAY_TRACING_RUNTIME_MESH_ASSET_PATH_MAX] = {0};
         bool accel_cache_path_ok = false;
         RuntimeMeshAccelPack3DKey accel_key;
-        uint64_t source_checksum = 0u;
+        char cache_dir[RAY_TRACING_RUNTIME_MESH_ASSET_PATH_MAX];
         bool loaded_persistent = false;
 
         runtime_mesh_blas_cache_3d_stamp_path(asset->path,
@@ -579,13 +581,14 @@ bool RuntimeMeshBLASCache3D_PrepareAssetSet(
                                                        file_size);
         if (cached_index >= 0) {
             gRuntimeMeshBLASCache3DDiagnostics.blasCacheHits += 1u;
+            in_use[cached_index] = true;
             call_hits += 1u;
             continue;
         }
 
         gRuntimeMeshBLASCache3DDiagnostics.blasCacheMisses += 1u;
         call_misses += 1u;
-        slot = runtime_mesh_blas_cache_3d_slot_for(asset);
+        slot = runtime_mesh_blas_cache_3d_slot_for(asset, in_use);
         if (slot < 0) {
             runtime_mesh_blas_cache_3d_set_diag("BLAS cache failed: no cache slot available");
             return false;
@@ -598,18 +601,10 @@ bool RuntimeMeshBLASCache3D_PrepareAssetSet(
             asset->document.triangle_count > 0u &&
             asset->document.triangle_count <= (size_t)UINT32_MAX &&
             (persistent_can_read || persistent_can_write)) {
-            (void)ray_tracing_runtime_mesh_asset_pack_checksum_file(asset->path,
-                                                                    &source_checksum);
-            runtime_mesh_blas_cache_3d_accel_key(asset,
-                                                 mtime_sec,
-                                                 mtime_nsec,
-                                                 file_size,
-                                                 source_checksum,
-                                                 &accel_key);
-            accel_cache_path_ok =
-                runtime_mesh_blas_cache_3d_accel_cache_path(asset->path,
-                                                            accel_cache_path,
-                                                            sizeof(accel_cache_path));
+            runtime_mesh_blas_cache_3d_accel_key(asset, &accel_key);
+            accel_cache_path_ok = asset->source_sha256[0] &&
+                runtime_mesh_blas_cache_3d_accel_cache_dir(cache_dir, sizeof(cache_dir)) &&
+                accel_path(cache_dir, asset->source_sha256, accel_cache_path, sizeof(accel_cache_path));
         }
         if (persistent_can_read && accel_cache_path_ok &&
             core_io_path_exists(accel_cache_path)) {
@@ -666,10 +661,12 @@ bool RuntimeMeshBLASCache3D_PrepareAssetSet(
             return false;
         }
 
+        in_use[slot] = true;
         entry = &gRuntimeMeshBLASCache3D[slot];
         RuntimeTriangleMesh3D_Free(&entry->local_mesh);
         memset(entry, 0, sizeof(*entry));
         entry->valid = true;
+        memcpy(entry->source_sha256, asset->source_sha256, sizeof(entry->source_sha256));
         strcpy(entry->graph_owner, asset->graph_owner);
         strcpy(entry->effective_graph_digest, asset->effective_graph_digest);
         entry->graph_generation = asset->graph_generation;

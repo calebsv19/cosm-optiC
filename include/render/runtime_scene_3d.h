@@ -47,6 +47,8 @@ typedef struct {
     int sceneObjectIndex;
     RuntimePrimitive3DKind kind;
     int materialInstancePlusOne;
+    /* Optional legacy direct-light sampling group. Zero uses primitiveIndex. */
+    int directLightSampleGroupPlusOne;
 } RuntimePrimitive3DSourceRef;
 
 typedef struct {

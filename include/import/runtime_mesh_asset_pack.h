@@ -6,7 +6,7 @@
 
 #include "core_mesh_asset.h"
 
-#define RAY_TRACING_RUNTIME_MESH_ASSET_CACHE_SCHEMA_VERSION 4u
+#define RAY_TRACING_RUNTIME_MESH_ASSET_CACHE_SCHEMA_VERSION 5u
 
 typedef struct RayTracingRuntimeMeshAssetPackSourceKey {
     char source_path[4096];

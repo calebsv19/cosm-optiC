@@ -11,8 +11,8 @@
 #include "procedural/procedural_solid_material_runtime_program.h"
 #include "procedural/procedural_solid_material_binding.h"
 
-#define RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS 32
-#define RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES 64
+#define RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS 128
+#define RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES 128
 #define RAY_TRACING_RUNTIME_MESH_ASSET_PATH_MAX 4096
 #define RAY_TRACING_RUNTIME_MESH_ASSET_MAX_NAMED_SURFACE_SELECTORS \
     PROCEDURAL_SOLID_MATERIAL_GRAPH_MAX_SELECTORS
@@ -54,6 +54,7 @@ typedef struct RayTracingRuntimeMeshAsset {
     char effective_graph_digest[65];
     unsigned long long graph_generation;
     char path[RAY_TRACING_RUNTIME_MESH_ASSET_PATH_MAX];
+    char source_sha256[65];
     bool file_stamp_valid;
     long long file_mtime_sec;
     long long file_mtime_nsec;
@@ -162,6 +163,7 @@ typedef struct RayTracingRuntimeMeshAssetInstance {
     char object_id[64];
     char asset_id[64];
     char material_owner[64];
+    int direct_light_sample_group_plus_one;
     double material_gradient[3][3], material_offset[3], material_length_squared[3];
     int asset_index;
     int scene_object_index;
@@ -193,7 +195,10 @@ typedef struct RayTracingRuntimeMeshAssetSkippedInstance {
 
 typedef struct RayTracingRuntimeMeshAssetSet {
     int asset_count;
-    RayTracingRuntimeMeshAsset assets[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS];
+    /* Keep small loads cheap. Large procedural metadata belongs on the heap. */
+    RayTracingRuntimeMeshAsset inline_asset;
+    RayTracingRuntimeMeshAsset *assets;
+    char scene_sha256[65];
     int instance_count;
     RayTracingRuntimeMeshAssetInstance instances[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES];
     RayTracingRuntimeMeshAssetInstance *dense_instances;

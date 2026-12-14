@@ -75,6 +75,7 @@ static void configure_asset(RayTracingRuntimeMeshAssetSet *set) {
     ProceduralSolidAuthoredMaterialBindingV1 *authored_binding;
     ProceduralSolidAuthoredBindingReport authored_report;
     memset(set, 0, sizeof(*set));
+    set->assets = &set->inline_asset;
     set->asset_count = 1;
     asset = &set->assets[0];
     core_mesh_asset_runtime_document_init(&asset->document);

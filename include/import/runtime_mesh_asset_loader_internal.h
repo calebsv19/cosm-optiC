@@ -65,6 +65,7 @@ bool runtime_mesh_asset_stamp_matches_path(const char* path,
 RayTracingRuntimeMeshAssetPersistentCacheMode runtime_mesh_asset_pack_cache_mode(void);
 bool runtime_mesh_asset_load_document_cached(const char* resolved_path,
                                              const char* asset_id,
+                                             char source_sha256[65],
                                              CoreMeshAssetRuntimeDocument* out_document,
                                              char* out_diagnostics,
                                              size_t out_diagnostics_size);

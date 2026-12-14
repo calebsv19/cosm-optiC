@@ -6,12 +6,13 @@
 #include <sys/stat.h>
 
 #include "core_io.h"
-#include "app/ray_tracing_sha256.h"
+#include "import/runtime_mesh_cache_integrity.h"
 #include "import/runtime_mesh_asset_pack.h"
 
 typedef struct RuntimeMeshAssetCacheEntry {
     bool valid;
     char asset_id[64];
+    char source_sha256[65];
     char path[RAY_TRACING_RUNTIME_MESH_ASSET_PATH_MAX];
     long long mtime_sec;
     long long mtime_nsec;
@@ -21,6 +22,7 @@ typedef struct RuntimeMeshAssetCacheEntry {
 
 static RuntimeMeshAssetCacheEntry
     g_runtime_mesh_asset_cache[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS];
+static unsigned int next_document_slot;
 static unsigned long long g_runtime_mesh_asset_cache_hits = 0u;
 static unsigned long long g_runtime_mesh_asset_cache_misses = 0u;
 static unsigned long long g_runtime_mesh_asset_cache_invalidations = 0u;
@@ -80,7 +82,8 @@ static bool runtime_mesh_asset_pack_cache_dir(char* out_dir, size_t out_dir_size
         out_dir[0] = '\0';
         return false;
     }
-    if (mkdir(out_dir, 0777) != 0) {
+    (void)mkdir(root, 0700);
+    if (mkdir(out_dir, 0700) != 0) {
         struct stat st;
         if (stat(out_dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
             out_dir[0] = '\0';
@@ -203,11 +206,18 @@ static int runtime_mesh_asset_cache_slot_for(const char* asset_id, const char* p
             return i;
         }
     }
-    return free_slot;
+    if (free_slot >= 0) return free_slot;
+    /* Consumers receive deep copies. Opening a second large scene must
+     * not require restarting the process when all document slots are full. */
+    unsigned int slot = next_document_slot++ % RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS;
+    core_mesh_asset_runtime_document_free(&g_runtime_mesh_asset_cache[slot].document);
+    ++g_runtime_mesh_asset_cache_invalidations;
+    return (int)slot;
 }
 
 bool runtime_mesh_asset_load_document_cached(const char* resolved_path,
                                                     const char* asset_id,
+                                                    char source_sha256[65],
                                                     CoreMeshAssetRuntimeDocument* out_document,
                                                     char* out_diagnostics,
                                                     size_t out_diagnostics_size) {
@@ -243,12 +253,18 @@ bool runtime_mesh_asset_load_document_cached(const char* resolved_path,
     }
     runtime_mesh_asset_file_stamp(&st, &mtime_sec, &mtime_nsec, &file_size);
 
+    if (!ray_tracing_runtime_mesh_asset_pack_content_key_for_source(resolved_path, &source_key)) {
+        runtime_mesh_asset_diag(out_diagnostics, out_diagnostics_size, "mesh asset content read failed");
+        return false;
+    }
+    memcpy(source_sha256, source_key.source_path + 7, 65);
     cached_index = runtime_mesh_asset_cache_find(asset_id,
                                                 resolved_path,
                                                 mtime_sec,
                                                 mtime_nsec,
                                                 file_size);
-    if (cached_index >= 0) {
+    if (cached_index >= 0 &&
+        strcmp(g_runtime_mesh_asset_cache[cached_index].source_sha256, source_sha256) == 0) {
         g_runtime_mesh_asset_cache_hits += 1u;
         g_runtime_mesh_asset_timing.asset_cache_hits += 1;
         (void)clock_gettime(CLOCK_MONOTONIC, &copy_start);
@@ -279,8 +295,7 @@ bool runtime_mesh_asset_load_document_cached(const char* resolved_path,
         g_runtime_mesh_asset_timing.asset_persistent_cache_refreshes += 1;
     }
     if (pack_cache_can_read || pack_cache_can_write) {
-        pack_cache_path_ok = ray_tracing_runtime_mesh_asset_pack_content_key_for_source(resolved_path, &source_key) &&
-                            runtime_mesh_asset_pack_cache_path(&source_key,
+        pack_cache_path_ok = runtime_mesh_asset_pack_cache_path(&source_key,
                                                                 pack_cache_path,
                                                                 sizeof(pack_cache_path));
     }
@@ -321,17 +336,18 @@ bool runtime_mesh_asset_load_document_cached(const char* resolved_path,
         memset(entry, 0, sizeof(*entry));
         return false;
     }
-    if (pack_cache_can_write && pack_cache_path_ok) {
+    {
         char verified_digest[RAY_TRACING_SHA256_HEX_SIZE] = {0};
         char pack_diagnostics[256] = {0};
         struct timespec pack_write_start = {0};
-        if (!ray_tracing_sha256_file(resolved_path, verified_digest) ||
+        if (!runtime_mesh_cache_file_digest(resolved_path, verified_digest) ||
             strcmp(source_key.source_path + 7, verified_digest) != 0) {
             core_mesh_asset_runtime_document_free(&entry->document);
             memset(entry, 0, sizeof(*entry));
             runtime_mesh_asset_diag(out_diagnostics, out_diagnostics_size, "mesh source changed during load");
             return false;
         }
+        if (!pack_cache_can_write || !pack_cache_path_ok) goto document_loaded;
         (void)clock_gettime(CLOCK_MONOTONIC, &pack_write_start);
         if (ray_tracing_runtime_mesh_asset_pack_write_cache_file(pack_cache_path,
                                                                 &source_key,
@@ -345,6 +361,7 @@ bool runtime_mesh_asset_load_document_cached(const char* resolved_path,
     }
 
 document_loaded:
+    memcpy(entry->source_sha256, source_sha256, 65);
     snprintf(entry->asset_id, sizeof(entry->asset_id), "%s", asset_id);
     snprintf(entry->path, sizeof(entry->path), "%s", resolved_path);
     entry->mtime_sec = mtime_sec;
@@ -371,6 +388,7 @@ void ray_tracing_runtime_mesh_assets_reset_cache(void) {
         }
         memset(&g_runtime_mesh_asset_cache[i], 0, sizeof(g_runtime_mesh_asset_cache[i]));
     }
+    next_document_slot = 0u;
     g_runtime_mesh_asset_cache_hits = 0u;
     g_runtime_mesh_asset_cache_misses = 0u;
     g_runtime_mesh_asset_cache_invalidations = 0u;

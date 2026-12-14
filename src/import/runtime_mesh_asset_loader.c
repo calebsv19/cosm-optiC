@@ -1,6 +1,8 @@
 #include "import/runtime_instance_material.h"
+#include "import/runtime_mesh_cache_integrity.h"
 #include "import/runtime_mesh_asset_loader_internal.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -421,6 +423,18 @@ static bool runtime_mesh_asset_append_instance(RayTracingRuntimeMeshAssetSet* se
         memset(instance, 0, sizeof(*instance));
         return false;
     }
+    json_object *ext = json_object_object_get(object, "extensions");
+    json_object *ray = json_object_object_get(ext, "ray_tracing");
+    json_object *group = NULL;
+    if (json_object_object_get_ex(ray, "direct_light_sample_group", &group)) {
+        if (!json_object_is_type(group, json_type_int) ||
+            json_object_get_int64(group) < 0 || json_object_get_int64(group) >= INT_MAX) {
+            runtime_mesh_asset_diag(out_diagnostics, out_diagnostics_size,
+                                    "invalid direct light sample group");
+            return false;
+        }
+        instance->direct_light_sample_group_plus_one = json_object_get_int(group) + 1;
+    }
     const char *owner=runtime_instance_material_owner(object);
     if(owner && !runtime_mesh_asset_copy_id(instance->material_owner,sizeof(instance->material_owner),owner,out_diagnostics,out_diagnostics_size))return false;
     instance->asset_index = asset_index;
@@ -518,6 +532,19 @@ static bool runtime_mesh_asset_load_unique_asset(const char* runtime_scene_path,
         snprintf(out_resolved_path, out_resolved_path_size, "%s", resolved_path);
     }
 
+    if (set->asset_count == 1 && set->assets == &set->inline_asset) {
+        /* Allocate once. Addresses of previously loaded documents must stay
+         * stable after publishing the set to renderer and editor consumers. */
+        RayTracingRuntimeMeshAsset *assets =
+            calloc(RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS, sizeof(*assets));
+        if (!assets) {
+            runtime_mesh_asset_diag(out_diagnostics, out_diagnostics_size, "mesh table allocation failed");
+            return false;
+        }
+        assets[0] = set->inline_asset;
+        memset(&set->inline_asset, 0, sizeof(set->inline_asset));
+        set->assets = assets;
+    }
     asset = &set->assets[set->asset_count];
     memset(asset, 0, sizeof(*asset));
     core_mesh_asset_runtime_document_init(&asset->document);
@@ -540,6 +567,7 @@ static bool runtime_mesh_asset_load_unique_asset(const char* runtime_scene_path,
     runtime_mesh_asset_probe_preview(resolved_path, &asset->preview);
     if (!runtime_mesh_asset_load_document_cached(resolved_path,
                                                 asset_id,
+                                                asset->source_sha256,
                                                 &asset->document,
                                                 out_diagnostics,
                                                 out_diagnostics_size)) {
@@ -570,6 +598,7 @@ static bool runtime_mesh_asset_load_unique_asset(const char* runtime_scene_path,
 void ray_tracing_runtime_mesh_asset_set_init(RayTracingRuntimeMeshAssetSet* set) {
     if (!set) return;
     memset(set, 0, sizeof(*set));
+    set->assets = &set->inline_asset;
 }
 
 void ray_tracing_runtime_mesh_asset_set_free(RayTracingRuntimeMeshAssetSet* set) {
@@ -591,6 +620,7 @@ void ray_tracing_runtime_mesh_asset_set_free(RayTracingRuntimeMeshAssetSet* set)
                 &set->assets[i].procedural_named_surface_selectors[selector]);
         }
     }
+    if (set->assets != &set->inline_asset) free(set->assets);
     free(set->dense_instances);
     memset(set, 0, sizeof(*set));
 }
@@ -744,6 +774,11 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
         runtime_mesh_asset_elapsed_ms_since(&stage_start);
 
     (void)clock_gettime(CLOCK_MONOTONIC, &stage_start);
+    if (!ray_tracing_sha256_bytes(scene_text, strlen(scene_text), out_set->scene_sha256)) {
+        free(scene_text);
+        runtime_mesh_asset_diag(out_diagnostics, out_diagnostics_size, "scene hash failed");
+        return false;
+    }
     root = json_tokener_parse(scene_text);
     free(scene_text);
     scene_text = NULL;
@@ -826,7 +861,9 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
                                     "mesh_asset_instance geometry_ref.id missing");
             return false;
         }
-        if (!runtime_instance_material_owner(object) && ++independent_meshes>RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES) {
+        if (!runtime_instance_material_owner(object) &&
+            (runtime_object_index >= MAX_OBJECTS ||
+             ++independent_meshes > RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES)) {
             json_object_put(root);
             ray_tracing_runtime_mesh_asset_set_free(out_set);
             runtime_mesh_asset_diag(out_diagnostics,out_diagnostics_size,"too many independent mesh instances");
@@ -1154,6 +1191,8 @@ void ray_tracing_runtime_mesh_assets_take_last_for_scene(const char* runtime_sce
     ray_tracing_runtime_mesh_assets_reset_last();
     if (!loaded) return;
     g_last_runtime_mesh_assets = *loaded;
+    if (loaded->assets == &loaded->inline_asset)
+        g_last_runtime_mesh_assets.assets = &g_last_runtime_mesh_assets.inline_asset;
     memset(loaded, 0, sizeof(*loaded));
     runtime_mesh_asset_capture_last_scene_stamp(runtime_scene_path);
 }
@@ -1161,6 +1200,9 @@ void ray_tracing_runtime_mesh_assets_take_last_for_scene(const char* runtime_sce
 bool ray_tracing_runtime_mesh_assets_last_matches_scene_file(const char* runtime_scene_path) {
     if (!runtime_scene_path || !runtime_scene_path[0]) return false;
     if (!g_last_runtime_mesh_asset_scene_stamp_valid) return false;
+    char scene_digest[RAY_TRACING_SHA256_HEX_SIZE];
+    if (!runtime_mesh_cache_file_digest(runtime_scene_path, scene_digest) ||
+        strcmp(scene_digest, g_last_runtime_mesh_assets.scene_sha256) != 0) return false;
     if (strcmp(g_last_runtime_mesh_asset_scene_path, runtime_scene_path) != 0) return false;
     if (!runtime_mesh_asset_stamp_matches_path(runtime_scene_path,
                                               g_last_runtime_mesh_asset_scene_mtime_sec,
@@ -1170,7 +1212,9 @@ bool ray_tracing_runtime_mesh_assets_last_matches_scene_file(const char* runtime
     }
     for (int i = 0; i < g_last_runtime_mesh_assets.asset_count; ++i) {
         const RayTracingRuntimeMeshAsset* asset = &g_last_runtime_mesh_assets.assets[i];
-        if (!asset->file_stamp_valid) return false;
+        char digest[RAY_TRACING_SHA256_HEX_SIZE];
+        if (!asset->file_stamp_valid || !runtime_mesh_cache_file_digest(asset->path, digest) ||
+            strcmp(digest, asset->source_sha256) != 0) return false;
         if (!runtime_mesh_asset_stamp_matches_path(asset->path,
                                                   asset->file_mtime_sec,
                                                   asset->file_mtime_nsec,

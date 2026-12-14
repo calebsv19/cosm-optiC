@@ -5,6 +5,8 @@
 #include "core_mesh_preview.h"
 #include "import/runtime_mesh_asset_loader.h"
 
+/* Shared material placements still require individual preview slots. */
+#define SCENE_EDITOR_MESH_PREVIEW_MAX_PLACEMENTS 512
 #define SCENE_EDITOR_MESH_PREVIEW_INTERACTIVE_LOD_TRIANGLES 8000u
 #define SCENE_EDITOR_MESH_PREVIEW_LOD_TRIANGLES 18000u
 

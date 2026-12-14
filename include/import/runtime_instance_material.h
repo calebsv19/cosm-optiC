@@ -31,6 +31,23 @@ static inline bool runtime_instance_same_finish(json_object *a,json_object *b) {
     }
     return true;
 }
+/* Exact equality is checked first. Only constants which have no object
+ * ownership or geometry dependency can ride on the representative. */
+static inline bool runtime_instance_finish_field(const char *key, json_object *row) {
+    const char *basic[] = {"object_id", "material_id", "surface_graph", "object_color",
+                           "roughness", "reflectivity"};
+    for (size_t i = 0; i < sizeof(basic)/sizeof(*basic); ++i)
+        if (!strcmp(key, basic[i])) return true;
+    json_object *thin = json_object_object_get(row, "glass_thin_walled");
+    if (!json_object_is_type(thin, json_type_boolean) || !json_object_get_boolean(thin))
+        return false;
+    const char *glass[] = {"alpha", "glass_transport_override", "glass_transmission",
+                           "glass_thin_walled", "glass_ior", "glass_absorption_distance",
+                           "glass_interface_tint", "glass_absorption_color"};
+    for (size_t i = 0; i < sizeof(glass)/sizeof(*glass); ++i)
+        if (!strcmp(key, glass[i])) return true;
+    return false;
+}
 static inline bool runtime_instance_compact_materials(json_object *root) {
     json_object *objects=json_object_object_get(root,"objects");
     if(!json_object_is_type(objects,json_type_array))return false;
@@ -63,7 +80,7 @@ static inline bool runtime_instance_compact_materials(json_object *root) {
             if(graph && (!cap || strcmp(cap,"optic.surface_graph_v1")))ok=false;
             json_object_object_foreach(row,key,value){
                 (void)value;
-                if(strcmp(key,"object_id") && strcmp(key,"surface_graph") && strcmp(key,"material_id"))ok=false;
+                if (!runtime_instance_finish_field(key, row)) ok=false;
             }
             json_object *nodes=json_object_object_get(json_object_object_get(row,"surface_graph"),"nodes");
             if(graph && !json_object_is_type(nodes,json_type_array))ok=false;

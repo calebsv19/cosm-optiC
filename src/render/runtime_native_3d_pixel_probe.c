@@ -1,5 +1,6 @@
 #include "render/runtime_native_3d_pixel_probe.h"
 #include <errno.h>
+#include <json-c/json.h>
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
@@ -81,9 +82,12 @@ void RuntimeNative3DPixelProbe_Shade(int x, int y,
     const RuntimeDisneyV2_3DResult* r, double ar, double ag, double ab) {
     if (!r || !selected(x, y)) return;
     pthread_mutex_lock(&output_lock);
+    /* Material slots can be shared. The primitive source identifies the
+     * placement even when the representative owns its shading program. */
+    json_object *placement = json_object_new_string(r->hitInfo.source.objectId);
     fprintf(stderr, "PIXEL_PROBE {\"stage\":\"shade\",\"x\":%d,\"y\":%d,"
         "\"sequence\":%u,\"subpass\":%u,\"object\":%d,\"triangle\":%d,"
-        "\"local_triangle\":%d,\"barycentric\":[%.12g,%.12g,%.12g],\"strand_index\":%d,\"segment_index\":%d,"
+        "\"placement_id\":%s,\"primitive\":%d,\"boundary_entering\":%d,\"local_triangle\":%d,\"barycentric\":[%.12g,%.12g,%.12g],\"strand_index\":%d,\"segment_index\":%d,"
         "\"curve_u\":%.12g,\"curve_radius\":%.12g,"
         "\"normal\":[%.9g,%.9g,%.9g],\"albedo\":[%.9g,%.9g,%.9g],"
         "\"footprint\":%d,\"unbounded\":%d,\"dx\":[%.9g,%.9g,%.9g],\"dy\":[%.9g,%.9g,%.9g],"
@@ -98,6 +102,8 @@ void RuntimeNative3DPixelProbe_Shade(int x, int y,
         "\"path_emitter_wins\":%d}\n",
         x,y,sampling?sampling->sampleSequence:0,sampling?sampling->temporalSubpassIndex:0,
         r->hitInfo.sceneObjectIndex,r->hitInfo.triangleIndex,
+        placement ? json_object_to_json_string_ext(placement, JSON_C_TO_STRING_PLAIN) : "null",
+        r->hitInfo.primitiveIndex, r->hitInfo.hasBoundaryOrientation ? r->hitInfo.boundaryEntering : -1,
         r->hitInfo.localTriangleIndex,r->hitInfo.baryU,r->hitInfo.baryV,r->hitInfo.baryW,
         r->hitInfo.curveStrandIndex,r->hitInfo.curveSegmentIndex,r->hitInfo.curveU,r->hitInfo.curveRadius,
         r->hitInfo.normal.x,r->hitInfo.normal.y,r->hitInfo.normal.z,
@@ -137,6 +143,7 @@ void RuntimeNative3DPixelProbe_Shade(int x, int y,
             state->throughputR,state->throughputG,state->throughputB,state->emitterWins,
             r->recursiveLoopTerminationReasons[v]);
     }
+    json_object_put(placement);
     pthread_mutex_unlock(&output_lock);
 }
 

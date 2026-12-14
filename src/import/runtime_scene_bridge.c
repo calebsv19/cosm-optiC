@@ -842,6 +842,20 @@ static void apply_objects(json_object *root,
     if (out_summary) out_summary->object_count = sceneSettings.objectCount;
 }
 
+static bool runtime_scene_bridge_prepare_instances(json_object *root,
+                                                   RuntimeSceneBridgePreflight *summary) {
+    if (!json_object_is_type(json_object_object_get(root, "objects"), json_type_array)) {
+        /* No material owners can be resolved here. Preserve the contract
+         * diagnostic for malformed timelines before rejecting the object list. */
+        if (RuntimeSceneTimelineValidateScene(root, summary->diagnostics, sizeof(summary->diagnostics)))
+            runtime_scene_bridge_preflight_diag(summary, "runtime scene objects missing or invalid");
+        return false;
+    }
+    if (runtime_instance_compact_materials(root)) return true;
+    runtime_scene_bridge_preflight_diag(summary, "Invalid shared instance material");
+    return false;
+}
+
 bool runtime_scene_bridge_preflight_json(const char *runtime_scene_json,
                                          RuntimeSceneBridgePreflight *out_preflight) {
     json_object *root = NULL;
@@ -857,8 +871,7 @@ bool runtime_scene_bridge_preflight_json(const char *runtime_scene_json,
         return false;
     }
 
-    if (!runtime_instance_compact_materials(root)) {
-        runtime_scene_bridge_preflight_diag(out_preflight,"Invalid shared instance material");
+    if (!runtime_scene_bridge_prepare_instances(root, out_preflight)) {
         json_object_put(root);
         return false;
     }
@@ -898,8 +911,7 @@ bool runtime_scene_bridge_apply_json_prepared(const char *runtime_scene_json,
         return false;
     }
 
-    if (!runtime_instance_compact_materials(root)) {
-        runtime_scene_bridge_preflight_diag(out_summary,"Invalid shared instance material");
+    if (!runtime_scene_bridge_prepare_instances(root, out_summary)) {
         json_object_put(root);
         return false;
     }

@@ -165,14 +165,17 @@ class WorkflowTests(unittest.TestCase):
         req = read(self.project / 'render_request.json'); req['render']['frame_count'] = 3
         write(self.project / 'render_request.json', req)
         workflow.capture(self.project, 'r1', self.renderer)
-        with patch('scene_workflow.subprocess.run', side_effect=OSError('fixture stop')):
+        # Fail native execution only. APFS staging also invokes a subprocess.
+        with patch('scene_workflow.subprocess') as renderer_process:
+            renderer_process.run.side_effect = OSError('fixture stop')
             with self.assertRaises(OSError):
                 workflow.preview(self.project, 'r1', 'short', self.renderer, 'sampled', 20, 80, 48)
         self.assertEqual(workflow.load(self.project)['previews']['short']['frames'], [0, 1, 2])
 
     def test_render_failure_retains_receipt_without_approval(self):
         self.init(); workflow.capture(self.project, 'r1', self.renderer)
-        with patch('scene_workflow.subprocess.run', side_effect=OSError('fixture failure')):
+        with patch('scene_workflow.subprocess') as renderer_process:
+            renderer_process.run.side_effect = OSError('fixture failure')
             with self.assertRaises(OSError): workflow.preview(self.project, 'r1', 'p1', self.renderer, 'sampled', 3, 80, 48)
         data = workflow.load(self.project)
         self.assertEqual(data['previews']['p1']['state'], 'failed')

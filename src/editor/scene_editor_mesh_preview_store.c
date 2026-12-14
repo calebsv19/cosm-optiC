@@ -27,7 +27,7 @@ typedef struct SceneEditorMeshPreviewStore {
     CoreMeshPreviewLodMesh interactive_lods[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS];
     CoreMeshPreviewLodMesh lods[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS];
     RayTracingRuntimeMeshAssetInstance
-        instances[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES];
+        instances[SCENE_EDITOR_MESH_PREVIEW_MAX_PLACEMENTS];
 } SceneEditorMeshPreviewStore;
 
 static SceneEditorMeshPreviewStore g_mesh_preview_store;
@@ -51,7 +51,7 @@ static void scene_editor_mesh_preview_store_add_instance(
     const RayTracingRuntimeMeshAssetInstance* source) {
     if (!source ||
         g_mesh_preview_store.instance_count >=
-            RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES ||
+            SCENE_EDITOR_MESH_PREVIEW_MAX_PLACEMENTS ||
         !SceneEditorMeshPreviewStoreGetBounds(source->asset_index)) {
         return;
     }
@@ -158,7 +158,7 @@ static void scene_editor_mesh_preview_store_prepare(const RayTracingRuntimeMeshA
         RayTracingRuntimeMeshAssetInstance recovered = skipped->preview_instance;
         int asset_index = -1;
         if (g_mesh_preview_store.instance_count >=
-                RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES ||
+                SCENE_EDITOR_MESH_PREVIEW_MAX_PLACEMENTS ||
             g_mesh_preview_store.asset_count >= RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS) {
             break;
         }

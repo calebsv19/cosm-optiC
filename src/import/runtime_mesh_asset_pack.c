@@ -1,3 +1,5 @@
+#include "import/runtime_mesh_cache_integrity.h"
+#include <stdlib.h>
 #include "import/runtime_mesh_asset_pack.h"
 
 #include <errno.h>
@@ -218,9 +220,7 @@ static bool runtime_mesh_asset_pack_write_document_file(
     if (atomic_write) {
         if (snprintf(temp_path,
                      sizeof(temp_path),
-                     "%s.tmp.%ld",
-                     path,
-                     (long)getpid()) >= (int)sizeof(temp_path)) {
+                     "%s.tmp.XXXXXX", path) >= (int)sizeof(temp_path)) {
             runtime_mesh_asset_pack_diag(out_diagnostics,
                                          out_diagnostics_size,
                                          "mesh asset pack temp path too long");
@@ -229,7 +229,14 @@ static bool runtime_mesh_asset_pack_write_document_file(
         write_path = temp_path;
     }
 
-    f = fopen(write_path, "wb");
+    if (atomic_write) {
+        int fd = mkstemp(temp_path);
+        if (fd < 0) return false;
+        f = fdopen(fd, "w+b");
+        if (!f) { close(fd); unlink(temp_path); }
+    } else {
+        f = fopen(write_path, "wb");
+    }
     if (!f) {
         runtime_mesh_asset_pack_diag(out_diagnostics, out_diagnostics_size, "mesh asset pack open failed");
         return false;
@@ -368,7 +375,8 @@ static bool runtime_mesh_asset_pack_write_document_file(
         if(!ok) {fclose(f);if(atomic_write) unlink(write_path);runtime_mesh_asset_pack_diag(out_diagnostics,out_diagnostics_size,"surface attributes write failed");return false;}
     }
 
-    if (fclose(f) != 0) {
+    bool sealed = !source_key || runtime_mesh_cache_seal(f, true);
+    if (fclose(f) != 0 || !sealed) {
         if (atomic_write) unlink(write_path);
         runtime_mesh_asset_pack_diag(out_diagnostics, out_diagnostics_size, "mesh asset pack close failed");
         return false;
@@ -438,7 +446,8 @@ static bool runtime_mesh_asset_pack_read_document_file(
         runtime_mesh_asset_pack_diag(out_diagnostics, out_diagnostics_size, "mesh asset pack open failed");
         return false;
     }
-    if (!runtime_mesh_asset_pack_read_exact(f, magic, sizeof(magic)) ||
+    if ((require_cache_key && !runtime_mesh_cache_seal(f, false)) ||
+        !runtime_mesh_asset_pack_read_exact(f, magic, sizeof(magic)) ||
         memcmp(magic, kRuntimeMeshAssetPackMagic, sizeof(magic)) != 0 ||
         !runtime_mesh_asset_pack_read_u32(f, &version) ||
         !runtime_mesh_asset_pack_read_u32(f, &endian_marker) ||
@@ -655,7 +664,7 @@ bool ray_tracing_runtime_mesh_asset_pack_content_key_for_source(
     if (!source_path || !source_path[0] || !out_key) return false;
     memset(out_key, 0, sizeof(*out_key));
     if (stat(source_path, &before) != 0 || !S_ISREG(before.st_mode) ||
-        !ray_tracing_sha256_file(source_path, digest) || stat(source_path, &after) != 0 ||
+        !runtime_mesh_cache_file_digest(source_path, digest) || stat(source_path, &after) != 0 ||
         before.st_dev != after.st_dev || before.st_ino != after.st_ino ||
         before.st_size != after.st_size || before.st_mtime != after.st_mtime) return false;
 #if defined(__APPLE__)

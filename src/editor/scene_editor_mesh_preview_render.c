@@ -64,7 +64,7 @@ typedef struct SceneEditorMeshPreviewEdgeCandidate {
 
 static SceneEditorMeshDisplayMode g_mesh_preview_mode = SCENE_EDITOR_MESH_DISPLAY_SOLID;
 static SceneEditorMeshPreviewInstanceCache
-    g_mesh_preview_gpu[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES];
+    g_mesh_preview_gpu[SCENE_EDITOR_MESH_PREVIEW_MAX_PLACEMENTS];
 
 static uint64_t scene_editor_mesh_preview_hash_bytes(uint64_t hash,
                                                      const void* bytes,
@@ -505,7 +505,7 @@ void SceneEditorMeshPreviewRenderReset(SDL_Renderer* renderer) {
     if (renderer) {
         VkRenderer* vk = (VkRenderer*)renderer;
         vk_renderer_wait_idle(vk);
-        for (int i = 0; i < RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES; ++i) {
+        for (int i = 0; i < SCENE_EDITOR_MESH_PREVIEW_MAX_PLACEMENTS; ++i) {
             for (int slot = 0; slot < SCENE_EDITOR_MESH_PREVIEW_GPU_FRAME_SLOTS; ++slot) {
                 scene_editor_mesh_preview_destroy_slot(vk, &g_mesh_preview_gpu[i].slots[slot]);
             }

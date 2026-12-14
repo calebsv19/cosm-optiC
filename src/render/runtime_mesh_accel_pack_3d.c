@@ -1,3 +1,6 @@
+#include <limits.h>
+#include "import/runtime_mesh_cache_integrity.h"
+#include <stdlib.h>
 #include "render/runtime_mesh_accel_pack_3d.h"
 
 #include "render/runtime_triangle_bvh_3d.h"
@@ -10,10 +13,8 @@
 static const unsigned char kRuntimeMeshAccelPack3DMagic[8] = {
     'R', 'T', 'M', 'B', 'V', 'H', '3', '\0'
 };
-static const uint32_t kRuntimeMeshAccelPack3DVersion = 2u;
+static const uint32_t kRuntimeMeshAccelPack3DVersion = 3u;
 static const uint32_t kRuntimeMeshAccelPack3DEndianMarker = 0x01020304u;
-static const uint64_t kRuntimeMeshAccelPack3DFnvOffset = 1469598103934665603ull;
-static const uint64_t kRuntimeMeshAccelPack3DFnvPrime = 1099511628211ull;
 
 static void runtime_mesh_accel_pack_3d_diag(char* out_diagnostics,
                                             size_t out_diagnostics_size,
@@ -89,16 +90,6 @@ static bool runtime_mesh_accel_pack_3d_read_vec3(FILE* file, Vec3* out_value) {
            runtime_mesh_accel_pack_3d_read_double(file, &out_value->z);
 }
 
-static uint64_t runtime_mesh_accel_pack_3d_hash_path(const char* source_path) {
-    uint64_t hash = kRuntimeMeshAccelPack3DFnvOffset;
-    const unsigned char* p = (const unsigned char*)source_path;
-    while (p && *p) {
-        hash ^= (uint64_t)(*p++);
-        hash *= kRuntimeMeshAccelPack3DFnvPrime;
-    }
-    return hash;
-}
-
 static bool runtime_mesh_accel_pack_3d_write_key(FILE* file,
                                                  const RuntimeMeshAccelPack3DKey* key) {
     const RayTracingRuntimeMeshAssetPackSourceKey* source = key ? &key->source_key : NULL;
@@ -170,7 +161,13 @@ static bool runtime_mesh_accel_pack_3d_key_matches(
 
 static bool accel_surface_write(FILE *f,const RuntimeTriangle3D *triangle) {
     if(!runtime_mesh_accel_pack_3d_write_u32(f,triangle->hasSurfaceUV?1:0)) return false;
-    if(!triangle->hasSurfaceUV) return true;
+    if (!triangle->hasSurfaceUV) {
+        return runtime_mesh_accel_pack_3d_write_u32(f, triangle->hasVertexNormals ? 1u : 0u) &&
+               (!triangle->hasVertexNormals ||
+                (runtime_mesh_accel_pack_3d_write_vec3(f, triangle->vertexNormal0) &&
+                 runtime_mesh_accel_pack_3d_write_vec3(f, triangle->vertexNormal1) &&
+                 runtime_mesh_accel_pack_3d_write_vec3(f, triangle->vertexNormal2)));
+    }
     if(!runtime_mesh_accel_pack_3d_write_exact(f,triangle->uvSetId,64)) return false;
     for(int k=0;k<3;++k) {
         const CoreMeshAssetSurfaceCorner *c=&triangle->surfaceCorners[k];
@@ -182,7 +179,13 @@ static bool accel_surface_write(FILE *f,const RuntimeTriangle3D *triangle) {
 }
 static bool accel_surface_read(FILE *f,RuntimeTriangle3D *triangle) {
     uint32_t active;if(!runtime_mesh_accel_pack_3d_read_u32(f,&active) || active>1) return false;
-    if(!active) return true;
+    if (!active) {
+        if (!runtime_mesh_accel_pack_3d_read_u32(f, &active) || active > 1) return false;
+        triangle->hasVertexNormals = active != 0;
+        return !active || (runtime_mesh_accel_pack_3d_read_vec3(f, &triangle->vertexNormal0) &&
+                           runtime_mesh_accel_pack_3d_read_vec3(f, &triangle->vertexNormal1) &&
+                           runtime_mesh_accel_pack_3d_read_vec3(f, &triangle->vertexNormal2));
+    }
     if(!runtime_mesh_accel_pack_3d_read_exact(f,triangle->uvSetId,64)) return false;
     Vec3 normals[3];
     for(int k=0;k<3;++k) {
@@ -241,28 +244,6 @@ static bool runtime_mesh_accel_pack_3d_read_triangle(FILE* file,
     return true;
 }
 
-bool RuntimeMeshAccelPack3D_CachePathForSource(const char* cache_root,
-                                               const char* source_path,
-                                               char* out_path,
-                                               size_t out_path_size) {
-    uint64_t hash = 0u;
-    if (out_path && out_path_size > 0u) out_path[0] = '\0';
-    if (!cache_root || !cache_root[0] || !source_path || !source_path[0] ||
-        !out_path || out_path_size == 0u) {
-        return false;
-    }
-    hash = runtime_mesh_accel_pack_3d_hash_path(source_path);
-    if (snprintf(out_path,
-                 out_path_size,
-                 "%s/%016llx.rtmaccel",
-                 cache_root,
-                 (unsigned long long)hash) >= (int)out_path_size) {
-        out_path[0] = '\0';
-        return false;
-    }
-    return true;
-}
-
 bool RuntimeMeshAccelPack3D_WriteCacheFile(const char* path,
                                            const RuntimeMeshAccelPack3DKey* key,
                                            const RuntimeTriangleMesh3D* mesh,
@@ -279,15 +260,20 @@ bool RuntimeMeshAccelPack3D_WriteCacheFile(const char* path,
                                         "mesh accel cache write input invalid");
         return false;
     }
-    if (snprintf(temp_path, sizeof(temp_path), "%s.tmp.%ld", path, (long)getpid()) >=
+    if (snprintf(temp_path, sizeof(temp_path), "%s.tmp.XXXXXX", path) >=
         (int)sizeof(temp_path)) {
         runtime_mesh_accel_pack_3d_diag(out_diagnostics,
                                         out_diagnostics_size,
                                         "mesh accel cache temp path too long");
         return false;
     }
-    file = fopen(temp_path, "wb");
+    int fd = mkstemp(temp_path);
+    if (fd >= 0) file = fdopen(fd, "w+b");
     if (!file) {
+        if (fd >= 0) {
+            close(fd);
+            unlink(temp_path);
+        }
         runtime_mesh_accel_pack_3d_diag(out_diagnostics,
                                         out_diagnostics_size,
                                         "mesh accel cache temp open failed");
@@ -328,7 +314,8 @@ bool RuntimeMeshAccelPack3D_WriteCacheFile(const char* path,
                                         "mesh accel cache bvh write failed");
         return false;
     }
-    if (fclose(file) != 0) {
+    bool sealed = runtime_mesh_cache_seal(file, true);
+    if (fclose(file) != 0 || !sealed) {
         unlink(temp_path);
         runtime_mesh_accel_pack_3d_diag(out_diagnostics,
                                         out_diagnostics_size,
@@ -372,7 +359,8 @@ bool RuntimeMeshAccelPack3D_ReadCacheFile(const char* path,
                                         "mesh accel cache open failed");
         return false;
     }
-    if (!runtime_mesh_accel_pack_3d_read_exact(file, magic, sizeof(magic)) ||
+    if (!runtime_mesh_cache_seal(file, false) ||
+        !runtime_mesh_accel_pack_3d_read_exact(file, magic, sizeof(magic)) ||
         memcmp(magic, kRuntimeMeshAccelPack3DMagic, sizeof(magic)) != 0 ||
         !runtime_mesh_accel_pack_3d_read_u32(file, &version) ||
         !runtime_mesh_accel_pack_3d_read_u32(file, &endian) ||
@@ -383,7 +371,8 @@ bool RuntimeMeshAccelPack3D_ReadCacheFile(const char* path,
         !runtime_mesh_accel_pack_3d_read_u32(file, &triangle_count) ||
         !runtime_mesh_accel_pack_3d_read_u32(file, &source_triangle_count) ||
         triangle_count == 0u ||
-        source_triangle_count == 0u) {
+        source_triangle_count != expected_key->source_triangle_count ||
+        triangle_count > source_triangle_count || source_triangle_count > INT_MAX) {
         fclose(file);
         runtime_mesh_accel_pack_3d_diag(out_diagnostics,
                                         out_diagnostics_size,

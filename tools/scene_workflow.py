@@ -13,6 +13,7 @@ import struct
 import subprocess
 import tempfile
 
+from scene_asset_storage import copy_asset
 from scene_workflow_bundle import (REPO, contained, read, safe_id, seal, sha,
                                    snapshot_inputs, verify, write)
 
@@ -113,7 +114,7 @@ def preview(root, revision, run_id, renderer, mode, samples, width, height):
         dest = root / 'previews' / run_id
         if dest.exists() or run_id in data['previews']:
             raise ValueError('preview run exists')
-        shutil.copytree(source, dest / 'inputs')
+        shutil.copytree(source, dest / 'inputs', copy_function=copy_asset)
         verify(dest / 'inputs')
         intent = read(source / 'render_request.json')
         spectral = intent.get('schema_version') == 'ray_tracing_agent_render_request_v2'
@@ -132,8 +133,12 @@ def preview(root, revision, run_id, renderer, mode, samples, width, height):
         save(root, data)
     # Do not hold project lock through native execution; editing remains usable.
     try:
-        env = dict(os.environ, RAY_TRACING_PROGRAM_ROOT=str(dest / 'inputs'),
-            RAY_TRACING_RUNTIME_MESH_ASSET_PACK_CACHE_ROOT=str(dest / 'cache'))
+        env = dict(os.environ, RAY_TRACING_PROGRAM_ROOT=str(dest / 'inputs'))
+        # The BLAS cache follows the pack root unless explicitly overridden.
+        # Keep derived files outside the immutable revision and export trees.
+        if not env.get('RAY_TRACING_RUNTIME_MESH_ASSET_PACK_CACHE_ROOT'):
+            env['RAY_TRACING_RUNTIME_MESH_ASSET_PACK_CACHE_ROOT'] = str(
+                contained(root, '.mesh_cache'))
         for index in indices:
             request = json.loads(json.dumps(intent))
             request['run_id'] = f'{run_id}-{index}'
@@ -213,7 +218,7 @@ def export(root, revision, output, purpose='final'):
             raise ValueError('cannot export inside revisions')
         output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='.export-', dir=output.parent) as tmp:
-            stage = Path(tmp) / 'bundle'; shutil.copytree(source, stage)
+            stage = Path(tmp) / 'bundle'; shutil.copytree(source, stage, copy_function=copy_asset)
             verify(stage); stage.rename(output)
     return dict(verify(output), purpose=purpose, visually_approved=data['revisions'][revision]['state'] == 'visually_approved')
 

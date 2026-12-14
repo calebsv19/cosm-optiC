@@ -182,8 +182,13 @@ static uint32_t runtime_direct_light_3d_seed_from_light_hit(
                                                  0xd3a2646cU);
         seed ^= runtime_direct_light_3d_hash_u32((uint32_t)(hit->triangleIndex + 1) *
                                                  83492791U);
-        seed ^= runtime_direct_light_3d_hash_u32((uint32_t)(hit->primitiveIndex + 1) *
-                                                 2654435761U);
+        /* Splitting an ordered batch into placements must not reshuffle its
+         * light samples. This override never changes picking or material IDs. */
+        uint32_t group = (uint32_t)hit->primitiveIndex + 1u;
+        if (hit->source.kind == RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH &&
+            hit->source.directLightSampleGroupPlusOne > 0)
+            group = (uint32_t)hit->source.directLightSampleGroupPlusOne;
+        seed ^= runtime_direct_light_3d_hash_u32(group * 2654435761U);
     }
     return runtime_direct_light_3d_hash_u32(seed);
 }
