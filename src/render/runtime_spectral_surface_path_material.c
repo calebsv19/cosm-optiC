@@ -53,13 +53,34 @@ bool spectral_path_material(const RuntimeSpectralSurfacePath *context,
             m.slope_v=payload.microdetailSlopeV;
         }
         SpectralFinish base = spectral_finish(response,nm,1);
+        /* A dielectric covering and a steel conductor share a filtered area.
+         * Sample and evaluate both through the existing joint mixture. */
+        if (payload.machined && !material && !payload.finishCount) {
+            base.opaque_dielectric=true;
+            base.diffuse=base.specular=1;
+            base.probability=.5;
+            base.ggx.specularF0R=base.ggx.specularF0G=base.ggx.specularF0B=.04;
+            SpectralFinish steel={.rho=payload.steelF0,.specular=1,.probability=1,
+                .area=payload.steelArea,.ggx=base.ggx};
+            steel.ggx.specularF0R=steel.ggx.specularF0G=steel.ggx.specularF0B=payload.steelF0;
+            steel.ggx.roughness=payload.steelRoughness;
+            steel.ggx.anisotropy=payload.brushStrength;
+            steel.ggx.machiningDirection=payload.machiningDirection;
+            if (steel.area>=1) base=steel;
+            else if (steel.area>0) {
+                base.area=1-steel.area;
+                m.finishes[0]=base;
+                m.finishes[1]=steel;
+                m.finish_count=2;
+            }
+        }
         m.rho=base.rho;
         m.diffuse=base.diffuse;
         m.specular=base.specular;
         m.ggx=base.ggx;
         m.opaque_dielectric=base.opaque_dielectric;
-        m.finish_count=payload.finishCount;
-        for (int i=0; i<m.finish_count; ++i) {
+        if (payload.finishCount) m.finish_count=payload.finishCount;
+        for (int i=0; i<payload.finishCount; ++i) {
             RuntimeOpaqueResponse3D part=payload.finishes[i];
             if (material) {
                 part.coatedDielectric=true;

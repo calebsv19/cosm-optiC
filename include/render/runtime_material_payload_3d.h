@@ -54,6 +54,9 @@ typedef struct {
     double detailCoverage;
     double layerCoverage;
     int finishCount;
+    bool machined;
+    Vec3 machiningDirection;
+    double steelArea, steelRoughness, steelF0, brushStrength;
     double finishArea[OPTIC_MAX_FINISHES];
     unsigned char finishSlot[OPTIC_MAX_FINISHES];
     Vec3 finishNormal[OPTIC_MAX_FINISHES];

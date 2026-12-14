@@ -7,7 +7,9 @@
 
 RuntimeSpectralTransportRoute RuntimeSpectralTransport_Route(const RuntimeSpectralPencil *p) {
     if(p->surface_path.enabled)return RUNTIME_SPECTRAL_SURFACE_PATH;
-    if(p->map.enabled)return RUNTIME_SPECTRAL_PHOTON_MAP;
+    /* Disabling deposits retains the declared lamps and the map estimator's
+     * direct term. Selecting the default camera path would discard both. */
+    if(p->map.enabled || p->map.source_count>0)return RUNTIME_SPECTRAL_PHOTON_MAP;
     if(p->diffuse.enabled)return RUNTIME_SPECTRAL_TWO_SURFACE_CALIBRATION;
     if(p->count)return RUNTIME_SPECTRAL_PENCIL_CALIBRATION;
     if(p->legacy_direct)return RUNTIME_SPECTRAL_LEGACY_DIRECT;

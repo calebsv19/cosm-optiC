@@ -360,6 +360,12 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
                 RuntimeScene3D_Reset(scene);
                 return false;
             }
+            /* Odd reflections reverse winding, but the source solid's outside
+             * stays outside. Preserve corner order and barycentric attributes. */
+            if (instance->scale_x * instance->scale_y * instance->scale_z < 0.0) {
+                RuntimeTriangle3D *dst = &scene->triangleMesh.triangles[scene->triangleMesh.triangleCount - 1];
+                dst->normal = vec3_scale(dst->normal, -1.0);
+            }
             if (runtime_scene_3d_builder_smooth_mesh_shading_enabled() &&
                 document->vertex_normal_count == document->vertex_count) {
                 RuntimeTriangle3D* appended =

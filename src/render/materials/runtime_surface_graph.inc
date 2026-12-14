@@ -882,9 +882,10 @@ static bool graph_resolve_cut(const HitInfo3D *hit,RuntimeMaterialPayload3D *out
         neighborhood.rest_origin=s->rest.origin;
         if (s->rest.cut) neighborhood.coat_depths=s->rest.threshold;
     }
+    double moments[2]={0};
     SamplingCoordinatesPrepared prepared_sampling;
     if (s->composition && (!sampling_prepare_coordinates(hit,&prepared_sampling) ||
-        !sampling_graph_inputs_prepared(hit,program,&inputs,&prepared_sampling)))
+        !sampling_graph_inputs_prepared(hit,program,&inputs,&prepared_sampling,moments)))
         return false;
     if (!(s->composition ? core_surface_graph_evaluate_with_inputs(program, &q, &inputs, &result)
                           : surface_field_eval(&neighborhood, program, &q, &result)))
@@ -895,7 +896,18 @@ static bool graph_resolve_cut(const HitInfo3D *hit,RuntimeMaterialPayload3D *out
     out->baseColorB = out->bsdf.baseColorB = result.color[2];
     if (result.has_roughness)
         out->bsdf.roughness = result.roughness;
-    if (s->composition) return sampling_apply_response_prepared(hit,out,&prepared_sampling);
+    if (s->composition) {
+        if (!sampling_apply_response_prepared(hit,out,&prepared_sampling)) return false;
+        int index=hit->sceneObjectIndex;
+        if (sampling[index].score.count) {
+            SamplingCoordinatesPrepared *p=&prepared_sampling;
+            Vec3 dx=vec3_add(vec3_scale(p->du,p->dx[0]),vec3_scale(p->dv,p->dx[1]));
+            Vec3 dy=vec3_add(vec3_scale(p->du,p->dy[0]),vec3_scale(p->dv,p->dy[1]));
+            score_apply(&sampling[index].score,&bindings[index],hit,dx,dy,out);
+        }
+        machining_apply(&sampling[index].machining,&bindings[index],hit,moments,out);
+        return true;
+    }
     out->layerCoverage = 0;
     return layer_apply(&neighborhood, &s->detail, &q, out) && detail_apply(&neighborhood, s, hit, normal, gradients, &q, out);
 }

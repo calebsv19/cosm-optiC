@@ -8,7 +8,11 @@
 #define SAMPLING_MAX_BYTES (128u * 1024u * 1024u)
 #define SAMPLING_RESOLUTION 256u
 #include "runtime_surface_resource_cache.inc"
+#include "runtime_machining.inc"
+#include "runtime_score.inc"
 typedef struct SurfaceSampling {
+    Machining machining;
+    ScoreField score;
     bool declared, valid, composition;
     double period[2], normal_strength, height_m;
     RuntimeMaterialPayload3D base;
@@ -181,6 +185,12 @@ static bool sampling_read(json_object *o, json_object *row, SurfaceSampling *s) 
                 return false;
         }
     }
+    if (field(decl,"score_v1") && (!s->composition || map.version!=3 ||
+        !token(o,"object_type","mesh_asset_instance") || !s->images[3].values ||
+        !score_read(field(decl,"score_v1"),&s->score))) return false;
+    if (field(decl,"machining") && (!s->composition || map.version!=3 ||
+        !token(o,"object_type","mesh_asset_instance") || !s->images[1].values ||
+        !machining_read(field(decl,"machining"),&s->machining))) return false;
     if (s->images[2].values && s->images[3].values)
         return false;
     if (s->height_m > 0 && !s->images[3].values)
@@ -649,7 +659,7 @@ bool RuntimeSurfaceSamplingApplyResponse(const HitInfo3D *hit,RuntimeMaterialPay
     return sampling_apply_response_prepared(hit,payload,NULL);
 }
 static bool sampling_graph_inputs_prepared(const HitInfo3D *hit,const CoreSurfaceGraph *program,
-                                      CoreSurfaceGraphInputs *inputs,const SamplingCoordinatesPrepared *prepared) {
+                                      CoreSurfaceGraphInputs *inputs,const SamplingCoordinatesPrepared *prepared, double *moments) {
     if(!hit || !program || !inputs || !RuntimeSurfaceSamplingActive(hit->sceneObjectIndex))return false;
     memset(inputs,0,sizeof(*inputs));
     SurfaceSampling *s=&sampling[hit->sceneObjectIndex];
@@ -658,6 +668,12 @@ static bool sampling_graph_inputs_prepared(const HitInfo3D *hit,const CoreSurfac
     if(!prepared){if(!sampling_prepare_coordinates(hit,&local))return false;prepared=&local;}
     const double *uv=prepared->uv,*dx=prepared->dx,*dy=prepared->dy;
     double sampled[4][8]={{0}};bool ready[4]={0};
+    if (moments && s->machining.steel>0) {
+        if (!sampling_pyramid_sample(hit,&s->images[1],uv,dx,dy,sampled[1],NULL)) return false;
+        ready[1]=true;
+        moments[0]=sampled[1][1];
+        moments[1]=sampled[1][2];
+    }
     for(size_t i=0;i<program->count;++i) {
         const CoreSurfaceGraphNode *node=&program->nodes[i];
         if(node->kind!=CORE_SG_IMAGE_COLOR && node->kind!=CORE_SG_IMAGE_SCALAR)continue;
@@ -684,5 +700,5 @@ static bool sampling_graph_inputs_prepared(const HitInfo3D *hit,const CoreSurfac
 
 bool RuntimeSurfaceSamplingGraphInputs(const HitInfo3D *hit,const CoreSurfaceGraph *program,
                                       CoreSurfaceGraphInputs *inputs) {
-    return sampling_graph_inputs_prepared(hit,program,inputs,NULL);
+    return sampling_graph_inputs_prepared(hit,program,inputs,NULL,NULL);
 }

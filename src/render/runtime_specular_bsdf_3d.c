@@ -7,6 +7,7 @@ static double clamp01(double x) { return fmax(0.0, fmin(1.0, x)); }
 static double alpha_for(const RuntimePrincipledBSDF3D *bsdf) {
     return fmax(bsdf->roughness * bsdf->roughness, 1e-3);
 }
+#include "runtime_brushed_ggx.inc"
 static double distribution(double alpha, double nh) {
     const double a2 = alpha * alpha;
     const double denominator = nh * nh * (a2 - 1.0) + 1.0;
@@ -53,6 +54,13 @@ Vec3 RuntimeSpecularBSDF3D_EvaluateCos(const RuntimePrincipledBSDF3D *bsdf,
     double nh = vec3_dot(normal, half), vh = vec3_dot(view, half);
     if (nh <= 0 || vh <= 0) return vec3(0, 0, 0);
     double nv = vec3_dot(normal, view), nl = vec3_dot(normal, direction);
+    BrushFrame f;
+    if (brush_frame(bsdf,normal,&f)) {
+        double factor=brush_ndf(f,half,nh)*brush_g1(f,view,nv)*brush_g1(f,direction,nl)/(4*nv);
+        return vec3(RuntimePrincipledBSDF3D_FresnelSchlick(vh,bsdf->specularF0R)*factor,
+                    RuntimePrincipledBSDF3D_FresnelSchlick(vh,bsdf->specularF0G)*factor,
+                    RuntimePrincipledBSDF3D_FresnelSchlick(vh,bsdf->specularF0B)*factor);
+    }
     return RuntimeSpecularBSDF3D_EvaluateCosines(bsdf, nv, nl, nh, vh);
 }
 
@@ -67,6 +75,8 @@ double RuntimeSpecularBSDF3D_Pdf(const RuntimePrincipledBSDF3D *bsdf,
     Vec3 half = vec3_normalize(vec3_add(view, direction));
     double nh = vec3_dot(normal, half), vh = vec3_dot(view, half);
     if (!(nh > 0.0) || !(vh > 1e-9)) return 0.0;
+    BrushFrame f;
+    if (brush_frame(bsdf,normal,&f)) return brush_ndf(f,half,nh)*nh/(4*vh);
     return distribution(alpha_for(bsdf), nh) * nh / (4.0 * vh);
 }
 RuntimeSpecularBSDF3DSample RuntimeSpecularBSDF3D_Sample(
@@ -87,6 +97,12 @@ RuntimeSpecularBSDF3DSample RuntimeSpecularBSDF3D_Sample(
     double sine = sqrt(fmax(0.0, 1.0 - nh * nh));
     Vec3 half = vec3_normalize(vec3_add(vec3_scale(normal, nh),
         vec3_add(vec3_scale(tangent, sine * cos(phi)), vec3_scale(bitangent, sine * sin(phi)))));
+    BrushFrame f;
+    bool brushed=brush_frame(bsdf,normal,&f);
+    if (brushed) {
+        half=brush_half(f,normal,phi,v);
+        nh=vec3_dot(normal,half);
+    }
     double vh = vec3_dot(view, half);
     if (!(vh > 1e-9)) return sample;
     sample.direction = vec3_normalize(vec3_sub(vec3_scale(half, 2.0 * vh), view));
@@ -97,6 +113,8 @@ RuntimeSpecularBSDF3DSample RuntimeSpecularBSDF3D_Sample(
     double nv = vec3_dot(normal, view);
     double scale = distribution(alpha, nh) * masking(alpha, nv) * masking(alpha, sample.cosTheta) /
                    (4.0 * nv * sample.pdf);
+    if (brushed) scale=brush_ndf(f,half,nh)*brush_g1(f,view,nv)*
+        brush_g1(f,sample.direction,sample.cosTheta)/(4*nv*sample.pdf);
     sample.throughputR = RuntimePrincipledBSDF3D_FresnelSchlick(vh, bsdf->specularF0R) * scale;
     sample.throughputG = RuntimePrincipledBSDF3D_FresnelSchlick(vh, bsdf->specularF0G) * scale;
     sample.throughputB = RuntimePrincipledBSDF3D_FresnelSchlick(vh, bsdf->specularF0B) * scale;
@@ -114,7 +132,7 @@ bool RuntimeSpecularBSDF3D_TransportFootprint(const RuntimeMaterialPayload3D *pa
     /* Reset stale differential state on every refusal, leaving the transport ray intact. */
     (void)RuntimeRay3D_TransportIdealFootprint(NULL,vec3(0,0,1),
         RUNTIME_RAY_IDEAL_REFLECTION,1,1,ray);
-    if (!payload || !payload->valid || !bsdf || !bsdf->valid || !hit ||
+    if (!payload || !payload->valid || !bsdf || !bsdf->valid || !hit || bsdf->anisotropy>0 ||
         payload->hasGlassTransportOverride || payload->hasMicrodetailNormal ||
         !isfinite(payload->transparency) || payload->transparency>1e-6 ||
         !isfinite(bsdf->transmissionWeight) || bsdf->transmissionWeight>1e-9 ||

@@ -29,6 +29,9 @@ typedef struct RuntimePrincipledBSDF3D {
     double emissiveG;
     double emissiveB;
     double emissiveStrength;
+    /* Zero preserves the original isotropic reflection path. */
+    double anisotropy;
+    Vec3 machiningDirection;
 } RuntimePrincipledBSDF3D;
 
 RuntimePrincipledBSDF3D RuntimePrincipledBSDF3D_Default(void);

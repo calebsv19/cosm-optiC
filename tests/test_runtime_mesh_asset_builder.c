@@ -1354,7 +1354,7 @@ static int test_bridge_builder_consumes_retained_mesh_assets(void) {
     return 0;
 }
 
-static void test_unbounded_far_limit_preserves_near_exclusion(void) {
+static void test_unbounded_far_limit_preserves_near_exclusion(double sign_x) {
     RuntimeScene3D scene;
     RayTracingRuntimeMeshAssetSet set;
     RuntimeScene3D_Init(&scene);
@@ -1377,11 +1377,15 @@ static void test_unbounded_far_limit_preserves_near_exclusion(void) {
     snprintf(set.instances[0].asset_id, sizeof(set.instances[0].asset_id), "near_exclusion");
     snprintf(set.instances[0].object_id, sizeof(set.instances[0].object_id), "near_object");
     set.instances[0].scale_x = set.instances[0].scale_y = set.instances[0].scale_z = 1;
+    set.instances[0].scale_x = sign_x;
     assert_true("near_exclusion_append", RuntimeScene3DBuilder_AppendMeshAssetSet(&scene, &set));
     assert_true("near_exclusion_rebuild", RuntimeSceneAcceleration3D_RebuildPreparedFromSceneAndMeshAssets(&scene, &set));
-    Ray3D ray = RuntimeRay3D_Make(vec3(0.25, 0.25, 1e-5), vec3(0, 0, -1));
+    Ray3D ray = RuntimeRay3D_Make(vec3(0.25 * sign_x, 0.25, 1e-5), vec3(0, 0, -1));
     HitInfo3D hit = {0};
     assert_true("near_exclusion_unbounded_hit", RuntimeSceneAcceleration3D_TraceFirstHit(&scene, &ray, 1e-4, 1e30, &hit) == RUNTIME_SCENE_ACCEL_3D_TRACE_HIT);
+    assert_true("outside ray enters the source solid", hit.boundaryEntering);
+    if (scene.triangleMesh.triangleCount == 2)
+        assert_near("world mesh preserves source outside", scene.triangleMesh.triangles[1].normal.z, 1, 1e-9);
     assert_near("near_exclusion_finds_next_surface", hit.t, 1.00001, 1e-9);
     RuntimeScene3D_Free(&scene);
     ray_tracing_runtime_mesh_asset_set_free(&set);
@@ -1390,7 +1394,8 @@ static void test_unbounded_far_limit_preserves_near_exclusion(void) {
 }
 
 int main(void) {
-    test_unbounded_far_limit_preserves_near_exclusion();
+    test_unbounded_far_limit_preserves_near_exclusion(1);
+    test_unbounded_far_limit_preserves_near_exclusion(-1);
     test_append_mesh_asset_set_preserves_scene_object_lookup();
     test_mesh_blas_cache_reuses_loaded_assets();
     test_mesh_blas_cache_tracks_procedural_identity();
