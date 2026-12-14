@@ -14,12 +14,16 @@
 #include "import/runtime_scene_bridge.h"
 #include "material/material_manager.h"
 #include "render/material_bsdf.h"
+#include "render/runtime_surface_graph.h"
+#include "render/runtime_opaque_response_3d.h"
 #include "render/runtime_material_texture_3d.h"
 #include "render/runtime_material_texture_stack_3d.h"
 
 typedef struct MaterialPreviewResolvedVariant {
     char label[MATERIAL_PREVIEW_MAX_VARIANT_LABEL];
     SceneObject object;
+    bool coated;
+    double f0;
 } MaterialPreviewResolvedVariant;
 
 static void material_preview_set_diag(char* out, size_t out_size, const char* message) {
@@ -175,26 +179,15 @@ static void material_preview_eval_surface(const SceneObject* object,
     }
 }
 
-static void material_preview_shade_pixel(const RuntimeMaterialSurfaceEval* eval,
-                                         const SceneObject* object,
-                                         double u,
-                                         double v,
-                                         Uint8 bg_r,
-                                         Uint8 bg_g,
-                                         Uint8 bg_b,
-                                         Uint8* out_r,
-                                         Uint8* out_g,
-                                         Uint8* out_b) {
-    MaterialPreviewSurfaceShadePixel(eval,
-                                     object,
-                                     u,
-                                     v,
-                                     bg_r,
-                                     bg_g,
-                                     bg_b,
-                                     out_r,
-                                     out_g,
-                                     out_b);
+/* These overrides describe the legacy preset or texture-stack controls. */
+static bool material_preview_legacy_variant(const MaterialPreviewVariantOverrides *v) {
+    return v && (v->has_material_id || v->has_alpha || v->has_reflectivity ||
+        v->has_emissive_strength || v->has_texture_id || v->has_texture_strength ||
+        v->has_texture_scale || v->has_texture_offset_u || v->has_texture_offset_v ||
+        v->has_texture_seed || v->has_texture_pattern_mode || v->has_texture_coverage ||
+        v->has_texture_grain || v->has_texture_edge_softness || v->has_texture_flow ||
+        v->has_texture_color_depth || v->has_texture_surface_damage || v->has_texture_contrast ||
+        v->has_preview_overlay);
 }
 
 static bool material_preview_write_surface(const char* output_path,
@@ -251,6 +244,12 @@ static bool material_preview_write_summary(const MaterialPreviewRequest* request
         RuntimeMaterialTexture3DParams params = RuntimeMaterialTexture3DParamsFromObject(object);
         json_object* entry = json_object_new_object();
         json_object_object_add(entry, "label", json_object_new_string(variants[i].label[0] ? variants[i].label : "base"));
+        json_object_object_add(entry, "shading", json_object_new_string(variants[i].coated ?
+            "authored_coating_viewport_light" : "legacy_swatch"));
+        if (variants[i].coated) {
+            json_object_object_add(entry, "dielectric_f0", json_object_new_double(variants[i].f0));
+            json_object_object_add(entry, "view_angle_deg", json_object_new_double(request->view_angle_deg));
+        }
         json_object_object_add(entry, "material_id", json_object_new_int(object->material_id));
         json_object_object_add(entry, "object_color", json_object_new_int(object->color & 0xFFFFFF));
         json_object_object_add(entry, "alpha", json_object_new_double(object->alpha));
@@ -368,6 +367,13 @@ bool MaterialPreviewHeadlessRun(const MaterialPreviewRequest* request,
         material_preview_set_diag(out_diagnostics, out_diagnostics_size, "failed to allocate preview buffer");
         return false;
     }
+    RuntimeMaterialPayload3D payload;
+    RuntimeOpaqueResponse3D response;
+    bool coated = RuntimeSurfaceGraphDielectricF0(scene_index,NULL) &&
+        RuntimeMaterialPayload3D_ResolveFromSceneObjectIndex(scene_index,&payload) &&
+        RuntimeOpaqueResponse3D_Resolve(&payload,NULL,&response) && response.coatedDielectric;
+    double angle = request->view_angle_deg * M_PI / 180;
+    Vec3 view = vec3(sin(angle),0,cos(angle));
     for (int variant_index = 0; variant_index < variant_count; ++variant_index) {
         const MaterialPreviewVariantOverrides* request_variant =
             request->variant_count > 0 ? &request->variants[variant_index] : NULL;
@@ -382,6 +388,8 @@ bool MaterialPreviewHeadlessRun(const MaterialPreviewRequest* request,
         int swatch_y0 = origin_y + pad;
         int swatch_x1 = origin_x + request->cell_width - pad;
         int swatch_y1 = origin_y + request->cell_height - pad;
+        variant->coated = coated && !material_preview_legacy_variant(request_variant);
+        variant->f0 = variant->coated ? response.dielectricF0 : 0;
         variant->object = sceneSettings.sceneObjects[scene_index];
         if (request_variant) {
             snprintf(variant->label,
@@ -406,22 +414,30 @@ bool MaterialPreviewHeadlessRun(const MaterialPreviewRequest* request,
                 if (x >= swatch_x0 && x < swatch_x1 && y >= swatch_y0 && y < swatch_y1) {
                     double u = (double)(x - swatch_x0) / (double)((swatch_x1 - swatch_x0) - 1);
                     double v = (double)(y - swatch_y0) / (double)((swatch_y1 - swatch_y0) - 1);
-                    material_preview_eval_surface(&variant->object,
-                                                  scene_index,
-                                                  request_variant,
-                                                  u,
-                                                  v,
-                                                  &eval);
-                    material_preview_shade_pixel(&eval,
-                                                 &variant->object,
-                                                 u,
-                                                 v,
-                                                 bg_r,
-                                                 bg_g,
-                                                 bg_b,
-                                                 &out_r,
-                                                 &out_g,
-                                                 &out_b);
+                    if (variant->coated) {
+                        if (!RuntimeSurfaceGraphSampleSwatch(scene_index,u,v,&eval) || !eval.coatedDielectric) {
+                            free(pixels);
+                            material_preview_set_diag(out_diagnostics,out_diagnostics_size,"failed to sample authored coating");
+                            return false;
+                        }
+                        if (request_variant && request_variant->has_roughness)
+                            eval.roughness = fmax(.02,variant->object.roughness);
+                        if (request_variant && request_variant->has_object_color) {
+                            int color = variant->object.color;
+                            eval.colorR = ((color >> 16) & 255) / 255.0;
+                            eval.colorG = ((color >> 8) & 255) / 255.0;
+                            eval.colorB = (color & 255) / 255.0;
+                        }
+                        Vec3 normal = eval.worldNormalActive ?
+                            vec3(eval.worldNormal[0],eval.worldNormal[1],eval.worldNormal[2]) :
+                            vec3((u-.5)*1.6,(v-.5)*1.6,1);
+                        SDL_Color rgb = MaterialPreviewShadeCoating(&eval,normal,view);
+                        out_r=rgb.r; out_g=rgb.g; out_b=rgb.b;
+                    } else {
+                        material_preview_eval_surface(&variant->object,scene_index,request_variant,u,v,&eval);
+                        MaterialPreviewSurfaceShadePixel(&eval,&variant->object,u,v,bg_r,bg_g,bg_b,
+                                                         &out_r,&out_g,&out_b);
+                    }
                 } else {
                     out_r = bg_r;
                     out_g = bg_g;

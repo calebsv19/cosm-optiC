@@ -19,6 +19,8 @@ struct SceneEditorViewportMaterial {
     int object_index,face;
     uint64_t hash,stamp;
     double emission;
+    bool coated;
+    double coating_f0;
     Sample samples[GRID*GRID];
 };
 static SceneEditorViewportMaterial cache[CACHE_SLOTS];
@@ -49,11 +51,14 @@ static const SceneEditorViewportMaterial* prepare(int index,int face) {
     }
     slot->valid=true;slot->hash=hash;slot->object_index=index;slot->face=face;slot->stamp=++clock_tick;
     slot->emission=clamp01(object->emissiveStrength);
+    slot->coated=false;
     for(int y=0;y<GRID;++y) for(int x=0;x<GRID;++x) {
         RuntimeMaterialSurfaceEval eval=base;
         if(face>=0) {
             if(!RuntimeSurfaceMaterialSamplePrimitive(index,face,(double)x/(GRID-1),(double)y/(GRID-1),&eval)) {slot->valid=false;return NULL;}
         } else RuntimeMaterialTextureStackEvaluatePlacedUV(&stack,object,(double)x/(GRID-1),(double)y/(GRID-1),seed,&base,&eval);
+        /* The graph coating socket is uniform across the material. */
+        if (x == 0 && y == 0) {slot->coated=eval.coatedDielectric;slot->coating_f0=eval.coatingF0;}
         slot->samples[y*GRID+x]=(Sample){eval.colorR,eval.colorG,eval.colorB,eval.roughness,eval.reflectivity,eval.specWeight,eval.diffuseWeight,eval.transparency};
     }
     ++builds;return slot;
@@ -70,6 +75,9 @@ bool SceneEditorViewportMaterialSample(const SceneEditorViewportMaterial* materi
     MIX(r);MIX(g);MIX(b);MIX(rough);MIX(reflection);MIX(specular);MIX(diffuse);MIX(transparency);
 #undef MIX
     *out=RuntimeMaterialSurfaceEvalMakeBase(s.r,s.g,s.b,s.rough,s.reflection,s.specular,s.diffuse,s.transparency);
+    out->coatedDielectric=material->coated;
+    out->coatingF0=material->coating_f0;
+    if(material->coated) out->linearColor=true;
     return true;
 }
 static SceneEditorMeshPreviewShadeNormal normalized(SceneEditorMeshPreviewShadeNormal n) {
@@ -90,6 +98,8 @@ SDL_Color SceneEditorViewportMaterialShadeSample(const RuntimeMaterialSurfaceEva
     RuntimeMaterialSurfaceEval eval=*e;
     Sample s={eval.colorR,eval.colorG,eval.colorB,eval.roughness,eval.reflectivity,eval.specWeight,eval.diffuseWeight,eval.transparency};
     if(e->worldNormalActive)n=(SceneEditorMeshPreviewShadeNormal){e->worldNormal[0],e->worldNormal[1],e->worldNormal[2]};
+    if(e->coatedDielectric)
+        return MaterialPreviewShadeCoating(e, vec3(n.x,n.y,n.z), vec3(view.x,view.y,view.z));
     n=normalized(n);double nv=dot(n,view);if(nv<0) {n.x=-n.x;n.y=-n.y;n.z=-n.z;nv=-nv;}
     SceneEditorMeshPreviewShadeNormal light={-0.365148, -0.182574, 0.912871};
     SceneEditorMeshPreviewShadeNormal half=normalized((SceneEditorMeshPreviewShadeNormal){light.x+view.x,light.y+view.y,light.z+view.z});
@@ -108,8 +118,7 @@ SDL_Color SceneEditorViewportMaterialShadeSample(const RuntimeMaterialSurfaceEva
     double rgb[3]={s.r,s.g,s.b};Uint8 output[3];
     for(int i=0;i<3;++i) {
         double value=rgb[i]*diffuse+env*f*(0.4+0.6*rgb[i])+spec+rgb[i]*emission;
-        if(e->linearColor){value=clamp01(value);value=value<=.0031308?12.92*value:1.055*pow(value,1/2.4)-.055;}
-        output[i]=(Uint8)lround(255*clamp01(value));
+        output[i]=MaterialPreviewDisplayChannel(value,e->linearColor);
     }
     return (SDL_Color){output[0],output[1],output[2],255};
 }

@@ -31,6 +31,8 @@ typedef struct SceneEditorMeshPreviewStore {
 } SceneEditorMeshPreviewStore;
 
 static SceneEditorMeshPreviewStore g_mesh_preview_store;
+#include <math.h>
+#include "scene_editor_weather_mesh.inc"
 
 static void scene_editor_mesh_preview_store_copy_asset_id(int asset_index,
                                                           const char* asset_id) {
@@ -60,6 +62,7 @@ static void scene_editor_mesh_preview_store_add_instance(
 }
 
 void SceneEditorMeshPreviewStoreReset(void) {
+    SceneEditorWeatherRevert();
     for (int i = 0; i < RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS; ++i) {
         SceneEditorMeshPreviewFreeLod(&g_mesh_preview_store.interactive_lods[i]);
         SceneEditorMeshPreviewFreeLod(&g_mesh_preview_store.lods[i]);
@@ -236,12 +239,14 @@ static void scene_editor_mesh_preview_store_prepare(const RayTracingRuntimeMeshA
 
 const CoreMeshPreviewLodMesh* SceneEditorMeshPreviewStoreGet(int asset_index) {
     if (!SceneEditorMeshPreviewStoreIsValid(asset_index)) return NULL;
+    if (asset_index==weather_asset) return &weather_lod;
     return &g_mesh_preview_store.lods[asset_index];
 }
 
 const CoreMeshPreviewLodMesh* SceneEditorMeshPreviewStoreGetForQuality(int asset_index,
                                                                        bool interactive) {
     if (!SceneEditorMeshPreviewStoreIsValid(asset_index)) return NULL;
+    if (asset_index==weather_asset) return &weather_lod;
     if (interactive && g_mesh_preview_store.interactive_valid[asset_index]) {
         return &g_mesh_preview_store.interactive_lods[asset_index];
     }
@@ -263,6 +268,7 @@ const CoreMeshAssetBounds3* SceneEditorMeshPreviewStoreGetBounds(int asset_index
         !g_mesh_preview_store.bounds_valid[asset_index]) {
         return NULL;
     }
+    if (asset_index==weather_asset) return &weather_bounds;
     return &g_mesh_preview_store.bounds[asset_index];
 }
 
@@ -324,7 +330,10 @@ bool SceneEditorMeshPreviewStoreGetVertexNormal(int asset_index,
     if (!out_normal || !SceneEditorMeshPreviewStoreIsValid(asset_index)) {
         return false;
     }
-    if (interactive && g_mesh_preview_store.interactive_vertex_normals[asset_index]) {
+    if (asset_index==weather_asset) {
+        normals=weather_normals;
+        normal_count=weather_lod.vertex_count;
+    } else if (interactive && g_mesh_preview_store.interactive_vertex_normals[asset_index]) {
         normals = g_mesh_preview_store.interactive_vertex_normals[asset_index];
         normal_count = g_mesh_preview_store.interactive_vertex_normal_counts[asset_index];
     } else {

@@ -1,4 +1,20 @@
 /* Included by the spectral parser to share its strict typed field helpers. */
+#include "render/runtime_principled_bsdf_3d.h"
+#include "render/runtime_surface_views.h"
+
+static bool surface_opaque_dielectric_parse(json_object *row, RuntimeSpectralPathMaterial *mat) {
+    json_object *ior = NULL, *f0 = NULL;
+    bool has_ior = json_object_object_get_ex(row, "ior", &ior);
+    bool has_f0 = json_object_object_get_ex(row, "f0", &f0);
+    if (has_ior == has_f0 || !ONLY(row, "object_id", "model", "ior", "f0")) return false;
+    if (has_ior) {
+        double eta;
+        if (!number(ior, 1, 4, &eta)) return false;
+        mat->dielectric_f0 = RuntimePrincipledBSDF3D_DielectricF0FromIor(eta);
+    } else if (!number(f0, 0, 1, &mat->dielectric_f0)) return false;
+    mat->opaque_dielectric = true;
+    return true;
+}
 static bool surface_glass_parse(json_object *m, RuntimeSpectralPencil *out) {
     const char *model = "schott_n_bk7";
     if (out->glass_id[0] || !ONLY(m, "object_id", "model", "glass", "ior", "absorption_per_m") ||
@@ -148,7 +164,7 @@ static bool surface_path_parse(json_object *s, const char *dir, int width, int h
         if (!json_object_is_type(component, json_type_string)) return false;
         const char *name = json_object_get_string(component);
         if (strlen(name) != (size_t)json_object_get_string_len(component)) return false;
-        const char *choices[] = {"total", "direct", "surface_indirect", "volume", "caustic", "caustic_bounce", "volume_caustic"};
+        const char *choices[] = {OPTIC_SURFACE_COMPONENT_NAMES};
         int i = 0;
         int count = (int)(sizeof(choices) / sizeof(choices[0]));
         while (i < count && strcmp(name, choices[i])) ++i;
@@ -218,11 +234,16 @@ static bool surface_path_parse(json_object *s, const char *dir, int width, int h
             continue;
         }
         RuntimeSpectralPathMaterial *mat = &p->materials[p->material_count];
-        if (!ONLY(m, "object_id", "reflectance", "model", "roughness", "two_sided") ||
-            !object_id(m, "object_id", mat->object_id) ||
-            !bounded_curve(json_object_object_get(m, "reflectance"), &mat->reflectance)) return false;
+        if (!object_id(m, "object_id", mat->object_id)) return false;
         for (int j = 0; j < p->material_count; ++j)
             if (!strcmp(mat->object_id, p->materials[j].object_id)) return false;
+        if (!strcmp(model, "opaque_dielectric")) {
+            if (!surface_opaque_dielectric_parse(m, mat)) return false;
+            ++p->material_count;
+            continue;
+        }
+        if (!ONLY(m, "object_id", "reflectance", "model", "roughness", "two_sided") ||
+            !bounded_curve(json_object_object_get(m, "reflectance"), &mat->reflectance)) return false;
         if (!strcmp(model, "ggx")) {
             mat->ggx = true;
             if (!number(json_object_object_get(m, "roughness"), .03, 1, &mat->roughness)) return false;
@@ -284,7 +305,7 @@ static bool surface_path_parse(json_object *s, const char *dir, int width, int h
             !integer(trace,"sample",0,p->samples-1,&p->trace_sample)) return false;
         p->trace_enabled=true;
     }
-    if (!surface_caustics_parse(q, out) || (p->output_component >= 4 && !out->glass_id[0]) ||
+    if (!surface_caustics_parse(q, out) || (p->output_component >= 4 && p->output_component < VIEW_BASE_COLOR && !out->glass_id[0]) ||
         (p->output_component == 6 && !p->medium)) return false;
     if (!surface_thermal_parse(q, p, out->glass_id[0] != 0) ||
         !thermal_volume_parse(q, dir, p, out->glass_id[0] != 0)) return false;

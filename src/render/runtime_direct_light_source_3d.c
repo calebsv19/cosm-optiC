@@ -1,6 +1,8 @@
 #include <fisics/extensions.h>
 
 #include "render/runtime_direct_light_internal_3d.h"
+#include "render/runtime_opaque_response_3d.h"
+#include "render/runtime_specular_bsdf_3d.h"
 #include "render/runtime_light_radiometry_3d.h"
 #include "render/runtime_incident_light_3d.h"
 
@@ -792,6 +794,7 @@ void runtime_direct_light_3d_accumulate_source(
     RuntimeRenderTraceCostDirectLightCaller3D caller,
     const RuntimeNative3DSamplingContext* sampling,
     RuntimeDirectLight3DResult* io_result,
+    RuntimeCoatingLighting3D *coating,
     double* io_light_r,
     double* io_light_g,
     double* io_light_b,
@@ -802,6 +805,7 @@ void runtime_direct_light_3d_accumulate_source(
     FISICS_DIM(length) FISICS_UNIT(meter) double length_epsilon = 1e-9;
     double attenuation = 0.0;
     double ndotl = 0.0;
+    Vec3 diffuse = {0}, specular = {0};
     double source_r = 0.0;
     double source_g = 0.0;
     double source_b = 0.0;
@@ -1020,6 +1024,19 @@ void runtime_direct_light_3d_accumulate_source(
             } else if (transmittance.luma <= kRuntimeDirectLight3DVisibilityBlockedLuma) {
                 clear_blocked_sample_count += 1;
             }
+            if (coating && vec3_dot(hit->geometricNormal, sample_dir) > 0) {
+                const RuntimePrincipledBSDF3D *bsdf = coating->bsdf;
+                Vec3 incident = vec3_scale(vec3(transmittance.r * source->color.x,
+                    transmittance.g * source->color.y, transmittance.b * source->color.z), sample_light_scale);
+                double nl = fmax(0, vec3_dot(hit->normal, sample_dir));
+                double nv = fmax(0, vec3_dot(hit->normal, coating->view));
+                double weight = nl * RuntimeOpaqueResponse3D_DiffuseTransmission(bsdf->dielectricF0, nl, nv) / M_PI;
+                diffuse = vec3_add(diffuse, vec3_scale(incident, weight));
+                if (bsdf->specularWeight > 0) {
+                    double ggx = RuntimeSpecularBSDF3D_EvaluateCos(bsdf, hit, coating->view, sample_dir).x;
+                    specular = vec3_add(specular, vec3_scale(incident, ggx));
+                }
+            }
             source_r += sample_light_scale * sample_ndotl * transmittance.r *
                         source->color.x;
             source_g += sample_light_scale * sample_ndotl * transmittance.g *
@@ -1053,6 +1070,14 @@ void runtime_direct_light_3d_accumulate_source(
         }
         if (light_sample_evaluated_count <= 0) {
             light_sample_evaluated_count = light_sample_count;
+        }
+        if (coating) {
+            double inv = 1.0 / light_sample_evaluated_count;
+            const RuntimePrincipledBSDF3D *bsdf = coating->bsdf;
+            Vec3 tinted = vec3(diffuse.x * bsdf->baseColorR, diffuse.y * bsdf->baseColorG,
+                               diffuse.z * bsdf->baseColorB);
+            coating->diffuse = vec3_add(coating->diffuse, vec3_scale(tinted, inv));
+            coating->specular = vec3_add(coating->specular, vec3_scale(specular, inv));
         }
         source_r /= (double)light_sample_evaluated_count;
         source_g /= (double)light_sample_evaluated_count;

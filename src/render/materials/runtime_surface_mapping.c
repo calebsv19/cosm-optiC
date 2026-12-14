@@ -682,7 +682,7 @@ bool RuntimeSurfaceMaterialPrepareMeshTriangle(int index,int asset_index,size_t 
     const CoreMeshPreviewLodMesh *lod,const Vec3 *dpdx,const Vec3 *dpdy,
     RuntimeSurfaceMeshSamplePrepared *prepared) {
     if(!prepared)return false;
-    prepared->valid=false;prepared->corners=NULL;
+    prepared->valid=false;prepared->corners=NULL;prepared->coat_depths=NULL;
     if((!RuntimeSurfaceMappingActive(index) && !RuntimeSurfaceGraphActive(index)) || !lod || triangle>=lod->triangle_count)return false;
     HitInfo3D *hit=&prepared->hit;HitInfo3D_Reset(hit);
     hit->sceneObjectIndex=index;hit->localTriangleIndex=(int)triangle;hit->triangleIndex=(int)triangle;
@@ -710,6 +710,7 @@ bool RuntimeSurfaceMaterialPrepareMeshTriangle(int index,int asset_index,size_t 
     }
     prepared->revision=RuntimeSurfaceMappingRevision();prepared->valid=true;return true;
 }
+static bool graph_resolve_cut(const HitInfo3D *,RuntimeMaterialPayload3D *,const double *,double);
 bool RuntimeSurfaceMaterialSamplePreparedMesh(RuntimeSurfaceMeshSamplePrepared *prepared,
     const double weights[3],Vec3 world,Vec3 normal,RuntimeMaterialSurfaceEval *out) {
     if(!prepared || !prepared->valid || prepared->revision!=RuntimeSurfaceMappingRevision() || !weights || !out)return false;
@@ -719,12 +720,13 @@ bool RuntimeSurfaceMaterialSamplePreparedMesh(RuntimeSurfaceMeshSamplePrepared *
     if(prepared->corners){hit->surfaceUV[0]=hit->surfaceUV[1]=0;
         for(int k=0;k<3;++k)for(int a=0;a<2;++a)hit->surfaceUV[a]+=weights[k]*prepared->corners[k].uv[a];}
     RuntimeMaterialPayload3D payload;
-    if(!RuntimeMaterialPayload3D_ResolveFromHit(hit,&payload)) return false;
-    *out=RuntimeMaterialSurfaceEvalMakeBase(payload.baseColorR,payload.baseColorG,payload.baseColorB,
-        payload.bsdf.roughness,payload.bsdf.reflectivity,payload.bsdf.specWeight,payload.bsdf.diffuseWeight,payload.transparency);
-    out->active=true;
-    out->linearColor=RuntimeSurfaceSamplingActive(hit->sceneObjectIndex) || RuntimeSurfaceGraphActive(hit->sceneObjectIndex);
-    if(payload.hasMicrodetailNormal){out->worldNormalActive=true;out->worldNormal[0]=payload.microdetailShadingNormal.x;out->worldNormal[1]=payload.microdetailShadingNormal.y;out->worldNormal[2]=payload.microdetailShadingNormal.z;}
+    if (prepared->coat_depths) {
+        double cut=0;
+        for (int k=0;k<3;k++) cut+=weights[k]*prepared->cut_m[k];
+        if (!graph_resolve_cut(hit,&payload,prepared->coat_depths,cut)) return false;
+    } else if(!RuntimeMaterialPayload3D_ResolveFromHit(hit,&payload)) return false;
+    RuntimeMaterialPayload3D_ToPreviewSample(&payload, RuntimeSurfaceGraphActive(hit->sceneObjectIndex) ||
+        RuntimeSurfaceSamplingActive(hit->sceneObjectIndex), out);
     return true;
 }
 bool RuntimeSurfaceMaterialSampleMeshFootprint(int index,int asset_index,size_t triangle,
@@ -749,6 +751,7 @@ bool RuntimeSurfaceMaterialSampleMesh(int index,int asset_index,size_t triangle,
  * the whole runtime scene if preparation fails after objects have been replaced. */
 void RuntimeSurfaceMappingReset(void) {
     memset(bindings, 0, sizeof(bindings));
+    for (int i=0;i<MAX_OBJECTS;++i) free(surface_graphs[i].rest.vertices);
     memset(surface_graphs, 0, sizeof(surface_graphs));
     for (int i = 0; i < MAX_OBJECTS; ++i) sampling_free(&sampling[i]);
     sampling_bytes = 0;
@@ -782,6 +785,7 @@ bool RuntimeSurfaceMappingLoadScene(json_object* root, double world_scale) {
     }
 done:
     if (samples) for (int i = 0; i < MAX_OBJECTS; ++i) sampling_free(&samples[i]);
+    if (!ok && graphs) for (int i=0;i<MAX_OBJECTS;++i) free(graphs[i].rest.vertices);
     free(maps); free(samples); free(graphs);
     return ok;
 }

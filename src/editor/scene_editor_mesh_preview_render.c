@@ -99,6 +99,8 @@ static uint64_t scene_editor_mesh_preview_signature(
     hash = scene_editor_mesh_preview_hash_bytes(hash,
                                                 &instance->rotation_pivot_x,
                                                 sizeof(instance->rotation_pivot_x) * 3u);
+    uint64_t generation=SceneEditorWeatherGeneration();
+    hash = scene_editor_mesh_preview_hash_bytes(hash,&generation,sizeof(generation));
     hash = scene_editor_mesh_preview_hash_bytes(hash, &lod->vertex_count, sizeof(lod->vertex_count));
     hash = scene_editor_mesh_preview_hash_bytes(hash, &lod->triangle_count, sizeof(lod->triangle_count));
     hash = scene_editor_mesh_preview_hash_bytes(hash, &scene_object_index, sizeof(scene_object_index));

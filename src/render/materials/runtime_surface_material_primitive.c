@@ -76,18 +76,7 @@ bool RuntimeSurfaceMaterialSamplePrimitive(int index,int face,double u,double v,
     else {hit.baryU=1-v;hit.baryV=u;hit.baryW=v-u;}
     RuntimeMaterialPayload3D payload;
     if(!RuntimeMaterialPayload3D_ResolveFromHit(&hit,&payload) || !payload.valid) return false;
-    *out=RuntimeMaterialSurfaceEvalMakeBase(payload.baseColorR,payload.baseColorG,payload.baseColorB,
-        payload.bsdf.roughness,payload.bsdf.reflectivity,payload.bsdf.specWeight,payload.bsdf.diffuseWeight,payload.transparency);
-    out->textureU=payload.textureU;out->textureV=payload.textureV;out->textureMask=payload.textureMask;
-    out->active=true;
-    out->linearColor=RuntimeSurfaceGraphActive(index) || RuntimeSurfaceSamplingActive(index);
-    out->worldNormalActive=payload.hasMicrodetailNormal;
-    out->worldNormal[0]=payload.microdetailShadingNormal.x;
-    out->worldNormal[1]=payload.microdetailShadingNormal.y;
-    out->worldNormal[2]=payload.microdetailShadingNormal.z;
-    out->microdetailNormalActive=payload.hasMicrodetailNormal;
-    out->microdetailHeight=payload.microdetailHeight;
-    out->microdetailSlopeU=payload.microdetailSlopeU;
-    out->microdetailSlopeV=payload.microdetailSlopeV;
+    RuntimeMaterialPayload3D_ToPreviewSample(&payload, RuntimeSurfaceGraphActive(index) ||
+        RuntimeSurfaceSamplingActive(index), out);
     return true;
 }

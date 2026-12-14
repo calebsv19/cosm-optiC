@@ -2,9 +2,49 @@
  * per-object frame. */
 #include "render/runtime_surface_graph.h"
 typedef struct {
-    bool active, composition;
+    CoreSurfaceGraph cover, rough;
+    bool active, pigment, finish, dielectric, disabled, needs_up;
+    double reflection;
+} GraphLayer;
+enum { FIELD_UP = 1, FIELD_ELEVATION, FIELD_CAVITY, FIELD_CONVEX, FIELD_CURVATURE, FIELD_SKY, FIELD_PROXIMITY, FIELD_WEATHER };
+enum { LAYER_COVERAGE, LAYER_COLOR, LAYER_ROUGHNESS, LAYER_REFLECTION, LAYER_F0, LAYER_PORTS };
+static const char *const layer_keys[2 * LAYER_PORTS] = {OPTIC_LAYER_OUTPUTS};
+static int layer_port(const char *key) {
+    for (int i = 0; key && i < 2 * LAYER_PORTS; ++i)
+        if (!strcmp(layer_keys[i], key)) return i % LAYER_PORTS;
+    return -1;
+}
+bool RuntimeSurfaceGraphLayerOutput(const char *key) { return layer_port(key) >= 0; }
+typedef struct {
+    CoreSurfaceGraph height_graph, center_graph;
+    double scale, step, limit, strength;
+    bool height, mask, normal;
+    bool assigned;
+} FinishDetail;
+typedef struct {
+    GraphLayer layers[OPTIC_MAX_FINISHES-1];
+    unsigned char alias[OPTIC_MAX_FINISHES-1];
+    FinishDetail common, slot[OPTIC_MAX_FINISHES];
+    bool independent, stacked;
+} GraphDetail;
+enum { DETAIL_HEIGHT, DETAIL_COVERAGE, DETAIL_NORMAL, DETAIL_SCALE, DETAIL_STEP,
+       DETAIL_LIMIT, DETAIL_STRENGTH, DETAIL_COUNT };
+static const char *const detail_keys[4*DETAIL_COUNT] = {OPTIC_DETAIL_OUTPUTS, OPTIC_FINISH_DETAILS};
+static int detail_index(const char *key) {
+    for (int i = 0; key && i < 4*DETAIL_COUNT; ++i)
+        if (!strcmp(key, detail_keys[i])) return i % DETAIL_COUNT;
+    return -1;
+}
+bool RuntimeSurfaceGraphDetailOutput(const char *key) { return detail_index(key) >= 0; }
+#include "runtime_rest_surface.inc"
+typedef struct {
+    RestSurface rest;
+    bool active, composition, mesh;
     bool region_active[6];
-    CoreSurfaceGraph regions[6];
+    union {
+        CoreSurfaceGraph regions[6];
+        GraphDetail detail;
+    };
     CoreSurfaceGraph program;
     RuntimeMaterialPayload3D base;
     Vec3 gradient[3], axes[3];
@@ -21,7 +61,14 @@ const char *RuntimeSurfaceGraphCapabilities(void) {
            "\"triplanar_checker\","
            "\"multiply\",\"mix\"],"
            "\"spaces\":[\"object_rest\",\"world\"],\"outputs\":[\"base_color\","
-           "\"roughness\"],"
+           "\"roughness\",\"dielectric_f0\"],"
+           "\"physical_weather\":{\"mode\":\"offline_bake\",\"controls\":[\"buildup_m\",\"pit_m\"],\"settings\":\"refinement\"},\"finish_stack\":{\"version\":4,\"capability\":\"optic.finish_stack_v1\",\"max_instances\":4},\"node_groups\":{\"instances\":\"expanded\",\"controls\":\"named_nodes\"},\"surface_layers\":{\"order\":[\"layer\",\"top\"],"
+           "\"fields\":[\"surface_up\",\"surface_elevation\",\"surface_cavity\",\"surface_convexity\",\"surface_curvature\",\"sky_visibility\",\"surface_proximity\",\"weather_field\"],"
+           "\"outputs\":[\"layer_coverage\",\"layer_color\",\"layer_roughness\",\"layer_reflection\",\"layer_dielectric_f0\","
+           "\"top_coverage\",\"top_color\",\"top_roughness\",\"top_reflection\",\"top_dielectric_f0\"]},"
+           "\"procedural_detail\":{\"finish_prefixes\":[\"base_\",\"layer_\",\"top_\"],\"scalar\":[\"height\",\"detail_coverage\"],"
+           "\"color\":[\"detail_normal\"],\"constant_scalar\":[\"height_m\","
+           "\"step_m\",\"max_slope\",\"detail_strength\"]},"
            "\"color_space\":\"linear\",\"combinations\":\"exclusive_source\","
            "\"filter\":\"box_checker_noise_fade\",\"secondary_footprint\":"
            "\"source_mean\",\"mask_shaping\":{\"version\":3,\"capability\":\"optic.surface_mask_ramp_v1\",\"additional_nodes\":[\"mask_shape\",\"color_ramp\"]},\"opaque_finish_mix\":{\"version\":2,\"capability\":\"optic.opaque_finish_mix_v1\",\"additional_nodes\":[\"roughness_mix\"]},\"composition\":{\"version\":2,\"capability\":\"optic.surface_"
@@ -108,6 +155,8 @@ static bool graph_check_cycle(const CoreSurfaceGraph *g, json_object *nodes, int
 static bool graph_regions(json_object *source, json_object *object, const char *id,
                           const CoreSurfaceGraph *base, CoreSurfaceGraph programs[6],
                           bool active[6], RuntimeSurfaceGraphDiagnostic *d);
+#include "runtime_surface_groups.inc"
+static bool stack_compile(json_object *,SurfaceGraph *,RuntimeSurfaceGraphDiagnostic *);
 bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id,
                                       CoreSurfaceGraph *out,
                                       RuntimeSurfaceGraphDiagnostic *diagnostic) {
@@ -122,13 +171,16 @@ bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id
     if (!json_object_is_type(source, json_type_object))
         return graph_error(d, NULL, "surface_graph", "invalid_type", "Provide a graph object.");
     bool composition = token(source, "required_capability", "optic.surface_composition_v1");
-    bool shaped = token(source, "required_capability", "optic.surface_mask_ramp_v1");
+    bool stacked = token(source,"required_capability","optic.finish_stack_v1");
+    if (!stacked && (graph_has_field(source,"definitions") || graph_has_field(source,"instances")))
+        return graph_error(d,NULL,"instances","unsupported_feature","Use a finish stack for instances.");
+    bool shaped = stacked || token(source, "required_capability", "optic.surface_mask_ramp_v1");
     bool opaque = shaped || token(source, "required_capability", "optic.opaque_finish_mix_v1");
     if (!composition && !opaque && !token(source, "required_capability", "optic.surface_graph_v1"))
         return graph_error(d, NULL, "required_capability", "unsupported_capability",
                            "Choose a supported procedural, opaque finish or image composition graph.");
     if (!json_object_is_type(field(source, "version"), json_type_int) ||
-        json_object_get_int(field(source, "version")) != (shaped ? 3 : composition || opaque ? 2 : 1))
+        json_object_get_int(field(source, "version")) != (stacked ? 4 : shaped ? 3 : composition || opaque ? 2 : 1))
         return graph_error(d, NULL, "version", "unsupported_version",
                            "Use the version declared by the surface capability.");
     if (!composition && graph_has_field(source, "regions"))
@@ -148,6 +200,31 @@ bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id
         return graph_error(d, NULL, "nodes", "node_limit", "Provide between 1 and 32 nodes.");
     if (!json_object_is_type(outputs, json_type_object))
         return graph_error(d, NULL, "outputs", "invalid_type", "Provide named graph outputs.");
+    if (graph_has_field(source,"refinement")) {
+        json_object *settings=field(source,"refinement");
+        double lo,hi,tol,budget,levels,value;
+        const char *cut_keys[]={"cut_depth_m","cut_width_m","cut_offset_m","cut_angle_deg"};
+        for (int k=0;k<4;++k)
+            if (graph_has_field(settings,cut_keys[k]) &&
+                (!number(field(settings,cut_keys[k]),&value) || (k<2 && value<0) || (k==0 && value>1)))
+                return graph_error(d,NULL,cut_keys[k],"parameter_range","Use finite cut settings, nonnegative width and depth from 0 to 1 m.");
+        if (!shaped || !json_object_is_type(settings,json_type_object) ||
+            !number(field(settings,"min_edge_m"),&lo) || lo<=0 ||
+            !number(field(settings,"max_edge_m"),&hi) || hi<lo ||
+            !number(field(settings,"tolerance_m"),&tol) || tol<=0 ||
+            !number(field(settings,"triangle_budget"),&budget) || floor(budget)!=budget ||
+            budget<4 || budget>1000000 ||
+            !number(field(settings,"max_levels"),&levels) || floor(levels)!=levels ||
+            levels<0 || levels>10 ||
+            (graph_has_field(settings,"expose_layers") &&
+             !json_object_is_type(field(settings,"expose_layers"),json_type_boolean)) ||
+            (graph_has_field(settings,"track_stock") &&
+             !json_object_is_type(field(settings,"track_stock"),json_type_boolean)) ||
+            (graph_has_field(settings,"separate_sheets") &&
+             !json_object_is_type(field(settings,"separate_sheets"),json_type_boolean)))
+            return graph_error(d,NULL,"refinement","parameter_range",
+                "Use positive ordered edge lengths and tolerance, 4-1000000 triangles and 0-10 levels.");
+    }
     for (size_t i = 0; i < g.count; ++i) {
         json_object *node = json_object_array_get_idx(nodes, i), *id = field(node, "id"),
                     *inputs = field(node, "inputs");
@@ -170,13 +247,61 @@ bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id
             n->kind = CORE_SG_ROUGHNESS_MIX;
         if (shaped && token(node,"kind","mask_shape")) n->kind=CORE_SG_MASK_SHAPE;
         if (shaped && token(node,"kind","color_ramp")) n->kind=CORE_SG_COLOR_RAMP;
+        if (shaped && token(node,"kind","weather_field")) {
+            double seed;
+            const char *physical[]={"buildup_m","pit_m"};
+            for (int j=0;j<2;++j) {
+                double depth;
+                if (graph_has_field(node,physical[j]) &&
+                    (!number(field(node,physical[j]),&depth) || depth<0 || depth>1))
+                    return graph_error(d,name,physical[j],"parameter_range",
+                        "Use a nonnegative bake distance up to one meter.");
+            }
+            n->kind=CORE_SG_IMAGE_SCALAR;
+            n->resource=CORE_SG_RESOURCE_HEIGHT;
+            n->value[0]=FIELD_WEATHER;
+            if (field(node,"space") && !token(node,"space","world") && !token(node,"space","rest"))
+                return graph_error(d,name,"space","unsupported_space","Use rest or world.");
+            n->world_space=token(node,"space","world");
+            if (!number(field(node,"scale_m"),&n->scale_m) || n->scale_m<1e-6 || n->scale_m>1e6 ||
+                !number(field(node,"age"),&n->value[1]) || n->value[1]<0 || n->value[1]>1 ||
+                !number(field(node,"erosion"),&n->value[2]) || n->value[2]<0 || n->value[2]>1 ||
+                !number(field(node,"streak"),&n->sharpness) || n->sharpness<0 || n->sharpness>1 ||
+                !number(field(node,"seed"),&seed) || seed<0 || seed>UINT32_MAX || floor(seed)!=seed)
+                return graph_error(d,name,"weather_field","parameter_range",
+                    "Use age, erosion and streak in [0,1], scale_m in [1e-6,1e6] and a uint32 seed.");
+            n->seed=(uint32_t)seed;
+        }
+        bool up = token(node, "kind", "surface_up");
+        bool elevation = token(node, "kind", "surface_elevation");
+        static const char *const probes[] = {"surface_cavity", "surface_convexity",
+            "surface_curvature", "sky_visibility", "surface_proximity"};
+        int probe = 0;
+        for (size_t k=0; k<sizeof(probes)/sizeof(probes[0]); ++k)
+            if (token(node,"kind",probes[k])) probe = FIELD_CAVITY + (int)k;
+        if (!composition && (up || elevation || probe)) {
+            /* Host scalar slot, supplied per query and never sampled as an image. */
+            n->kind = CORE_SG_IMAGE_SCALAR;
+            n->resource = CORE_SG_RESOURCE_HEIGHT;
+            n->value[0] = up ? FIELD_UP : elevation ? FIELD_ELEVATION : probe;
+            if (probe && (!number(field(node,"radius_m"), &n->value[1]) ||
+                          n->value[1] < 1e-6 || n->value[1] > 1e6))
+                return graph_error(d,name,"radius_m","parameter_range",
+                                   "Provide a positive probe radius in meters (1e-6 to 1e6).");
+            if (elevation && (!number(field(node,"low_m"), &n->value[1]) ||
+                              !number(field(node,"high_m"), &n->value[2]) ||
+                              fabs(n->value[1]) > 1e6 || fabs(n->value[2]) > 1e6 ||
+                              n->value[2] - n->value[1] < 1e-6))
+                return graph_error(d,name,"high_m","parameter_range",
+                                   "Provide increasing low_m and high_m world elevations.");
+        }
         if ((int)n->kind < 0)
             return graph_error(d, name, "kind", "unsupported_node",
                                "Choose a node kind listed by --surface-capabilities.");
         if (graph_has_field(node, "required_features"))
             return graph_error(d, name, "required_features", "unsupported_feature",
                                "This renderer cannot execute additional required node features.");
-        if (n->kind == CORE_SG_IMAGE_COLOR || n->kind == CORE_SG_IMAGE_SCALAR) {
+        if (composition && (n->kind == CORE_SG_IMAGE_COLOR || n->kind == CORE_SG_IMAGE_SCALAR)) {
             if (graph_has_field(node, "mapping") || graph_has_field(node, "space") ||
                 graph_has_field(node, "coordinates"))
                 return graph_error(d, name, "mapping", "unsupported_mapping",
@@ -295,18 +420,72 @@ bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id
                                "output_type", "Reference a scalar-output node.");
     }
     json_object_object_foreach(outputs, key, value) {
-        (void)value;
+        int layer = layer_port(key);
+        if (layer >= 0) {
+            char property[96];
+            snprintf(property, sizeof(property), "outputs.%s", key);
+            int ref = graph_reference(nodes, value);
+            if (composition)
+                return graph_error(d,NULL,property,"unsupported_output","Use a procedural surface graph for layers.");
+            if (ref < 0)
+                return graph_error(d,NULL,property,"missing_reference","Choose an existing layer node.");
+            if (layer == LAYER_F0 && field(outputs, !strncmp(key,"top_",4) ?
+                                          "top_reflection" : "layer_reflection"))
+                return graph_error(d,NULL,property,"conflicting_finish",
+                                   "Choose either dielectric F0 or inherited reflection.");
+            if (graph_node_type(g.nodes[ref].kind) != (layer == LAYER_COLOR) ||
+                (layer >= LAYER_REFLECTION && g.nodes[ref].kind != CORE_SG_SCALAR))
+                return graph_error(d,graph_node_id(nodes,ref),property,"output_type",
+                    layer == LAYER_COLOR ? "Connect a color field." :
+                    layer >= LAYER_REFLECTION ? "Connect a constant scalar." : "Connect a scalar field.");
+            continue;
+        }
+        int port = detail_index(key);
+        if (port >= 0) {
+            char property[96];
+            snprintf(property, sizeof(property), "outputs.%s", key);
+            int ref = graph_reference(nodes, value);
+            if (composition)
+                return graph_error(d, NULL, property, "unsupported_output",
+                                   "Use mapped height and normal channels on image compositions.");
+            if (ref < 0)
+                return graph_error(d, NULL, property, "missing_reference", "Choose an existing detail node.");
+            const CoreSurfaceGraphNode *node = &g.nodes[ref];
+            if (graph_node_type(node->kind) != (port == DETAIL_NORMAL) ||
+                (port >= DETAIL_SCALE && node->kind != CORE_SG_SCALAR))
+                return graph_error(d, graph_node_id(nodes, ref), property, "output_type",
+                    port == DETAIL_NORMAL ? "Connect an encoded tangent normal color." :
+                    port >= DETAIL_SCALE ? "Connect a constant scalar." : "Connect a scalar field.");
+            if (port == DETAIL_STEP && node->value[0] < 1e-8)
+                return graph_error(d, graph_node_id(nodes, ref), property, "parameter_range",
+                                   "Use a positive difference step of at least 1e-8 meters.");
+            continue;
+        }
+        if (!strcmp(key, "dielectric_f0")) {
+            int ref = graph_reference(nodes, value);
+            double f0;
+            if (ref < 0 || g.nodes[ref].kind != CORE_SG_SCALAR ||
+                !number(field(json_object_array_get_idx(nodes, ref), "value"), &f0) ||
+                f0 < 0 || f0 > 1)
+                return graph_error(d, NULL, "outputs.dielectric_f0", "invalid_dielectric_f0",
+                                   "Connect a constant scalar between zero and one.");
+            continue;
+        }
         if (strcmp(key, "base_color") && strcmp(key, "roughness")) {
             char property[96];
             snprintf(property, sizeof(property), "outputs.%s", key);
             return graph_error(d, NULL, property, "unsupported_output",
-                               "This renderer supports base_color and roughness outputs.");
+                               "Choose a supported color, finish or procedural detail output.");
         }
     }
     unsigned char state[CORE_SURFACE_GRAPH_MAX_NODES] = {0};
     for (size_t i = 0; i < g.count; ++i)
         if (!graph_check_cycle(&g, nodes, (int)i, state, d))
             return false;
+    if (graph_has_field(source,"node_groups") &&
+        !graph_groups_valid(field(source,"node_groups"),nodes))
+        return graph_error(d,NULL,"node_groups","invalid_group",
+                           "Use unique group names, disjoint members and controls owned by each group.");
     char shared_diagnostic[160] = {0};
     if (!core_surface_graph_prepare(&g, shared_diagnostic, sizeof(shared_diagnostic)))
         return graph_error(d, NULL, "surface_graph", "compiler_rejected", shared_diagnostic);
@@ -316,6 +495,7 @@ bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id
         if (!graph_regions(source, NULL, object_id, &g, regions, active, d))
             return false;
     }
+    if (stacked && !stack_compile(source,NULL,d)) return false;
     if (out)
         *out = g;
     memset(d, 0, sizeof(*d));
@@ -520,6 +700,8 @@ static bool graph_validate_scene(json_object *root, char *diagnostic, size_t siz
     }
     return true;
 }
+#include "runtime_graph_detail.inc"
+#include "runtime_finish_stack.inc"
 static bool graph_prepare_scene(json_object *root, double world_scale,
                                 SurfaceGraph *surface_graphs) {
     memset(surface_graphs, 0, sizeof(*surface_graphs) * MAX_OBJECTS);
@@ -536,11 +718,30 @@ static bool graph_prepare_scene(json_object *root, double world_scale,
         if (!RuntimeSurfaceGraphParse(source, &s->program, NULL, 0) ||
             !RuntimeMaterialPayload3D_ResolveFromSceneObjectIndex(index, &s->base))
             goto failed;
+        json_object *nodes = field(source, "nodes");
+        int ref = graph_reference(nodes, field(field(source, "outputs"), "dielectric_f0"));
+        s->base.hasAuthoredDielectricF0 = ref >= 0;
+        if (ref >= 0)
+            s->base.authoredDielectricF0 = json_object_get_double(field(json_object_array_get_idx(nodes, ref), "value"));
         json_object *o = NULL;
         for (size_t j = 0; j < json_object_array_length(objects); ++j)
             if (token(json_object_array_get_idx(objects, j), "object_id", id))
                 o = json_object_array_get_idx(objects, j);
+        if (!rest_prepare(&s->rest,o,id)) goto failed;
+        s->mesh = token(o, "object_type", "mesh_asset_instance");
         s->composition = token(source, "required_capability", "optic.surface_composition_v1");
+        if (!s->composition && (!layer_prepare(s, nodes, field(source, "outputs")) ||
+                                !detail_prepare(s, nodes, field(source, "outputs"))))
+            goto failed;
+        if (token(source,"required_capability","optic.finish_stack_v1") &&
+            !stack_compile(source,s,NULL)) goto failed;
+        if (!s->composition && (s->detail.stacked || s->detail.layers[0].active || s->detail.layers[1].active)) {
+            /* Layer and relief dependencies have already been copied. */
+            CoreSurfaceGraph base;
+            if (!detail_project(&base, &s->program, s->program.roughness_output,
+                                s->program.color_output)) goto failed;
+            s->program = base;
+        }
         RuntimeSurfaceGraphDiagnostic region_diagnostic = {0};
         if (!graph_regions(source, o, id, &s->program, s->regions, s->region_active,
                            &region_diagnostic))
@@ -594,17 +795,27 @@ static bool graph_prepare_scene(json_object *root, double world_scale,
     }
     return true;
 failed:
-    memset(surface_graphs, 0, sizeof(*surface_graphs) * MAX_OBJECTS);
+    /* Caller owns all partial allocations. */
     return false;
 }
 bool RuntimeSurfaceGraphActive(int index) {
     return animSettings.sceneSource == SCENE_SOURCE_RUNTIME_SCENE && index >= 0 &&
            index < MAX_OBJECTS && surface_graphs[index].active;
 }
+bool RuntimeSurfaceGraphDielectricF0(int index, double *f0) {
+    if (!RuntimeSurfaceGraphActive(index) || !surface_graphs[index].base.hasAuthoredDielectricF0)
+        return false;
+    if (f0) *f0 = surface_graphs[index].base.authoredDielectricF0;
+    return true;
+}
 bool RuntimeSurfaceGraphCompositionActive(int index) {
     return RuntimeSurfaceGraphActive(index) && surface_graphs[index].composition;
 }
 bool RuntimeSurfaceGraphResolve(const HitInfo3D *hit, RuntimeMaterialPayload3D *out) {
+    return graph_resolve_cut(hit,out,NULL,0);
+}
+static bool graph_resolve_cut(const HitInfo3D *hit,RuntimeMaterialPayload3D *out,
+                              const double *depths,double cut) {
     if (!hit || !out || !RuntimeSurfaceGraphActive(hit->sceneObjectIndex))
         return false;
     const SurfaceGraph *s = &surface_graphs[hit->sceneObjectIndex];
@@ -615,6 +826,7 @@ bool RuntimeSurfaceGraphResolve(const HitInfo3D *hit, RuntimeMaterialPayload3D *
     double n[] = {normal.x, normal.y, normal.z},
            dx[] = {hit->pixelDpDx.x, hit->pixelDpDx.y, hit->pixelDpDx.z},
            dy[] = {hit->pixelDpDy.x, hit->pixelDpDy.y, hit->pixelDpDy.z};
+    Vec3 gradients[3];
     const RayTracingRuntimeMeshAssetInstance *placed=NULL;
     if(hit->source.materialInstancePlusOne>0) {
         const RayTracingRuntimeMeshAssetSet *assets=ray_tracing_runtime_mesh_assets_last();
@@ -632,6 +844,7 @@ bool RuntimeSurfaceGraphResolve(const HitInfo3D *hit, RuntimeMaterialPayload3D *
             gradient=vec3(g[0],g[1],g[2]);
             offset=placed->material_offset[a];
         }
+        gradients[a] = gradient;
         q.position[0][a] = vec3_dot(hit->position,gradient)+offset;
         q.normal[0][a] = placed?vec3_dot(normal,gradient)*placed->material_length_squared[a]:
                                  vec3_dot(normal,s->axes[a])*s->lengths[a];
@@ -662,12 +875,19 @@ bool RuntimeSurfaceGraphResolve(const HitInfo3D *hit, RuntimeMaterialPayload3D *
             program = &s->regions[face];
     }
     CoreSurfaceGraphInputs inputs;
+    SurfaceNeighborhood neighborhood = {.hit=hit, .scale=s->world_scale,.coat_depths=depths,.cut=cut};
+    if (s->rest.vertices && hit->localTriangleIndex>=0 &&
+        fabs(hit->baryU+hit->baryV+hit->baryW-1)<1e-6) {
+        if (!rest_resolve(&s->rest,hit,placed,q.position[0],&neighborhood.cut)) return false;
+        neighborhood.rest_origin=s->rest.origin;
+        if (s->rest.cut) neighborhood.coat_depths=s->rest.threshold;
+    }
     SamplingCoordinatesPrepared prepared_sampling;
     if (s->composition && (!sampling_prepare_coordinates(hit,&prepared_sampling) ||
         !sampling_graph_inputs_prepared(hit,program,&inputs,&prepared_sampling)))
         return false;
-    if (!core_surface_graph_evaluate_with_inputs(program, &q, s->composition ? &inputs : NULL,
-                                                 &result))
+    if (!(s->composition ? core_surface_graph_evaluate_with_inputs(program, &q, &inputs, &result)
+                          : surface_field_eval(&neighborhood, program, &q, &result)))
         return false;
     *out = s->base;
     out->baseColorR = out->bsdf.baseColorR = result.color[0];
@@ -675,5 +895,33 @@ bool RuntimeSurfaceGraphResolve(const HitInfo3D *hit, RuntimeMaterialPayload3D *
     out->baseColorB = out->bsdf.baseColorB = result.color[2];
     if (result.has_roughness)
         out->bsdf.roughness = result.roughness;
-    return !s->composition || sampling_apply_response_prepared(hit,out,&prepared_sampling);
+    if (s->composition) return sampling_apply_response_prepared(hit,out,&prepared_sampling);
+    out->layerCoverage = 0;
+    return layer_apply(&neighborhood, &s->detail, &q, out) && detail_apply(&neighborhood, s, hit, normal, gradients, &q, out);
+}
+
+/* Primitive swatches use the front face. For meshes a one-metre object-rest
+ * patch and a unit UV tile provide stable sampling independent of tessellation. */
+bool RuntimeSurfaceGraphSampleSwatch(int index, double u, double v, RuntimeMaterialSurfaceEval *out) {
+    if (!out || !RuntimeSurfaceGraphActive(index)) return false;
+    const SurfaceGraph *s = &surface_graphs[index];
+    if (!s->mesh) return RuntimeSurfaceMaterialSamplePrimitive(index, 0, u, v, out);
+    HitInfo3D hit;
+    HitInfo3D_Reset(&hit);
+    hit.sceneObjectIndex = index;
+    hit.normal = hit.shadingNormal = hit.geometricNormal = s->axes[2];
+    double local[3] = {u-.5, v-.5, 0};
+    hit.position = vec3(0,0,0);
+    for (int a=0; a<3; ++a)
+        hit.position = vec3_add(hit.position, vec3_scale(s->axes[a], (local[a]-s->offset[a])*s->lengths[a]));
+    if (bindings[index].active && bindings[index].map.version == 3) {
+        hit.hasSurfaceUV = true;
+        hit.surfaceUV[0] = u;
+        hit.surfaceUV[1] = v;
+        snprintf(hit.uvSetId, sizeof(hit.uvSetId), "%s", bindings[index].map.uv_set_id);
+    }
+    RuntimeMaterialPayload3D payload;
+    if (!RuntimeSurfaceGraphResolve(&hit, &payload)) return false;
+    RuntimeMaterialPayload3D_ToPreviewSample(&payload, true, out);
+    return true;
 }

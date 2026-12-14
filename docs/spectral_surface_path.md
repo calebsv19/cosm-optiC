@@ -7,6 +7,526 @@ It traces camera paths with direct-light sampling and multiple importance
 sampling (MIS); it does not gather or blur photon maps. The existing glass
 photon-map and two-plane calibration routes remain separate controls.
 
+## Opaque paint and plastic
+
+New graph presets on default and glossy objects expose a **Coating F0** output
+in the optiC material editor. Its constant scalar defaults to 0.04 (IOR 1.5
+in air). Edit the scalar to change highlight strength independently of base
+color and roughness. Copying the graph carries its response with it. Connecting
+this output opts an older graph into the shared coating response. Disconnecting it restores that
+graph’s legacy response. The saved connection is `outputs.dielectric_f0`.
+The V3 render summary lists these objects in `authored_graph_dielectric_f0`.
+
+In Material display mode the scene viewport shades authored coatings under a
+fixed neutral directional light. It uses the graph's resolved base color,
+roughness and scalar F0, the V3 GGX direct-reflection kernel, and the coating's
+entry/exit diffuse attenuation. A disconnected coating uses the compatibility
+preview for that material. The viewport uses sRGB display encoding. Use a V3
+render to inspect scene lighting, indirect reflections, glass and render-specific
+overrides.
+
+The saved connection distinguishes an explicit zero from a missing value.
+Older scenes keep their stored material fields and use compatibility conversion
+at evaluation time. Direct Light and Diffuse Bounce inspect lighting and diffuse
+transport. Material, Emission/Transparency and the original Disney integrator
+use a scalar approximation of the coating. Disney V2 evaluates neutral GGX
+per finite light sample, with separate colored diffuse and reflection terms.
+The photon policy splits opaque coated hits using angle-dependent Fresnel.
+V3 camera paths evaluate the coating spectrally. The separate V3 caustic map
+still requires supported diffuse receivers.
+
+On native opaque V3 hits, mapped normals and height slopes from the surface
+sampler modify the shading normal. The geometry controls front-face tests,
+ray offsets and hemisphere rejection. This is shading relief with a fixed
+silhouette. Explicit spectral reflectance rows select their own response.
+
+Run `make test-material-integrator-matrix` for the headless regression suite.
+Use `make test-material-viewport-parity` on a graphical host for the additional
+native viewport and swatch checks. The matrix script accepts `--save FILE`
+and `--baseline FILE` for same-machine decoded pixel comparisons of previous
+materials, including the saved RGB glass and mirror scenes.
+
+For a render-specific override, add an object row to
+`extensions.ray_tracing.spectral_transport_v1.surface_path_v1.materials`.
+
+```json
+{"object_id": "reservoir", "model": "opaque_dielectric", "ior": 1.5}
+```
+
+Use exactly one of `ior` (1–4, relative to air) and `f0` (0–1, linear
+normal-incidence reflectance). IOR 1.5 gives F0 0.04 through
+`((ior - 1) / (ior + 1))²`. The hit's authored surface graph supplies
+base color and roughness. The GGX coating uses a wavelength-independent F0,
+so a colored lamp produces a colored reflection. The diffuse base contributes
+its color underneath the highlight. Entry and exit Schlick factors attenuate
+the diffuse term. This single-scatter approximation omits internal coating
+multiscattering. IOR 1 or F0 0 removes the coating. F0 1 removes the diffuse
+term. The explicit row bypasses legacy reflectivity and its lobe weights.
+
+The summary reports the resolved value per object in
+`spectral_transport.opaque_dielectric_f0`. Unlisted opaque objects may use
+their native materials alongside the explicit row. For a scene containing a
+smooth glass globe, use camera-path transport (`caustics.passes = 0`).
+An explicit row takes precedence over the graph output.
+
+### Continuous procedural layers
+
+In the surface graph panel, scroll below the relief controls. Connect
+**Layer coverage** to enable the first overlay, then **Top coverage** for
+the second. A disconnected coverage input disables its group, so you can
+keep color and finish connections while auditioning the base. The two
+groups work on procedural opaque materials. Image composition graphs keep
+their separate channel and region bindings.
+
+| First overlay | Second overlay | Input |
+| --- | --- | --- |
+| `layer_coverage` | `top_coverage` | Scalar field from 0 to 1 |
+| `layer_color` | `top_color` | Linear RGB field |
+| `layer_roughness` | `top_roughness` | Scalar field |
+| `layer_reflection` | `top_reflection` | Constant scalar using the inherited reflection convention |
+| `layer_dielectric_f0` | `top_dielectric_f0` | Constant untinted dielectric F0, 0 to 1 |
+
+Use `surface_up` for the positive world Z component of the smooth surface
+normal. Use `surface_elevation` with increasing `low_m` and `high_m` for a
+clamped world Z ramp in meters. Multiply either field by object-rest noise
+to vary the deposit at ray hits. Object-rest noise moves with the mesh.
+World settling recomputes as the object moves or rotates.
+
+#### Neighborhood fields
+
+Add a node, edit `radius_m` in meters and connect its scalar output to a
+coverage port or a mask. Start with a radius comparable to the width of the
+feature you want to find. These measurements use the original smooth normal
+and scene geometry before relief. They never trace other material graphs.
+
+| Node | Measurement in the range 0 to 1 |
+| --- | --- |
+| `surface_cavity` | Positive mean height of neighbors above the tangent plane, divided by radius |
+| `surface_convexity` | Negative mean height with sign reversed, clipped to positive values |
+| `surface_curvature` | Mean absolute departure from the tangent plane divided by radius |
+| `sky_visibility` | 1 when the vertical +Z ray is clear for this distance, otherwise 0 |
+| `surface_proximity` | 1 minus distance to the first hit along the outward shading normal divided by radius, or 0 if clear |
+
+The first three use eight evenly spaced samples around the hit. Each ray
+starts one radius above the tangent plane and travels two radii back along
+the normal. A miss or another object's face counts as an unsupported edge.
+These are scale-dependent estimates. Thin sheets, boundaries, nearby parts
+and coarse triangulation can influence them. Four distinct radii can reuse samples at one hit.
+Additional radii replace the last cache entry. There is no sharing between
+different positions, frames or scenes. Disabled multiplicative masks and
+downward-facing hits with a mandatory up factor skip unused probes.
+Diagnostic swatches without a scene hit assume an open flat surface.
+Visibility treats glass as a physical obstacle. Proximity measures one
+direction only. Multiply sky visibility by `surface_up` for falling dust.
+Probe values stay fixed at the central hit when computing relief derivatives.
+
+#### Opaque finish mixing
+
+Each overlay inherits disconnected channels from the effective surface
+beneath it. Use either reflection or dielectric F0 on each layer. Reflection
+inherits the coating F0 or legacy specular weight convention. Dielectric F0
+allows a matte, neutral reflection on an otherwise metallic-looking substrate.
+An explicit V3 material F0 overrides the graph for all visible finishes.
+
+V3 evaluates the base, first layer and top layer independently with areas
+`(1-a)(1-b)`, `a(1-b)` and `b`. It samples one finish by area and uses
+the density of the whole mixture for continuation and direct light. Each
+finish can have its own shading normal. These are adjacent areas of an opaque surface,
+without transmission between layers or thickness simulation. The effective
+color and roughness views, older integrators and swatches retain the single
+response approximation with reflection-weighted RMS roughness. Use direct
+diffuse and specular views to inspect the actual V3 split.
+
+Use the V3 `layer_coverage` view to inspect combined coverage
+`a + (1 - a) * b` independently of light. When either mask is connected,
+this value also gates shared relief unless you wire `detail_coverage` explicitly.
+
+#### Per-finish relief
+
+For independent relief, use the **Base**, **Layer** or **Top** version of the
+seven procedural detail outputs below. In JSON, prepend `base_`, `layer_`
+or `top_` to the output. For example, a casting texture supplies
+`base_height`, a pitted finish supplies `layer_height`, and dust uses
+`top_detail_normal`. Each can have its own `height_m`, `step_m`,
+`max_slope`, `detail_strength` and `detail_coverage` with the same prefix.
+
+A height or tangent normal connection selects that slot's detail settings.
+A slot without either inherits the unprefixed relief, which defaults to a
+smooth surface if absent. A connected height with zero strength explicitly
+flattens that slot. The default local mask is 1. A deposit with 20% area
+contributes 20% of its response at its full local slope. Connect a separate
+local mask to vary the slope inside that deposit. No silhouette displacement
+or change to ray origins is implied.
+
+V3 orients each visible lobe for the view, uses that frame for sampling and
+light evaluation, and keeps the geometric normal for boundary checks. The
+normal and slope debug views and older integrators use an area-weighted
+slope. Opposing slopes can cancel in that view while producing different
+highlights. Test with the total or direct specular component as well.
+
+#### Reusable groups
+
+In the editor, open **Group controls...** in a grouped graph's node panel.
+Select a published control by its group and label. Edit the node's parameters
+as usual. The full node list remains available for rewiring. Group membership
+is saved with the graph. To remove a grouped node, remove its membership and
+any control binding first.
+
+Use `tools/surface_node_group.py` to publish a complete slot or insert a
+group into a graph JSON file. Use the renderer built from the same checkout.
+For example, with an input graph that has a top overlay driven by a scalar
+node named `load`, run these commands from the checkout.
+
+```sh
+python3 tools/surface_node_group.py --renderer "$RENDERER" --graph coated.json \
+  --out dust.group.json publish --slot top --name "Settled dust" \
+  --controls '{"load":"Dust amount"}'
+python3 tools/surface_node_group.py --renderer "$RENDERER" --graph clean.json \
+  --out dusty.json insert dust.group.json --prefix dust --slot layer \
+  --edits '{"load":{"value":0.35}}'
+python3 tools/surface_node_group.py --renderer "$RENDERER" --graph dusty.json \
+  --out study/weathered.json apply study/scene.json --object-id substrate
+```
+
+Publication copies reachable dependencies, including inputs shared by
+several slots. Publish the base slot to start a new graph, then insert it
+without `--graph`. Either overlay can occupy an empty overlay slot. Use a
+unique instance prefix and `--name` when inserting the same group twice.
+All file outputs require a new path. The resulting graph goes in the
+material row's `surface_graph`. Object identity, mesh assets, light rig and
+row-level reflectivity stay with the destination. Unprefixed shared relief
+is outside the portable slot. Move it to a slot before publishing if needed.
+
+Groups expand into editable nodes with independent values. Files are
+snapshots with no live link. The 32-node limit applies after expansion.
+The `node_groups` array stores each unique name, its disjoint member IDs
+and a controls object mapping member IDs to artist-facing labels. Each
+instance can be saved, reopened and edited without a group file on disk.
+
+#### Stacked finishes and weather
+
+For larger graphs use version 4, capability `optic.finish_stack_v1`.
+The root can have 32 nodes, including published controls. Its base, layer
+and top are followed in order by up to four entries in `instances`.
+Each instance names a closed v3 overlay in `definitions` and binds
+published leaf IDs to root nodes of matching kind. Unbound inputs keep
+their defaults. Each definition can contain another 32 nodes. Recursive
+groups and image compositions are unsupported. Instances with identical
+bindings to the same definition reuse the prepared layer and its sampled
+coverage and finish. Different bindings prepare distinct programs. These
+definitions are saved within the scene. The editor exposes root controls.
+Use the JSON definition for internal rewiring.
+
+Append a group with its own color and coverage to a procedural graph.
+For a second instance use the same definition name and a different prefix.
+
+```sh
+python3 tools/surface_finish_stack.py --renderer "$RENDERER" --graph clean.json \
+  --group dust.group.json --definition dust --prefix first_dust --out stack.json
+```
+
+In procedural graphs v3 and v4, the scalar `weather_field` samples a
+world-aligned patch, a vertically stretched band and finer grain. Set
+`scale_m` between 1e-6 and 1e6, `seed` to an unsigned 32-bit integer,
+and `age`, `erosion` and `streak` between 0 and 1. Increasing age
+fills in a fixed pattern. Increasing erosion subtracts more coverage in
+gaps between grains. Streak increases vertical correlation. Use a separate
+moisture scalar to mix pigment and roughness endpoints. This layer has
+no flow history and stays in world space if the object moves.
+
+For a static geometry study, use a dedicated scene with a single
+translated, outward-wound, closed runtime mesh with generated smooth
+normals in meters. Use a direct weather field for each coverage output.
+Make a recipe such as
+`{"object_id":"substrate","floor_z_m":0,"layers":[{"port":"pits","height_m":-0.012},{"port":"crust","height_m":0.016}]}`.
+Ports reference instance IDs or root layer and top. List them from bottom
+to top. Each coverage blends toward its signed height along the original
+smooth normal. The optional floor guard preserves vertices within the
+maximum absolute displacement of the floor.
+
+```sh
+python3 tools/surface_weather_bake.py --renderer "$RENDERER" \
+  --scene original/scene.json --recipe recipe.json --out new-study
+```
+
+Requires NumPy and a C compiler. The tool creates a new scene, mesh, recipe
+and measurements. It checks edge pairing and face orientation, updates
+bounds and regenerates smooth normals. With no adaptive settings the bake keeps the input
+triangulation. Always rebake from the original after changing fields.
+Other external assets are outside the copy.
+
+#### Rest positions and adaptive weather meshes
+
+New weather bakes store the original local vertex positions, creation
+translation in meters and an index-order checksum on the object's
+`extensions.ray_tracing.rest_surface_v1`. The renderer interpolates those
+positions using the hit triangle's barycentric coordinates. The default
+`weather_field` on this object uses the original translation plus the
+interpolated point. Set its optional `space` to `world` to keep a live
+projection. Without a saved rest surface, the field keeps the original
+world-space behavior. Object-rest procedural coordinates also use the
+interpolated point. Normals, elevation, sky and neighborhood queries
+still describe the current geometry. This mapping requires the original
+triangle order. A topology mismatch during file loading requires a fresh
+bake. The checksum does not detect position-only edits.
+
+For smooth, closed, single-group inputs, optionally add an `adaptive`
+object to the recipe. An example for a one-meter test sphere follows.
+
+```json
+{
+  "object_id": "substrate",
+  "floor_z_m": 0,
+  "layers": [
+    {"port": "pits", "height_m": -0.036},
+    {"port": "crust", "height_m": 0.048}
+  ],
+  "adaptive": {
+    "max_edge_m": 0.091,
+    "min_edge_m": 0.026,
+    "tolerance_m": 0.003,
+    "triangle_budget": 48000,
+    "max_levels": 4
+  }
+}
+```
+
+The offline tool probes edge midpoints and face centers, compares their
+signed heights with linear interpolation and marks long edges or areas
+above tolerance. Shared edges get one new vertex, using a smooth tangent
+correction. The minimum edge setting stops further splitting of short
+edges. A split may create shorter child edges. The triangle budget is a
+hard cap. A limited pass ranks midpoint residual, face error, endpoint
+variation and edge length, weighted by a bounded estimate of adjacent area.
+Positive buildup and negative pits use the same absolute error rule.
+Inspect `bake.json` for the stop condition and remaining errors. Probes
+measure the requested field before floor and clearance limits. They do
+not certify an error bound everywhere, especially below the minimum edge
+size.
+
+The default is camera-independent. For a single fixed shot add
+`--view-request request.json` to the bake command. The render request must
+supply `inspection.camera_position` and `inspection.camera_look_at` in
+world meters. Near edges, edges close to the view axis, and potential
+silhouettes (oppositely facing adjacent triangles) receive more of a
+limited budget. This heuristic does not trace occlusion or use camera zoom.
+It changes which eligible edges split, without changing coverage or
+overriding contact, clearance or budget limits. The recipe records
+`view_origin_m` and `view_target_m` and the bake receipt reports
+`priority` as `surface` or `view`. Reuse the default for multiple angles.
+
+Adaptive mode also requires a C++17 compiler. A local ray test caps
+vertex travel at 35% of the first nonincident triangle distance along
+the movement direction. This does not certify global intersection
+freedom. The tool rejects open edges, inverted displacement faces and
+unsupported attributes. Use a new output folder and save the source.
+Rebuild a static mesh after changes. Independent bakes may choose
+different topology across animation frames.
+
+#### Physical weather controls in the material panel
+
+Select a procedural v3 or v4 `weather_field` in the material panel. For
+a named finish, open **Group controls** and select its published weather
+field. Scroll past Seed for **Buildup (m)** and **Pit depth (m)**. Each
+accepts 0–1 meter and belongs to that field. The mesh settings below
+are shared by the whole graph. **Separate sheets** accepts 0 or 1.
+In a source build set `OPTIC_WEATHER_RENDERER` to the absolute path of the
+matching headless render CLI and optionally `OPTIC_WEATHER_PYTHON` to a
+Python interpreter with NumPy. C and C++17 compilers must be on PATH.
+Use an undisplaced single smooth mesh with a saved pose. Save unrelated
+scene changes first. The worker takes the current graph from the editor
+and the rest of the scene from disk.
+
+- **Preview displacement** temporarily replaces the viewport mesh. It
+  adds at most 24,000 triangles in one refinement pass. Additional weather
+  parameter edits refresh it after a short pause. Unrelated document
+  revisions invalidate it. The prepared mesh cache lasts one session.
+- **Bake displacement** uses the full graph budget and creates an independent
+  `weather-*/scene/scene.json` beside the source. Open that output for
+  ray tracing. The viewport overlay alone does not change render inputs.
+- **Revert to original** drops the viewport override and ignores pending
+  results. A bake already launched can still finish writing its snapshot.
+  Graph edits use normal undo. Closing the editor waits for the active job.
+
+For an explicit floor guard or a scripted export run from the checkout.
+
+```sh
+python3 tools/surface_weather_bake.py --renderer "$RENDERER" \
+  --scene source/scene.json --object-id substrate --floor-z-m 0 --out study-01
+```
+
+Replace substrate with the object's ID. Omit the floor option if no
+floor guard is needed. This mode reads saved controls directly. The
+older explicit recipe mode remains available. An editor change updates
+the document, with undo and redo. Geometry changes take effect when
+you run the bake and open the new scene. Preserve the original scene
+and mesh. A baked mesh cannot be used as its own source.
+
+Connect the field directly to the coverage of a layer, top finish or
+bound overlay instance. By default each physical field contributes a signed target
+of buildup minus pit depth. The layer's coverage blends from the
+previous height to that target. Use separate coverage fields for
+independent corrosion and buildup footprints. This model does not
+store a history of material loss. Other material inputs such as
+roughness and bump remain independent. A nonzero disconnected physical
+field or live world-space physical projection is refused by the bake.
+Unconfigured fields stay shading-only. Older scenes load with zero
+displayed physical distances.
+
+The saved graph's optional `refinement` object uses the same mesh keys
+as the recipe's `adaptive` object. On a closed oriented triangle soup,
+`separate_sheets: true` cancels oppositely wound copies, pairs balanced
+incident sides by least normal turn, splits disconnected vertex fans
+and subdivides parallel edge pairs. Refinement keeps linear midpoints
+to preserve the input shape. Coincident contact vertices are pinned,
+and local offsets are reduced if faces would fold. Inspect the repair,
+clearance and fold counts in bake.json. The tool does not cap open
+meshes, infer intended shell unions or remove all self-intersections.
+Use this option only on a disposable derivative of a smooth,
+single-group mesh without corner attributes.
+
+#### Tracked substrate and cavity fill
+
+Set **Track substrate loss (0/1)** to 1 on a weather field to enable
+`refinement.track_stock` for the entire graph. Omitted or false preserves
+signed-target blending for existing recipes. Use **Pit depth (m)** for
+removed substrate and **Buildup (m)** for deposited thickness. These
+distances apply at full mask coverage. For independent surface finishes
+bind separate fields for the pitted metal and the overlying oxide. A
+nonzero shading mask can remain visible at zero physical height.
+
+The bake first adds all masked pit depths. A ray along each inward rest
+normal measures distance to the nearest nonincident face. Travel is
+limited to 35% of that distance. Unresolved inward rays cannot remove
+steel. Fold and contact guards apply before a second measurement on the
+eroded surface. These distances are local directional probes. They do
+not certify minimum thickness or watertight solid geometry.
+
+The second pass adds all masked buildup doses. With an authored pit
+depth, capture ranges from 30% on intact surfaces to 100% where actual
+loss reaches the sum of the authored pit depths. Without any pit setting
+capture is 100%. The coating fills missing depth first and then rises
+above the original surface. Clearance from the eroded mesh, the floor
+and fixed per-face orientation bounds limit growth. Pit-driven refinement
+stays fixed as buildup changes. When no pits are configured the deposit
+drives refinement. Fine oxide variation may need a smaller maximum edge.
+
+The bake writes `stock.npz` alongside the ordinary scene and mesh.
+`topology` is the rest-surface index fingerprint. All other arrays use
+the same vertex order. `initial_m` and `remaining_m` contain the
+directional probe distances, with positive infinity for a missing hit.
+`removed_m = filled_m + open_m` and `deposited_m = filled_m + above_m`.
+The final signed offset is `above_m - open_m`. Load with NumPy and
+`allow_pickle=False`. The file is an inspection record. Rebake from
+the editable source to recalculate it. The renderer reads the outer
+mesh, rest coordinates and graph, and does not simulate chemical rate,
+mass conservation or cutting through deposited strata.
+
+#### Wear through opaque coats
+
+For a pre-coated part, enable **Track substrate loss** and **Expose coats**
+on a weather node. Each direct weather coverage input now uses **Coat
+thickness (m)** (`buildup_m`) for the intact layer. Give every coat a
+positive thickness. The mesh represents the outside of the intact stack.
+The order from the base outward is layer, top, then finish instances in
+list order. Use **Pit depth** on any of the fields for additive wear.
+Age and erosion change the wear pattern. They do not thin the intact coat.
+
+A shared optional V groove runs through the object's local XZ projection.
+**Cut angle** rotates from +X toward +Z. **Cut offset** moves the center
+along the perpendicular in meters. **Cut width** is the full width in
+meters. Zero depth disables the groove. It crosses both sides of a closed
+object. The graph stores these settings under `refinement` as
+`expose_layers`, `cut_angle_deg`, `cut_offset_m`, `cut_width_m` and
+`cut_depth_m`. Preview or bake again after edits. Ordinary undisplaced
+swatches cannot show the measured cut.
+
+Preview and bake apply the existing contact, floor, wall and winding
+limits. Each hit interpolates the **realized** removal from its three
+vertices. Reaching a coat boundary reveals the next lower finish, with
+its own roughness, color, reflection and detail. The baked
+`rest_surface_v1` stores aligned `cut_m` and six cumulative `coat_depths_m`
+entries, zero for unused slots. The exposure stock file stores
+`removed_m`, `substrate_cut_m`, `coat_N_remaining_m`, `visible_slot`
+(0 for base or N+1), coat depths and the wall measurements. There is
+one displaced interface. This mode does not regrow or refill the cut.
+
+To apply a saved graph to another supported mesh, add
+`--preset graph.json` to the `--object-id` command above. The output
+inherits the target material ID and reflectivity. The graph is replaced
+in the new bake only. Use matching substrate settings for comparisons.
+
+### Procedural relief
+
+On a procedural surface graph, scroll past the color and finish outputs in
+the material editor. Select a detail output and connect a node. The choice
+is retained in the graph's `outputs` object. Disconnect it to restore the
+default. Keep image compositions on their existing UV height and normal
+channels. Procedural relief does not override those channels.
+
+| Output | Node | Disconnected behavior |
+| --- | --- | --- |
+| `height` | Scalar field, normalized elevation | No height relief |
+| `detail_coverage` | Scalar field, local relief weight | Combined layer coverage or full coverage without layers |
+| `detail_normal` | Color encoding a tangent normal | No added normal |
+| `height_m` | Constant scalar in meters | 0.0001 |
+| `step_m` | Constant scalar in meters, at least 0.00000001 | 0.00005 |
+| `max_slope` | Constant scalar, rise over run | 0.25 |
+| `detail_strength` | Constant scalar, zero to one | 1 |
+
+For fine dirt, connect the grain field to `height` and the shaped, weighted
+grit mask to `detail_coverage`. To keep thin dust flat, set `detail_strength`
+to zero. Use a separate coverage field for intact enamel if the paint film
+has texture between worn patches. Coverage gates the **slope** at the hit.
+A sharp coverage edge on a constant height creates no ridge. Wire color and
+finish separately. The coverage port does not cut holes in the geometry.
+
+The normal input uses RGB in [0,1] decoded to [-1,1], with (0.5,0.5,1) flat.
+Nonpositive or nearly horizontal Z (at most 0.000001 after decoding) contributes
+no tilt. The procedural tangent is the normalized cross product of world Z
+and the smooth normal, using world Y when the absolute normal Z is at least
+0.999. The second axis is the normal crossed with that tangent. This is a
+local shading frame. Use the existing mapped path for a UV tangent normal map.
+
+The renderer evaluates the height dependencies at the hit and at symmetric
+offsets along each axis. It converts offsets into object-rest and world space,
+keeping the gradient in physical units. When a pixel footprint is available,
+the step along each axis is at least half the projected footprint. After
+adding the normal slope, multiplying by strength and coverage, the vector
+is divided by `sqrt(1 + (length / max_slope)^2)`. Zero limit disables both
+inputs. An invalid hemisphere falls back to the smooth normal. The geometry,
+offset normal and ray visibility rules stay unchanged.
+
+### Inspecting an opaque surface
+
+In a saved V3 `surface_path_v1` profile set `output_component` to one of
+the following values. Use `total` to restore the ordinary render. These
+views inspect camera hits on the ordinary opaque path. Glass and mirror
+paths do not expose a primary opaque sample. Rendered previews use the
+display transform. The linear components file still contains radiometric data.
+
+- `base_color`, `roughness`, `specular_weight` show resolved response.
+  Specular weight is the reflection weight, not an inferred metallic value.
+- `layer_coverage`, `detail_coverage`, `detail_height_mm`, `detail_slope`, `detail_limited`
+  show the procedural mask, absolute weighted height clipped at 1 mm,
+  bounded slope magnitude and whether the requested slope exceeded the limit.
+- `geometric_normal`, `smooth_normal`, `shading_normal` map XYZ to RGB
+  with zero at 0.5. `normal_deviation` scales the change from the smooth
+  normal by 90 degrees.
+- `light_rejection` marks occluded samples blue, geometric rejection yellow,
+  and a visible sample tilted away from the light by shading red. Other
+  samples contribute black. Pixel averages may mix these categories.
+- `direct_diffuse` and `direct_specular` split the primary surface's
+  explicit direct light sample. Emission, indirect light and photon gathers
+  are excluded.
+
+For numerical inspection set `path_trace` to an object such as
+`{"x":32,"y":24,"sample":0}`. Inspect `light_sample` events in
+`spectral_transport.path_trace.events` for visibility, the three normals,
+light dot products, and the procedural height and slopes when enabled.
+Run `python3 tests/integration/test_procedural_relief.py --cli <renderer>`
+for the planar regression.
+
 ## Default quality and explicit reductions
 
 Selecting this route activates the versioned `surface_path_v1` quality profile.
@@ -145,11 +665,11 @@ and pass `--output-root` to retain the native renders and measurements.
 ## Scene and source contract
 
 Use a static meter-scale runtime scene with `world_scale: 1`
-and 1–32 native planes, rectangular prisms or triangle mesh instances. When
-`materials` is supplied, each primitive requires one explicit material matched
-by `object_id`; unused or missing materials fail. Omission uses the native RGB
-approximation. Spectral materials override this route's native RGB
-appearance. Mesh references use the normal native asset loader.
+and 1–32 native planes, rectangular prisms or triangle mesh instances. Material rows bind by `object_id`. A list consisting entirely of
+explicit spectral reflectance materials must cover every primitive. An
+`opaque_dielectric` row or a smooth-glass camera-path scene can use native
+opaque materials for unlisted objects. Unused and duplicate material rows
+fail validation. Omitting `materials` selects native RGB approximation. Mesh references use the normal native asset loader.
 
 The path configuration may contain `light`, `materials`, `samples`,
 `max_depth`, `seed`, `probes`, `path_trace`, `sample_audit`, `camera_sampler`,

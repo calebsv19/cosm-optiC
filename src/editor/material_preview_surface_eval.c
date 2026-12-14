@@ -1,5 +1,9 @@
 #include "editor/material_preview_surface_eval.h"
 
+#include "render/runtime_specular_bsdf_3d.h"
+#include "render/runtime_surface_graph.h"
+#include "render/runtime_surface_mapping.h"
+#include "render/runtime_opaque_response_3d.h"
 #include <math.h>
 #include <string.h>
 
@@ -179,6 +183,8 @@ bool MaterialPreviewSurfaceEvaluateFacePrimitive(const SceneObject* object,
     double grounded_v = v;
     if (!object || !out_eval || scene_object_index < 0 || face_group_index < 0) return false;
     base_eval = material_preview_surface_eval_base(object);
+    if (RuntimeSurfaceGraphDielectricF0(scene_object_index, NULL))
+        return RuntimeSurfaceMaterialSamplePrimitive(scene_object_index, face_group_index, u, v, out_eval);
     has_face_override =
         SceneEditorMaterialFacePlacementHasOverride(scene_object_index, face_group_index);
     seed_key = ((scene_object_index + 1) * 19349663) ^ ((face_group_index + 1) * 83492791);
@@ -225,6 +231,30 @@ bool MaterialPreviewSurfaceEvaluateFacePrimitive(const SceneObject* object,
     return true;
 }
 
+Uint8 MaterialPreviewDisplayChannel(double value, bool linear) {
+    value=material_preview_surface_eval_clamp01(value);
+    if(linear) value=value<=.0031308?12.92*value:1.055*pow(value,1/2.4)-.055;
+    return (Uint8)lround(255*material_preview_surface_eval_clamp01(value));
+}
+SDL_Color MaterialPreviewShadeCoating(const RuntimeMaterialSurfaceEval *eval, Vec3 normal, Vec3 view) {
+    const Vec3 light = {-.365148, -.182574, .912871};
+    normal = vec3_normalize(normal);
+    view = vec3_normalize(view);
+    if (vec3_dot(normal, view) < 0) normal = vec3_scale(normal, -1);
+    Vec3 half = vec3_normalize(vec3_add(light, view));
+    double nl = fmax(0, vec3_dot(normal, light)), nv = vec3_dot(normal, view);
+    double f0 = eval->coatingF0;
+    double diffuse = nl * RuntimeOpaqueResponse3D_DiffuseTransmission(f0, nl, nv) / M_PI;
+    RuntimePrincipledBSDF3D ggx = {.valid=true, .roughness=eval->roughness,
+        .specularF0R=f0, .specularF0G=f0, .specularF0B=f0};
+    double spec = f0 > 0 ? RuntimeSpecularBSDF3D_EvaluateCosines(&ggx, nv, nl,
+        fmax(0, vec3_dot(normal,half)), vec3_dot(view,half)).x : 0;
+    return (SDL_Color){
+        MaterialPreviewDisplayChannel(2*(eval->colorR*diffuse+spec),true),
+        MaterialPreviewDisplayChannel(2*(eval->colorG*diffuse+spec),true),
+        MaterialPreviewDisplayChannel(2*(eval->colorB*diffuse+spec),true),255};
+}
+
 void MaterialPreviewSurfaceShadePixel(const RuntimeMaterialSurfaceEval* eval,
                                      const SceneObject* object,
                                      double u,
@@ -237,6 +267,15 @@ void MaterialPreviewSurfaceShadePixel(const RuntimeMaterialSurfaceEval* eval,
                                      Uint8* out_b) {
     double x = (u - 0.5) * 1.6;
     double y = (v - 0.5) * 1.6;
+    if (eval && eval->coatedDielectric) {
+        Vec3 normal = eval->worldNormalActive ?
+            vec3(eval->worldNormal[0], eval->worldNormal[1], eval->worldNormal[2]) : vec3(x, y, 1);
+        SDL_Color rgb = MaterialPreviewShadeCoating(eval, normal, vec3(0, 0, 1));
+        *out_r = rgb.r;
+        *out_g = rgb.g;
+        *out_b = rgb.b;
+        return;
+    }
     double nz = 1.0 / sqrt(1.0 + x * x + y * y);
     double nx = x * nz;
     double ny = y * nz;

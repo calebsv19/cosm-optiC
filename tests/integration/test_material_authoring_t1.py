@@ -96,6 +96,23 @@ def main():
     rows = saved['extensions']['ray_tracing']['authoring']['object_materials']
     assert len(rows) == 2 and all('surface_graph' in row for row in rows)
     assert {row['object_id'] for row in rows} == {'surface', 'recipient'}
+    first, second = [r['surface_graph']['outputs'] for r in rows]
+    assert first['layer_coverage'] == 'pattern' and first['layer_color'] == 'dark'
+    assert first['layer_height']=='pattern'
+    assert rows[0]['surface_graph']['instances'][0]['bindings']=={'area':'recess'}
+    assert rows[0]['surface_graph']['node_groups'][0]['controls']=={'recess':'Collection radius'}
+    weather=next(n for n in rows[0]['surface_graph']['nodes'] if n['id']=='rain')
+    assert weather['buildup_m']==.0045 and weather['pit_m']==.0005
+    assert rows[0]['surface_graph']['refinement']['min_edge_m']==.003
+    assert rows[0]['surface_graph']['refinement']['triangle_budget']==240000
+    assert rows[0]['surface_graph']['refinement']['separate_sheets'] is True
+    assert rows[0]['surface_graph']['refinement']['track_stock'] is True
+    assert rows[0]['surface_graph']['refinement']['expose_layers'] is True
+    assert 'node_groups' not in rows[1]['surface_graph']
+    assert first['top_dielectric_f0'] == 'coating_f0' and first['layer_roughness'] == 'recess'
+    assert dict(id='recess', kind='surface_cavity', radius_m=.021) in rows[0]['surface_graph']['nodes']
+    assert first['top_coverage'] == first['top_roughness'] == 'rough'
+    assert not any(k.startswith(('layer_', 'top_')) for k in second)
     for capture in ('t1-material-normal.ppm', 't1-material-narrow.ppm'):
         assert (out / capture).stat().st_size > 100
     receipt = json.loads((out / 'material_authoring_t1.json').read_text())

@@ -1,3 +1,4 @@
+#include "render/runtime_direct_light_internal_3d.h"
 #include "render/runtime_disney_v2_photon_receiver_3d.h"
 #include "render/runtime_reflection_footprint_probe_3d.h"
 #include "render/runtime_physical_glass_3d.h"
@@ -377,18 +378,10 @@ static bool runtime_disney_v2_3d_apply_recursive_path_loop_from_direction(
             vertex_sample.finiteLightMis,
             vertex_sample.emissiveAreaMis);
 
-        if (!(skip_start_vertex_direct && depth == start_depth) &&
-            scene->hasLight &&
-            (payload_resolved
-                 ? RuntimeDirectLight3D_ShadeHitWithPayload(scene,
-                                                            &current_hit,
-                                                            &payload,
-                                                            sampling,
-                                                            &finite_direct)
-                 : RuntimeDirectLight3D_ShadeHit(scene,
-                                                 &current_hit,
-                                                 sampling,
-                                                 &finite_direct))) {
+        if (!(skip_start_vertex_direct && depth == start_depth) && scene->hasLight &&
+            runtime_direct_light_3d_shade_resolved(scene, &current_hit,
+                payload_resolved ? &payload : NULL, sampling, &principled,
+                vec3_scale(incoming_dir, -1), NULL, &finite_direct)) {
             const double direct_r = area_throughput_r * RuntimeLightEmitter3D_DirectEstimate(finite_direct.radianceR,
                                         finite_direct.directOnlyRectangleRadiance.x, vertex_sample.finiteLightMis.weightLight);
             const double direct_g = area_throughput_g * RuntimeLightEmitter3D_DirectEstimate(finite_direct.radianceG,

@@ -72,7 +72,7 @@ bool runtime_native_3d_render_shade_disney_v2(float* radiance_buffer,
             const int local_x = x - start_x;
             size_t idx = (size_t)local_y * (size_t)radiance_stride + (size_t)local_x;
             RuntimeReflectionFootprintProbe3D_Begin(x,y,sampling);
-            primary_trace = runtime_native_3d_render_trace_primary_disney_v2(scene,
+            primary_trace = runtime_native_3d_render_trace_primary(scene,
                                                                    projector,
                                                                    sample_x,
                                                                    sample_y);

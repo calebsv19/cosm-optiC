@@ -5,6 +5,7 @@
 
 #include "render/runtime_caustic_photon_bsdf_policy_3d.h"
 #include "test_support.h"
+#include "render/runtime_principled_bsdf_3d.h"
 #include "render/runtime_water_material_3d.h"
 #include "render/runtime_caustic_photon_medium_stack_3d.h"
 
@@ -322,8 +323,31 @@ static int test_physical_photon_resolved_interface(void) {
     return 0;
 }
 
+static int test_authored_coating(void) {
+    RuntimeMaterialPayload3D material = photon_bsdf_material();
+    material.hasAuthoredDielectricF0 = true;
+    material.bsdf.reflectivity = .9;
+    const double values[] = {0, .04, .09, 1};
+    for (int i = 0; i < 4; ++i) {
+        double f0 = values[i];
+        material.authoredDielectricF0 = f0;
+        RuntimePrincipledBSDF3D bsdf = RuntimePrincipledBSDF3D_FromMaterialPayload(&material);
+        bsdf = RuntimePrincipledBSDF3D_Normalize(bsdf);
+        assert_close("coating red", bsdf.specularF0R, f0, 1e-12);
+        assert_close("coating blue", bsdf.specularF0B, f0, 1e-12);
+        RuntimeCausticPhotonBsdfPolicy3D policy;
+        assert_true("coated photon", RuntimeCausticPhotonBsdfPolicy3D_Build(
+            &material, .5, vec3(1, 1, 1), &policy));
+        double reflected = f0 == 0 ? 0 : f0 + (1 - f0) / 32;
+        assert_close("coated photon Fresnel", policy.fresnelReflectance, reflected, 1e-12);
+        assert_close("coated photon energy", policy.expectedScatteredThroughput.x,
+                     reflected + (1 - reflected) * material.baseColorR, 1e-12);
+    }
+    return 0;
+}
+
 int run_test_runtime_caustic_photon_bsdf_policy_3d_tests(void) {
-    int failures = 0;
+    int failures = test_authored_coating();
     failures += test_physical_photon_resolved_interface();
     failures += test_clear_dielectric_no_diffuse_and_single_bulk_absorption();
     failures += test_runtime_caustic_photon_bsdf_policy_labels_and_invalid();

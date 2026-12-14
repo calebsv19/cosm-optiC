@@ -1,5 +1,6 @@
 #include "render/runtime_caustic_photon_bsdf_policy_3d.h"
 
+#include "render/runtime_principled_bsdf_3d.h"
 #include <math.h>
 #include <string.h>
 
@@ -173,6 +174,13 @@ static bool photon_bsdf_build(
             material->bsdf.reflectivity);
         reflection_weight = specular_weight + transparency * policy.fresnelReflectance;
         transmission_weight = transparency * (1.0 - policy.fresnelReflectance);
+        if (material->hasAuthoredDielectricF0 && transparency == 0) {
+            double f0 = material->authoredDielectricF0;
+            policy.fresnelReflectance = f0 > 0 ?
+                RuntimePrincipledBSDF3D_FresnelSchlick(policy.incidentCosine, f0) : 0;
+            reflection_weight = policy.fresnelReflectance;
+            diffuse_weight = 1 - reflection_weight;
+        }
         base_tint = photon_bsdf_clamp_vec01(vec3(material->baseColorR,
                                                  material->baseColorG,
                                                  material->baseColorB));

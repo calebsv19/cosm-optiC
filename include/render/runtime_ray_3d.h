@@ -30,6 +30,8 @@ typedef struct {
 typedef struct {
     double t;
     Vec3 position;
+    /* Borrowed for local probes during shading. Never retained by a graph. */
+    const RuntimeScene3D *probeScene;
     /* Compatibility alias for shadingNormal. */
     Vec3 normal;
     Vec3 geometricNormal;

@@ -1,3 +1,4 @@
+#include "render/runtime_opaque_response_3d.h"
 #include "render/runtime_mirror_composition_3d.h"
 #include "render/runtime_principled_bsdf_3d.h"
 
@@ -101,6 +102,16 @@ RuntimePrincipledBSDF3D RuntimePrincipledBSDF3D_Normalize(
     bsdf.emissiveB = runtime_principled_bsdf_3d_clamp01(bsdf.emissiveB);
     bsdf.emissiveStrength = runtime_principled_bsdf_3d_clamp01(bsdf.emissiveStrength);
 
+    /* A connected zero is an explicit matte finish. Never apply the legacy
+       IOR floor or normalize physical lobe amplitudes into probabilities. */
+    if (bsdf.coatedDielectric) {
+        double f0 = runtime_principled_bsdf_3d_clamp01(bsdf.dielectricF0);
+        bsdf.reflectivity = bsdf.dielectricF0 = f0;
+        bsdf.specularF0R = bsdf.specularF0G = bsdf.specularF0B = f0;
+        bsdf.diffuseWeight = f0 < 1;
+        bsdf.specularWeight = f0 > 0;
+        return bsdf;
+    }
     dielectric_f0 = RuntimePrincipledBSDF3D_DielectricF0FromIor(bsdf.ior);
     if (bsdf.dielectricF0 <= 0.0) {
         bsdf.dielectricF0 = dielectric_f0;
@@ -157,7 +168,7 @@ RuntimePrincipledBSDF3D RuntimePrincipledBSDF3D_FromMaterialBSDF(
     return RuntimePrincipledBSDF3D_Normalize(bsdf);
 }
 
-RuntimePrincipledBSDF3D RuntimePrincipledBSDF3D_FromMaterialPayload(
+static RuntimePrincipledBSDF3D legacy_principled_from_payload(
     const RuntimeMaterialPayload3D* payload) {
     RuntimePrincipledBSDF3D bsdf;
     if (!payload || !payload->valid) {
@@ -186,6 +197,55 @@ RuntimePrincipledBSDF3D RuntimePrincipledBSDF3D_FromMaterialPayload(
     return bsdf;
 }
 
+double RuntimeOpaqueResponse3D_DiffuseTransmission(double f0, double nl, double nv) {
+    if (f0 == 0) return 1;
+    return (1 - RuntimePrincipledBSDF3D_FresnelSchlick(nl, f0)) *
+           (1 - RuntimePrincipledBSDF3D_FresnelSchlick(nv, f0));
+}
+
+bool RuntimeOpaqueResponse3D_Resolve(const RuntimeMaterialPayload3D *payload,
+                                     const double *override_f0,
+                                     RuntimeOpaqueResponse3D *out) {
+    if (!out || !payload || !payload->valid || payload->transparency > 0 ||
+        payload->hasGlassTransportOverride || payload->emissive > 0) return false;
+    RuntimeOpaqueResponse3D result = {0};
+    result.baseColor = vec3(payload->baseColorR, payload->baseColorG, payload->baseColorB);
+    if (override_f0 || payload->hasAuthoredDielectricF0) {
+        double f0 = override_f0 ? *override_f0 : payload->authoredDielectricF0;
+        if (!isfinite(f0) || f0 < 0 || f0 > 1) return false;
+        result.coatedDielectric = true;
+        result.dielectricF0 = f0;
+        result.weightedSpecularF0 = vec3(f0, f0, f0);
+        result.roughness = runtime_principled_bsdf_3d_clamp(payload->bsdf.roughness, 0.02, 1);
+        result.diffuseWeight = f0 < 1 ? 1 : 0;
+        result.specularWeight = f0 > 0 ? 1 : 0;
+    } else {
+        RuntimePrincipledBSDF3D legacy = legacy_principled_from_payload(payload);
+        if (legacy.transmissionWeight > 0) return false;
+        result.weightedSpecularF0 = vec3(legacy.specularF0R, legacy.specularF0G, legacy.specularF0B);
+        result.roughness = legacy.roughness;
+        result.diffuseWeight = legacy.diffuseWeight;
+        result.specularWeight = legacy.specularWeight;
+    }
+    *out = result;
+    return true;
+}
+
+RuntimePrincipledBSDF3D RuntimePrincipledBSDF3D_FromMaterialPayload(
+    const RuntimeMaterialPayload3D *payload) {
+    RuntimeOpaqueResponse3D response;
+    if (!payload || !payload->hasAuthoredDielectricF0 ||
+        !RuntimeOpaqueResponse3D_Resolve(payload, NULL, &response))
+        return legacy_principled_from_payload(payload);
+    RuntimePrincipledBSDF3D bsdf = {
+        .valid = true, .coatedDielectric = true, .opacity = 1,
+        .baseColorR = response.baseColor.x, .baseColorG = response.baseColor.y,
+        .baseColorB = response.baseColor.z, .roughness = response.roughness,
+        .ior = payload->opticalIor, .dielectricF0 = response.dielectricF0
+    };
+    return RuntimePrincipledBSDF3D_Normalize(bsdf);
+}
+
 RuntimePrincipledBSDF3D RuntimePrincipledBSDF3D_FromSurfaceEval(
     const RuntimeMaterialSurfaceEval* surface_eval,
     double ior,
@@ -201,7 +261,8 @@ RuntimePrincipledBSDF3D RuntimePrincipledBSDF3D_FromSurfaceEval(
     bsdf.diffuseWeight = surface_eval->diffuseWeight;
     bsdf.ior = ior;
     bsdf.metallic = 0.0;
-    bsdf.dielectricF0 = 0.0;
+    bsdf.coatedDielectric = surface_eval->coatedDielectric;
+    bsdf.dielectricF0 = surface_eval->coatingF0;
     runtime_principled_bsdf_3d_apply_legacy_transparency_bridge(&bsdf,
                                                                 surface_eval->transparency);
     bsdf.emissiveR = surface_eval->colorR;

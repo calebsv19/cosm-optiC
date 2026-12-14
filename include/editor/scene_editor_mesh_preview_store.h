@@ -28,3 +28,10 @@ bool SceneEditorMeshPreviewStoreGetVertexNormal(int asset_index,
                                                 size_t vertex_index,
                                                 bool interactive,
                                                 CoreObjectVec3* out_normal);
+
+/* Session-only weather overlay for a single smooth mesh. */
+void SceneEditorWeatherRevert(void);
+bool SceneEditorWeatherInstall(const char *path,const char *id);
+uint64_t SceneEditorWeatherGeneration(void);
+const double *SceneEditorWeatherCuts(const CoreMeshPreviewLodMesh *mesh,const double **depths);
+const CoreObjectVec3 *SceneEditorWeatherRest(const CoreMeshPreviewLodMesh *mesh);

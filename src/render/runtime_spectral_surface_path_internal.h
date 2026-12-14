@@ -3,6 +3,8 @@
 #include "render/runtime_spectral_surface_path.h"
 #include "render/runtime_specular_bsdf_3d.h"
 #include <math.h>
+#include "render/runtime_material_payload_3d.h"
+#include "render/runtime_surface_views.h"
 
 typedef struct {
     uint64_t key, stream_key;
@@ -18,6 +20,7 @@ typedef struct {
     double depth[SPECTRAL_PATH_DEPTHS];
     double volume_order[4];
     double nonscattered_indirect[5];
+    Vec3 surface_view;
     bool failed;
     const char *failure_object, *failure_reason;
 } PathSignal;
@@ -28,9 +31,20 @@ typedef struct {
     int source_index;
 } SourceSample;
 typedef struct {
+    double rho, diffuse, specular, probability, area;
+    Vec3 detail_normal;
+    RuntimePrincipledBSDF3D ggx;
+    bool opaque_dielectric;
+} SpectralFinish;
+typedef struct {
+    SpectralFinish finishes[OPTIC_MAX_FINISHES];
+    int finish_count;
     double rho, diffuse, specular, probability;
     RuntimePrincipledBSDF3D ggx;
-    bool two_sided, mirror;
+    bool two_sided, mirror, opaque_dielectric;
+    Vec3 base_color;
+    double height, coverage, layer_coverage, slope_u, slope_v;
+    bool detail_active, limited, graph_detail, authored;
 } PathMaterial;
 typedef struct SpectralComponentWriter SpectralComponentWriter;
 SpectralComponentWriter *spectral_components_begin(const char *, int, int);
@@ -135,7 +149,7 @@ Vec3 spectral_path_direction(Vec3, double, double);
 double spectral_path_source_intersection(const RuntimeSpectralSurfacePath *, Ray3D);
 double spectral_path_source_pdf(const RuntimeSpectralSurfacePath *, Ray3D, double);
 SourceSample spectral_path_sample_source(const RuntimeSpectralSurfacePath *, Vec3, double, PathRandom *);
-bool spectral_path_material(const RuntimeSpectralSurfacePath *, const HitInfo3D *, double, PathMaterial *);
+bool spectral_path_material(const RuntimeSpectralSurfacePath *, HitInfo3D *, double, PathMaterial *);
 double spectral_path_material_eval(const PathMaterial *, const HitInfo3D *, Vec3, Vec3, double *);
 bool spectral_path_material_sample(const PathMaterial *, const HitInfo3D *, Vec3, PathRandom *, Vec3 *, double *, double *);
 RuntimeSpectralPathEvent *spectral_path_event(RuntimeSpectralSurfacePathReadout *, const char *, const char *, const char *,

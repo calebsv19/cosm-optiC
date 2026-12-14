@@ -156,6 +156,39 @@ typedef struct {
 } PathContinuation;
 typedef struct { int medium,glass; } SplitBudget;
 
+static Vec3 primary_surface_view(int mode, const PathMaterial *m, const HitInfo3D *hit,
+                                 const SourceSample *light, bool visible) {
+    Vec3 smooth = hit->hasUnperturbedShadingNormal ? hit->unperturbedShadingNormal : hit->shadingNormal;
+    double value = 0;
+    switch (mode) {
+    case VIEW_GEOMETRIC:
+    case VIEW_SMOOTH:
+    case VIEW_SHADING: {
+        Vec3 n = mode == VIEW_GEOMETRIC ? hit->geometricNormal :
+                 mode == VIEW_SMOOTH ? smooth : hit->normal;
+        return vec3_scale(vec3_add(n, vec3(1,1,1)), .5);
+    }
+    case VIEW_BASE_COLOR: return m->base_color;
+    case VIEW_ROUGHNESS: value=m->ggx.roughness; break;
+    case VIEW_SPECULAR_WEIGHT: value=m->specular; break;
+    case VIEW_LAYER_COVERAGE: value=m->layer_coverage; break;
+    case VIEW_COVERAGE: value=m->coverage; break;
+    case VIEW_HEIGHT_MM: value=fabs(m->height)*1000; break;
+    case VIEW_SLOPE: value=hypot(m->slope_u,m->slope_v); break;
+    case VIEW_DEVIATION: value=acos(fmin(1,fmax(-1,vec3_dot(smooth,hit->normal))))*2/M_PI; break;
+    case VIEW_LIMITED: value=m->limited; break;
+    case VIEW_REJECTION:
+        if (!light->valid) return vec3(0,0,0);
+        if (!visible) return vec3(0,0,1);
+        if (vec3_dot(hit->geometricNormal,light->direction)<=0) return vec3(1,1,0);
+        if (vec3_dot(smooth,light->direction)>0 && vec3_dot(hit->normal,light->direction)<=0)
+            return vec3(1,0,0);
+        break;
+    }
+    value=fmin(1,fmax(0,value));
+    return vec3(value,value,value);
+}
+
 static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ray, double nm,
     RuntimeSpectralMeasure measure,PathContinuation state,double initial_beta,SplitBudget *budget,
     PathRandom *rng, RuntimeSpectralSurfacePathReadout *stats, RuntimeSpectralSurfacePathReadout *trace) {
@@ -536,10 +569,25 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             SourceSample light=spectral_path_sample_source(context,position,nm,rng);
             const char *blocked=NULL;
             bool visible=source_visible(context,position,&light,epsilon,&blocked);
+            if (event==0 && p->output_component >= VIEW_BASE_COLOR)
+                signal.surface_view=primary_surface_view(p->output_component,&material,&hit,&light,visible);
             const char *light_id=spectral_path_source_id(context,&light);
             RuntimeSpectralPathEvent *e=spectral_path_event(trace,"light_sample",light_id,visible?"visible":light.valid?"occluded":"zero_source",position,light.direction,nm,beta,beta,depth,volume_events);
             if(e) {
                 e->normal=normal;
+                e->surface_sample=material.authored;
+                e->smooth_normal=hit.hasUnperturbedShadingNormal ?
+                    hit.unperturbedShadingNormal : hit.shadingNormal;
+                e->shading_normal=hit.normal;
+                e->base_color=material.base_color;
+                e->roughness=material.ggx.roughness;
+                e->detail_active=material.detail_active;
+                e->graph_detail=material.graph_detail;
+                e->detail_limited=material.limited;
+                e->detail_height=material.height;
+                e->detail_coverage=material.coverage;
+                e->slope_u=material.slope_u;
+                e->slope_v=material.slope_v;
                 e->integrated_light=light.delta;e->distant_source=!isfinite(light.distance);
                 e->distance=isfinite(light.distance)?light.distance:0;e->selection_pdf=light.selection_pdf;e->stratum_pdf=light.stratum_pdf;
                 if(blocked)snprintf(e->occluder_id,sizeof(e->occluder_id),"%s",blocked);
@@ -553,6 +601,14 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
                 if (context->area_spectrum)
                     radiance=light.thermal ? (measure!=SPECTRAL_LINE) : RuntimeSpectral_Value(context->area_spectrum,nm,measure);
                 double value=beta*tr*fcos/light.pdf*weight*light.weight*radiance;
+                if (event==0 && p->output_component>=VIEW_DIRECT_DIFFUSE) {
+                    PathMaterial spec=material;
+                    spec.diffuse=0;
+                    for (int k=0; k<spec.finish_count; ++k) spec.finishes[k].diffuse=0;
+                    double unused, sf=spectral_path_material_eval(&spec,&hit,view,light.direction,&unused);
+                    double part=p->output_component==VIEW_DIRECT_DIFFUSE ? fmax(0,fcos-sf) : sf;
+                    signal.surface_view.x=beta*tr*part/light.pdf*weight*light.weight*radiance;
+                }
                 spectral_nonscattered_add(&signal,value,depth,volume_events,true,gr,gt);
                 add_signal(&signal,value,depth,volume_events);
                 if(e) {e->reflectance=material.rho;e->bsdf_fcos=fcos;e->bsdf_pdf=pdf;e->light_pdf=light.pdf;e->mis_weight=weight;e->contribution=value;e->source_weight=light.weight;e->transmittance=tr;snprintf(e->component,sizeof(e->component),"%s",volume_events?"volume":depth?"surface_indirect":"direct");}

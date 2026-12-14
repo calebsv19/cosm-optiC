@@ -1,3 +1,5 @@
+#include "render/runtime_direct_light_internal_3d.h"
+#include "render/runtime_opaque_response_3d.h"
 #include "render/runtime_reflection_footprint_probe_3d.h"
 #include "render/runtime_physical_glass_3d.h"
 #include "render/runtime_camera_dielectric_3d.h"
@@ -408,21 +410,30 @@ void runtime_disney_v2_3d_apply_stochastic_transport(
                                                                    sampling,
                                                                    &sample_pdf,
                                                                    &cos_theta);
-        throughput_r = runtime_disney_v2_3d_clamp(
-            io_result->principled.baseColorR * io_result->diffuseProbability * cos_theta /
-                fmax(sample_pdf * M_PI, 1e-6),
-            0.0,
-            2.0);
-        throughput_g = runtime_disney_v2_3d_clamp(
-            io_result->principled.baseColorG * io_result->diffuseProbability * cos_theta /
-                fmax(sample_pdf * M_PI, 1e-6),
-            0.0,
-            2.0);
-        throughput_b = runtime_disney_v2_3d_clamp(
-            io_result->principled.baseColorB * io_result->diffuseProbability * cos_theta /
-                fmax(sample_pdf * M_PI, 1e-6),
-            0.0,
-            2.0);
+        if (io_result->principled.coatedDielectric) {
+            double gain = RuntimeOpaqueResponse3D_DiffuseGain(io_result->principled.dielectricF0,
+                hit, view_dir, sample_dir, io_result->diffuseProbability);
+            if (gain <= 0) return;
+            throughput_r = io_result->principled.baseColorR * gain;
+            throughput_g = io_result->principled.baseColorG * gain;
+            throughput_b = io_result->principled.baseColorB * gain;
+        } else {
+            throughput_r = runtime_disney_v2_3d_clamp(
+                io_result->principled.baseColorR * io_result->diffuseProbability * cos_theta /
+                    fmax(sample_pdf * M_PI, 1e-6),
+                0.0,
+                2.0);
+            throughput_g = runtime_disney_v2_3d_clamp(
+                io_result->principled.baseColorG * io_result->diffuseProbability * cos_theta /
+                    fmax(sample_pdf * M_PI, 1e-6),
+                0.0,
+                2.0);
+            throughput_b = runtime_disney_v2_3d_clamp(
+                io_result->principled.baseColorB * io_result->diffuseProbability * cos_theta /
+                    fmax(sample_pdf * M_PI, 1e-6),
+                0.0,
+                2.0);
+        }
     }
 
     if (io_result->sampledLobe == RUNTIME_DISNEY_V2_3D_LOBE_SPECULAR) {
@@ -642,16 +653,10 @@ void runtime_disney_v2_3d_apply_stochastic_transport(
                         scene,
                         &trace.geometryHitInfo),
                     secondary_bsdf_pdf);
-            if ((secondary_payload_resolved
-                     ? RuntimeDirectLight3D_ShadeHitWithPayload(scene,
-                                                                &trace.geometryHitInfo,
-                                                                &secondary_payload,
-                                                                sampling,
-                                                                &secondary_direct)
-                     : RuntimeDirectLight3D_ShadeHit(scene,
-                                                     &trace.geometryHitInfo,
-                                                     sampling,
-                                                     &secondary_direct))) {
+            if (runtime_direct_light_3d_shade_resolved(scene, &trace.geometryHitInfo,
+                    secondary_payload_resolved ? &secondary_payload : NULL, sampling,
+                    &secondary_principled, vec3_scale(io_result->pathState.ray.direction, -1),
+                    NULL, &secondary_direct)) {
                 const RuntimeMirrorComposition3DPolicy secondary_policy = RuntimeMirrorComposition3D_Evaluate(&secondary_payload);
                 const double local_share = secondary_policy.active ? secondary_policy.baseAttenuation : 1.0;
                 const double contribution_r =

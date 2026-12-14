@@ -4,6 +4,7 @@
 #include "editor/scene_editor_typography.h"
 #include "editor/scene_editor_surface_material_panel.h"
 #include "app/ray_tracing_deep_render_desktop_host.h"
+#include "render/runtime_surface_graph.h"
 #include <stdio.h>
 #include <string.h>
 static const char *keys[]={"transmission","ior","absorption_distance","thin_walled","base_roughness","interface_tint","absorption_color"};
@@ -17,6 +18,13 @@ int SceneEditorOpticalResponsePanelRender(SDL_Renderer *r,SDL_Rect b,int index) 
     SceneEditorOpticalResponsePanelInvalidate();owner=index;revision=SceneEditorDocumentRevision();
     char message[512];json_object *read=SceneEditorOpticalResponseRead(index,message,sizeof(message));if(!read)return b.y;
     int y=b.y;bool glass=!strcmp(json_object_get_string(get(read,"family")),"glass");
+    double coating_f0;
+    if (!glass && RuntimeSurfaceGraphDielectricF0(index, &coating_f0) && y+56 <= b.y+b.h) {
+        char line[96];
+        snprintf(line, sizeof(line), "V3 coating F0 %.3g (edit in Sources)", coating_f0);
+        SceneEditorLabelLeft(r,(SDL_Rect){b.x,y,b.w,24},line,(SDL_Color){222,226,230,255});
+        y += 28;
+    }
     if(!glass){glass_button=(SDL_Rect){b.x,y,b.w,28};SceneEditorLabelLeft(r,glass_button,"Use glass optical response",(SDL_Color){222,226,230,255});json_object_put(read);return y+32;}
     SceneEditorLabelLeft(r,(SDL_Rect){b.x,y,b.w,24},"Glass optical response",(SDL_Color){222,226,230,255});y+=28;
     json_object *effective=get(read,"effective");

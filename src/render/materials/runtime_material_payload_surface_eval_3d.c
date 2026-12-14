@@ -52,11 +52,15 @@ bool RuntimeMaterialPayload3D_ApplySurfaceEval(
     return true;
 }
 
+Vec3 RuntimeMaterialPayload3D_DetailTangent(Vec3 normal) {
+    Vec3 helper = fabs(normal.z) < 0.999 ? vec3(0,0,1) : vec3(0,1,0);
+    return vec3_normalize(vec3_cross(helper, normal));
+}
+
 bool RuntimeMaterialPayload3D_ResolveShadingNormal(
     const HitInfo3D* hit,
     RuntimeMaterialPayload3D* io_payload) {
     Vec3 normal;
-    Vec3 helper;
     Vec3 tangent;
     Vec3 bitangent;
     Vec3 perturbed;
@@ -71,10 +75,7 @@ bool RuntimeMaterialPayload3D_ResolveShadingNormal(
     if (!(vec3_length(normal) > 1e-9)) normal = hit->geometricNormal;
     if (!(vec3_length(normal) > 1e-9)) return false;
     normal = vec3_normalize(normal);
-    helper = fabs(normal.z) < 0.999
-                 ? vec3(0.0, 0.0, 1.0)
-                 : vec3(0.0, 1.0, 0.0);
-    tangent = vec3_normalize(vec3_cross(helper, normal));
+    tangent = RuntimeMaterialPayload3D_DetailTangent(normal);
     bitangent = vec3_normalize(vec3_cross(normal, tangent));
     perturbed = vec3_sub(
         normal,

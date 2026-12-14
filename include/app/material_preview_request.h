@@ -106,6 +106,7 @@ typedef struct MaterialPreviewRequest {
     int cell_width;
     int cell_height;
     int columns;
+    double view_angle_deg;
     bool has_background_color;
     unsigned int background_color_rgb;
     int variant_count;

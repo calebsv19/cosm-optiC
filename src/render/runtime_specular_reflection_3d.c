@@ -46,7 +46,8 @@ bool RuntimeSpecularReflection3D_Trace(const RuntimeScene3D* scene,
 
     incident_dir = vec3_scale(vec3_normalize(view_dir), -1.0);
     reflection_normal = HitInfo3D_ShadingNormalForReflection(hit, view_dir);
-    if (payload->transparency > 1e-6 || payload->bsdf.reflectivity <= 0.05 || payload->bsdf.specWeight <= 0.01)
+    if (payload->hasAuthoredDielectricF0 ? payload->authoredDielectricF0 == 0 :
+        (payload->transparency > 1e-6 || payload->bsdf.reflectivity <= 0.05 || payload->bsdf.specWeight <= 0.01))
         return false;
     RuntimePrincipledBSDF3D bsdf = RuntimePrincipledBSDF3D_FromMaterialPayload(payload);
     double cosine = runtime_specular_reflection_3d_clamp(vec3_dot(reflection_normal, vec3_normalize(view_dir)), 0.0, 1.0);

@@ -416,6 +416,7 @@ static void verify_viewport_gestures(SceneEditor *editor) {verify_viewport_gestu
 #include "scene_editor_surface_graph_m6.h"
 #include "scene_editor_surface_lifecycle_t0.h"
 #include "scene_editor_material_authoring_t1.h"
+#include "scene_editor_weather_preview.h"
 #include "scene_editor_surface_resources_t2.h"
 #include "scene_editor_surface_resources_t2_cache.h"
 #include "scene_editor_surface_candidate_t2.h"
@@ -831,6 +832,45 @@ int main(int argc, char** argv) {
         skull_placement_acceptance(&editor,argv);
         return 0;
     }
+    if (argc == 4 && !strcmp(argv[3], "--opaque-preview")) {
+        FILE *samples = fopen("viewport.csv", "w");
+        assert(samples);
+        fprintf(samples, "object,angle,r,g,b\n");
+        for (int i = 0; i < sceneSettings.objectCount; ++i) {
+            RuntimeMaterialSurfaceEval eval;
+            if (SceneEditorMeshPreviewStoreHasSceneObject(i)) {
+                const RayTracingRuntimeMeshAssetInstance *mesh = NULL;
+                for (int j=0;j<SceneEditorMeshPreviewStoreInstanceCount();++j) {
+                    const RayTracingRuntimeMeshAssetInstance *candidate=SceneEditorMeshPreviewStoreGetInstance(j);
+                    if (candidate->scene_object_index == i) mesh=candidate;
+                }
+                assert(mesh);
+                const double weights[3]={.25,.25,.5};
+                assert(RuntimeSurfaceMaterialSampleMesh(i,mesh->asset_index,0,weights,vec3(0,0,0),
+                    vec3(0,0,1),SceneEditorMeshPreviewStoreGet(mesh->asset_index),&eval));
+            } else {
+                assert(RuntimeSurfaceMaterialSamplePrimitive(i, 0, .5, .5, &eval));
+            }
+            assert(eval.coatedDielectric);
+            for (int a = 0; a <= 60; a += 15) {
+                double radians = a * M_PI / 180;
+                SceneEditorMeshPreviewShadeNormal view = {sin(radians), 0, cos(radians)};
+                SDL_Color color = SceneEditorViewportMaterialShadeSample(&eval, 0,
+                    (SceneEditorMeshPreviewShadeNormal){0,0,1}, view);
+                fprintf(samples, "%d,%d,%u,%u,%u\n", i, a, color.r, color.g, color.b);
+            }
+        }
+        assert(!fclose(samples));
+        SceneEditorWorkspaceProfileSelect(&editor,SCENE_WORKSPACE_SCENE);
+        ObjectEditorSetSelectedObjectIndex(-1);
+        SceneEditorSessionRuntimeRender(&editor);
+        assert(SceneEditorFrameViewport(false));
+        SceneEditorMeshPreviewModeSet(SCENE_EDITOR_MESH_DISPLAY_MATERIAL);
+        SceneEditorSessionRuntimeRender(&editor);
+        SDL_Delay(180);
+        capture(&editor,"viewport.ppm");
+        DestroySceneEditor(&editor); TTF_Quit(); SDL_Quit(); return 0;
+    }
     if(argc==4 && !strcmp(argv[3],"--mapping-panel")) {
         surface_mapping_panel_probe(&editor);DestroySceneEditor(&editor);TTF_Quit();SDL_Quit();return 0;
     }
@@ -839,6 +879,9 @@ int main(int argc, char** argv) {
     }
     if(argc==4 && !strcmp(argv[3],"--sampling-ray-motion-m5")) {
         surface_sampling_ray_motion_m5_probe();DestroySceneEditor(&editor);TTF_Quit();SDL_Quit();return 0;
+    }
+    if(argc==4 && !strcmp(argv[3],"--weather-preview")) {
+        weather_preview_probe(&editor);DestroySceneEditor(&editor);TTF_Quit();SDL_Quit();return 0;
     }
     if(argc==4 && (!strcmp(argv[3],"--material-authoring-t1") || !strcmp(argv[3],"--material-authoring-t1-reopen"))) {
         surface_material_authoring_t1_probe(&editor,!strcmp(argv[3],"--material-authoring-t1-reopen"));DestroySceneEditor(&editor);TTF_Quit();SDL_Quit();return 0;

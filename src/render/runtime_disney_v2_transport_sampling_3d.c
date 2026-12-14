@@ -1,5 +1,6 @@
 #include "render/runtime_transport_weight_probe_3d.h"
 #include "render/runtime_specular_bsdf_3d.h"
+#include "render/runtime_opaque_response_3d.h"
 #include "render/runtime_disney_v2_transport_internal_3d.h"
 
 #include <math.h>
@@ -192,24 +193,33 @@ bool runtime_disney_v2_transport_3d_sample_vertex_with_medium(
                                                                                    depth,
                                                                                    &sample.pdf,
                                                                                    &sample.cosTheta);
-        sample.throughputR = runtime_disney_v2_transport_3d_clamp(
-            (principled ? principled->baseColorR : 1.0) *
-                fmax(diffuse_probability, 1e-6) * sample.cosTheta /
-                fmax(sample.pdf * M_PI, 1e-6),
-            0.0,
-            2.0);
-        sample.throughputG = runtime_disney_v2_transport_3d_clamp(
-            (principled ? principled->baseColorG : 1.0) *
-                fmax(diffuse_probability, 1e-6) * sample.cosTheta /
-                fmax(sample.pdf * M_PI, 1e-6),
-            0.0,
-            2.0);
-        sample.throughputB = runtime_disney_v2_transport_3d_clamp(
-            (principled ? principled->baseColorB : 1.0) *
-                fmax(diffuse_probability, 1e-6) * sample.cosTheta /
-                fmax(sample.pdf * M_PI, 1e-6),
-            0.0,
-            2.0);
+        if (principled && principled->coatedDielectric) {
+            double gain = RuntimeOpaqueResponse3D_DiffuseGain(principled->dielectricF0,
+                hit, vec3_scale(incoming_dir, -1), sample.direction, diffuse_probability);
+            if (gain <= 0) return false;
+            sample.throughputR = principled->baseColorR * gain;
+            sample.throughputG = principled->baseColorG * gain;
+            sample.throughputB = principled->baseColorB * gain;
+        } else {
+            sample.throughputR = runtime_disney_v2_transport_3d_clamp(
+                (principled ? principled->baseColorR : 1.0) *
+                    fmax(diffuse_probability, 1e-6) * sample.cosTheta /
+                    fmax(sample.pdf * M_PI, 1e-6),
+                0.0,
+                2.0);
+            sample.throughputG = runtime_disney_v2_transport_3d_clamp(
+                (principled ? principled->baseColorG : 1.0) *
+                    fmax(diffuse_probability, 1e-6) * sample.cosTheta /
+                    fmax(sample.pdf * M_PI, 1e-6),
+                0.0,
+                2.0);
+            sample.throughputB = runtime_disney_v2_transport_3d_clamp(
+                (principled ? principled->baseColorB : 1.0) *
+                    fmax(diffuse_probability, 1e-6) * sample.cosTheta /
+                    fmax(sample.pdf * M_PI, 1e-6),
+                0.0,
+                2.0);
+        }
     }
 
     if (scene && scene->hasLight) {

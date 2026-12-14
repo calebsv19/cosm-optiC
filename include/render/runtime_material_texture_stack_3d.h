@@ -79,6 +79,8 @@ typedef struct {
     double textureV;
     double layerMasks[RUNTIME_MATERIAL_TEXTURE_STACK_MAX_LAYERS];
     bool linearColor,worldNormalActive;
+    bool coatedDielectric;
+    double coatingF0;
     double worldNormal[3];
     bool microdetailNormalActive;
     double microdetailHeight;

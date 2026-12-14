@@ -22,10 +22,11 @@ static const char* roles[]={"Object","front","back","left","right","top","bottom
 static const char* keys[]={"opacity","roughness_influence","offset_u","offset_v","strength","grain"};
 static const char* groups[]={"","","placement","placement","placement","parameters"};
 static const char* labels[]={"Opacity","Roughness","Layer U","Layer V","Strength","Grain"};
-static SDL_Rect scope_rect,layer_rect,enable_rect,reset_rect,fields[6];
+enum { GRAPH_PARAMETERS=19 };
+static SDL_Rect scope_rect,layer_rect,enable_rect,reset_rect,fields[GRAPH_PARAMETERS];
 static int selected=-1,scope=0,layer_index=0,editing=-1;
 static unsigned long long revision;
-static double field_values[6];
+static double field_values[GRAPH_PARAMETERS];
 static bool draft_selected;
 static char draft[64],status[256],layer_id[32];
 static json_object* get(json_object* o,const char* k) {json_object* v=NULL;if(o) json_object_object_get_ex(o,k,&v);return v;}
@@ -71,6 +72,7 @@ static void graph_panel_reset(void);
 static bool graph_panel_select_coordinates(int index);
 #include "scene_editor_solid_graph_panel.inc"
 #include "scene_editor_material_assignment.inc"
+#include "scene_editor_weather_job.inc"
 #include "scene_editor_surface_graph_panel.inc"
 #include "scene_editor_surface_resources_panel.inc"
 void SceneEditorSurfaceMaterialPanelInvalidateControls(void) {
@@ -160,6 +162,7 @@ int SceneEditorSurfaceMaterialPanelRender(SDL_Renderer* r,SDL_Rect b,int index) 
 }
 static bool apply_value(int index,double value) {
     if(RuntimeSurfaceGraphActive(index))return graph_panel_apply(index,value);
+    if(editing<0 || editing>=6) return false;
     if(scope==0) return SceneEditorDocumentSetSurfaceLayerValue(index,layer_id,groups[editing],keys[editing],value,revision,status,sizeof(status));
     json_object* row=current(index);if(!row) return false;
     json_object* binding=get(row,"surface_material_binding"),*reg=region(binding);
@@ -241,7 +244,7 @@ bool SceneEditorSurfaceMaterialPanelEvent(const SDL_Event* e,int index) {
         }
         SceneEditorDocumentSetSurfaceBinding(index,json_object_to_json_string(binding),SceneEditorDocumentRevision(),status,sizeof(status));json_object_put(row);return true;
     }
-    for(int i=0;i<6;++i) if(inside(fields[i],x,y)) {
+    for(int i=0;i<(RuntimeSurfaceGraphActive(index)?GRAPH_PARAMETERS:6);++i) if(inside(fields[i],x,y)) {
         editing=i;revision=SceneEditorDocumentRevision();snprintf(draft,sizeof(draft),"%.9g",field_values[i]);draft_selected=true;do{scene_editor_shared_field_begin(draft,sizeof(draft),1);SDL_StartTextInput();}while(0);return true;
     }
     return false;
@@ -268,7 +271,17 @@ bool SceneEditorSurfaceMaterialPanelControl(const char* name,SDL_Rect* out) {
     if(assignment_control(name,out))return true;
     if(SceneEditorSurfaceMaterialHeaderModal() || (SceneEditorSurfaceMaterialSection()!=1 && SceneEditorSurfaceMaterialSection()!=2))return false;
     if(RuntimeSurfaceGraphActive(selected) && graph_panel_control(name,out))return true;
-    if(RuntimeSurfaceGraphActive(selected) && !strncmp(name,"parameter",9) && name[9]>='0' && name[9]<='5' && !name[10]){*out=fields[name[9]-'0'];return out->w>0;}
+    if(RuntimeSurfaceGraphActive(selected) && !strncmp(name,"parameter",9)) {
+        for (int k=0;k<GRAPH_PARAMETERS;++k) {
+            char control[24];
+            snprintf(control,sizeof(control),"parameter%d",k);
+            if (!strcmp(name,control)) {
+                *out=fields[k];
+                return out->w>0;
+            }
+        }
+        return false;
+    }
     if(RuntimeSurfaceGraphActive(selected) && !strncmp(name,"input",5) && name[5]>='0' && name[5]<='2' && !name[6]){*out=graph_edges[name[5]-'0'];return out->w>0;}
     if(!strcmp(name,"scope")) *out=scope_rect;
     else if(!strcmp(name,"layer")) *out=layer_rect;

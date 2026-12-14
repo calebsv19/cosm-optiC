@@ -1,4 +1,5 @@
 #include "render/runtime_surface_graph.h"
+#include "render/runtime_opaque_response_3d.h"
 #include "render/runtime_material_payload_3d.h"
 
 #include <math.h>
@@ -541,6 +542,30 @@ static void runtime_material_payload_3d_apply_texture(
     runtime_material_payload_3d_apply_surface_eval(payload, &surface_eval);
 }
 
+void RuntimeMaterialPayload3D_ToPreviewSample(const RuntimeMaterialPayload3D *p, bool linear_color,
+                                              RuntimeMaterialSurfaceEval *out) {
+    *out = RuntimeMaterialSurfaceEvalMakeBase(p->baseColorR, p->baseColorG, p->baseColorB,
+        p->bsdf.roughness, p->bsdf.reflectivity, p->bsdf.specWeight, p->bsdf.diffuseWeight, p->transparency);
+    RuntimeOpaqueResponse3D response;
+    if (p->hasAuthoredDielectricF0 && RuntimeOpaqueResponse3D_Resolve(p, NULL, &response)) {
+        out->coatedDielectric = true;
+        out->coatingF0 = response.dielectricF0;
+        out->roughness = response.roughness;
+    }
+    out->active = true;
+    out->linearColor = linear_color;
+    out->textureU = p->textureU;
+    out->textureV = p->textureV;
+    out->textureMask = p->textureMask;
+    out->worldNormalActive = out->microdetailNormalActive = p->hasMicrodetailNormal;
+    out->worldNormal[0] = p->microdetailShadingNormal.x;
+    out->worldNormal[1] = p->microdetailShadingNormal.y;
+    out->worldNormal[2] = p->microdetailShadingNormal.z;
+    out->microdetailHeight = p->microdetailHeight;
+    out->microdetailSlopeU = p->microdetailSlopeU;
+    out->microdetailSlopeV = p->microdetailSlopeV;
+}
+
 void RuntimeMaterialPayload3D_Reset(RuntimeMaterialPayload3D* payload) {
     if (!payload) return;
     memset(payload, 0, sizeof(*payload));
@@ -697,13 +722,37 @@ static bool runtime_material_payload_3d_resolve(int scene_object_index,
     return payload.valid;
 }
 
+static bool finalize_opaque_payload(RuntimeMaterialPayload3D *out_payload) {
+    if (out_payload->hasAuthoredDielectricF0) {
+        RuntimeOpaqueResponse3D response;
+        if (!RuntimeOpaqueResponse3D_Resolve(out_payload, NULL, &response)) return false;
+        /* Older scalar consumers need a bounded normal-incidence split.
+           The spectral and principled evaluators retain the full Fresnel lobe. */
+        MaterialBSDF *bsdf = &out_payload->bsdf;
+        bsdf->roughness = response.roughness;
+        bsdf->reflectivity = bsdf->specWeight = response.dielectricF0;
+        bsdf->diffuseWeight = 1 - response.dielectricF0;
+        bsdf->weightSum = 1;
+        bsdf->model = response.specularWeight ? MATERIAL_BSDF_GGX : MATERIAL_BSDF_LAMBERT;
+        bsdf->albedo = .2126 * response.baseColor.x + .7152 * response.baseColor.y +
+                       .0722 * response.baseColor.z;
+    }
+    return true;
+}
+
 bool RuntimeMaterialPayload3D_ResolveFromSceneObjectIndex(int scene_object_index,
                                                           RuntimeMaterialPayload3D* out_payload) {
-    return runtime_material_payload_3d_resolve(scene_object_index, NULL, out_payload);
+    if (!runtime_material_payload_3d_resolve(scene_object_index, NULL, out_payload))
+        return false;
+    out_payload->hasAuthoredDielectricF0 = RuntimeSurfaceGraphDielectricF0(
+        scene_object_index, &out_payload->authoredDielectricF0);
+    return finalize_opaque_payload(out_payload);
 }
 
 bool RuntimeMaterialPayload3D_ResolveFromHit(const HitInfo3D* hit,
                                              RuntimeMaterialPayload3D* out_payload) {
     if (!hit || !out_payload) return false;
-    return runtime_material_payload_3d_resolve(hit->sceneObjectIndex, hit, out_payload);
+    if (!runtime_material_payload_3d_resolve(hit->sceneObjectIndex, hit, out_payload))
+        return false;
+    return finalize_opaque_payload(out_payload);
 }

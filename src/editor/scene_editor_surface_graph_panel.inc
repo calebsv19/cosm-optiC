@@ -1,3 +1,15 @@
+static const char *const graph_output_keys[] = {"base_color", "roughness", "dielectric_f0", OPTIC_DETAIL_OUTPUTS, OPTIC_LAYER_OUTPUTS, OPTIC_FINISH_DETAILS};
+enum { GRAPH_PORT_COUNT = sizeof(graph_output_keys) / sizeof(graph_output_keys[0]) };
+static const char *const graph_labels[GRAPH_PORT_COUNT] = {
+    "Color", "Roughness", "Coating F0", "Height", "Relief coverage", "Tangent normal",
+    "Height (m)", "Sample step (m)", "Max slope", "Detail strength",
+    "Layer coverage", "Layer color", "Layer roughness", "Layer reflection", "Layer dielectric F0",
+    "Top coverage", "Top color", "Top roughness", "Top reflection", "Top dielectric F0",
+#define FINISH_LABELS(P) P " height", P " relief mask", P " tangent normal", P " height (m)", \
+                         P " step (m)", P " max slope", P " relief strength"
+    FINISH_LABELS("Base"), FINISH_LABELS("Layer"), FINISH_LABELS("Top")
+#undef FINISH_LABELS
+};
 #include "editor/scene_editor_shared_fields.h"
 #include "editor/scene_editor_shared_ui.h"
 /* Typed graph controls edit the retained document through validated commands. */
@@ -5,9 +17,11 @@ static int graph_node_index, graph_scroll, graph_picker, graph_page, graph_input
 static bool graph_search_active;
 static int graph_scope;
 static SDL_Rect graph_scope_rect,graph_resource_rect;
-static char graph_node_id[64], graph_key[6][24], graph_search[64];
-static int graph_component[6];
-static SDL_Rect graph_edges[3], graph_outputs[2], graph_list, graph_add, graph_delete;
+static char graph_node_id[64], graph_key[GRAPH_PARAMETERS][24], graph_search[64];
+static int graph_component[GRAPH_PARAMETERS];
+static SDL_Rect graph_controls;
+static bool graph_controls_only;
+static SDL_Rect graph_edges[3], graph_outputs[GRAPH_PORT_COUNT], graph_list, graph_add, graph_delete;
 static SDL_Rect graph_search_rect, graph_cancel_rect, graph_prev, graph_next, graph_bounds;
 static SDL_Rect graph_choices[32];
 static char graph_choice_ids[32][64];
@@ -15,14 +29,36 @@ static bool graph_choice_valid[32];
 static int graph_choice_count, graph_page_size, graph_total_rows;
 static unsigned long long graph_picker_revision;
 static const char *graph_kinds[] = {
-    "scalar", "color", "coordinate", "noise3d", "triplanar_checker", "multiply", "mix", "image_color", "image_scalar", "roughness_mix"};
+    "scalar", "color", "coordinate", "noise3d", "triplanar_checker", "multiply", "mix", "image_color", "image_scalar", "roughness_mix",
+    "surface_up", "surface_elevation", "mask_shape",
+    "surface_cavity", "surface_convexity", "surface_curvature", "sky_visibility", "surface_proximity","weather_field"};
+enum { WEATHER_LOCAL_COUNT=7 };
+static const char *const weather_keys[GRAPH_PARAMETERS]={
+    "age","erosion","streak","scale_m","seed","buildup_m","pit_m",
+    "min_edge_m","max_edge_m","tolerance_m","triangle_budget","max_levels","separate_sheets","track_stock",
+    "expose_layers","cut_depth_m","cut_width_m","cut_offset_m","cut_angle_deg"};
+static const char *const weather_labels[GRAPH_PARAMETERS]={
+    "Age","Erosion","Streak","Pattern scale (m)","Seed","Buildup (m)","Pit depth (m)",
+    "Mesh min edge (m)","Mesh max edge (m)","Mesh tolerance (m)","Mesh face budget",
+    "Mesh levels","Separate sheets (0/1)","Track substrate loss (0/1)",
+    "Expose coats (0/1)","Cut depth (m)","Cut width (m)","Cut offset (m)","Cut angle (deg)"};
+static json_object *weather_defaults(void) {
+    return json_tokener_parse("{\"min_edge_m\":0.004,\"max_edge_m\":0.016,"
+        "\"tolerance_m\":0.00052,\"triangle_budget\":320000,\"max_levels\":2,\"separate_sheets\":false}");
+}
+static bool graph_probe_kind(const char *kind) {
+    if (!strcmp(kind,"weather_field")) return false;
+    for (size_t i=13; i<sizeof(graph_kinds)/sizeof(graph_kinds[0]); ++i)
+        if (!strcmp(kind,graph_kinds[i])) return true;
+    return false;
+}
 
 static int graph_panel_type(json_object *node) {
     const char *kind = json_object_get_string(get(node, "kind"));
     if (!kind)
         return -1;
     return !strcmp(kind, "coordinate") ? 2
-                                       : (!strcmp(kind, "color") || !strcmp(kind, "mix") || !strcmp(kind,"image_color") ? 1 : 0);
+                                       : (!strcmp(kind, "color") || !strcmp(kind, "mix") || !strcmp(kind,"image_color") || !strcmp(kind,"color_ramp") ? 1 : 0);
 }
 static bool graph_channel_available(int index,const char *resource) {
     size_t size=SceneEditorDocumentSurfaceSamplingJSONSize(index);char *text=size?malloc(size):NULL;
@@ -64,7 +100,8 @@ static bool graph_panel_select_coordinates(int index) {
     return found;
 }
 static void graph_panel_invalidate(void) {
-    graph_scope_rect=graph_resource_rect=(SDL_Rect){0};
+    memset(weather_buttons,0,sizeof(weather_buttons));
+    graph_controls=graph_scope_rect=graph_resource_rect=(SDL_Rect){0};
     memset(graph_edges,0,sizeof(graph_edges));memset(graph_outputs,0,sizeof(graph_outputs));
     memset(graph_choices,0,sizeof(graph_choices));
     graph_list=graph_add=graph_delete=graph_search_rect=graph_cancel_rect=graph_prev=graph_next=graph_bounds=(SDL_Rect){0};
@@ -82,6 +119,7 @@ static const char *graph_port(json_object *node, int input) {
     const char *kind = json_object_get_string(get(node, "kind"));
     if (!strcmp(kind, "mix"))
         return (const char *[]){"a", "b", "factor"}[input];
+    if (!strcmp(kind,"mask_shape")) return "mask";
     if(!strcmp(kind,"roughness_mix"))return (const char *[]){"a","b","mask"}[input];
     if (!strcmp(kind, "multiply"))
         return input ? "b" : "a";
@@ -91,6 +129,7 @@ static const char *graph_port_label(json_object *node, int input) {
     const char *kind = json_object_get_string(get(node, "kind"));
     if (!strcmp(kind, "mix"))
         return (const char *[]){"Color A", "Color B", "Mask"}[input];
+    if (!strcmp(kind,"mask_shape")) return "Mask";
     if(!strcmp(kind,"roughness_mix"))return (const char *[]){"Roughness A","Roughness B","Mask"}[input];
     if (!strcmp(kind, "multiply"))
         return input ? "Scalar B" : "Scalar A";
@@ -103,6 +142,7 @@ static void graph_picker_close(void) {
 }
 static void graph_picker_open(int mode) {
     cancel();
+    graph_controls_only=false;
     graph_picker = mode;
     graph_page = 0;
     graph_search[0] = 0;
@@ -129,7 +169,7 @@ static bool graph_candidate_valid(json_object *row, const char *id) {
         json_object_array_put_idx(get(node, "inputs"), graph_input, json_object_new_string(id));
     } else {
         json_object *outputs = graph_scoped_outputs(candidate,true);
-        const char *key = graph_picker == 4 ? "base_color" : "roughness";
+        const char *key = graph_output_keys[graph_picker - 4];
         if (id[0])
             json_object_object_add(outputs, key, json_object_new_string(id));
         else
@@ -141,6 +181,20 @@ static bool graph_candidate_valid(json_object *row, const char *id) {
     json_object_put(candidate);
     return valid;
 }
+static bool graph_control_label(json_object *row,const char *id,char *text,size_t size) {
+    json_object *groups=get(get(row,"surface_graph"),"node_groups");
+    if (!groups) return false;
+    for (size_t i=0; i<json_object_array_length(groups); ++i) {
+        json_object *g=json_object_array_get_idx(groups,i);
+        const char *label=json_object_get_string(get(get(g,"controls"),id));
+        if (label) {
+            snprintf(text,size,"%s / %s",json_object_get_string(get(g,"name")),label);
+            return true;
+        }
+    }
+    return false;
+}
+
 static int graph_picker_render(SDL_Renderer *r, SDL_Rect b, json_object *row) {
     char text[180];
     int y = b.y;
@@ -160,27 +214,40 @@ static int graph_picker_render(SDL_Renderer *r, SDL_Rect b, json_object *row) {
     const char *ids[33];
     bool valid[33];
     int count = 0;
+    const char *port = graph_picker >= 4 ? graph_output_keys[graph_picker - 4] : "";
+    bool layer = RuntimeSurfaceGraphLayerOutput(port);
     int expected =
-        graph_picker == 4 ? 1
-        : graph_picker == 5
+        (graph_picker == 4 || strstr(port,"detail_normal") || (layer && strstr(port,"_color"))) ? 1
+        : graph_picker >= 5
             ? 0
             : (!strcmp(json_object_get_string(get(node, "kind")), "mix") ? (graph_input < 2 ? 1 : 0)
-               : (!strcmp(json_object_get_string(get(node, "kind")), "multiply") || !strcmp(json_object_get_string(get(node,"kind")),"roughness_mix")) ? 0
+               : (!strcmp(json_object_get_string(get(node, "kind")), "multiply") || !strcmp(json_object_get_string(get(node,"kind")),"roughness_mix") || !strcmp(json_object_get_string(get(node,"kind")),"mask_shape")) ? 0
                                                                                 : 2);
-    if ((graph_picker == 5 || (graph_scope && graph_picker==4)) && !graph_search[0]) {
+    if ((graph_picker >= 5 || (graph_scope && graph_picker==4)) && !graph_search[0]) {
         ids[count] = "";
         valid[count++] = true;
     }
-    int total = graph_picker == 2 ? (composition_row(row)?10:7) : (int)json_object_array_length(nodes);
+    int total = graph_picker == 2 ? (int)(sizeof(graph_kinds)/sizeof(graph_kinds[0])) :
+                                   (int)json_object_array_length(nodes);
+    int version = json_object_get_int(get(get(row,"surface_graph"),"version"));
     for (int i = 0; i < total; ++i) {
         json_object *item = graph_picker == 2 ? NULL : json_object_array_get_idx(nodes, i);
         const char *id =
             graph_picker == 2 ? graph_kinds[i] : json_object_get_string(get(item, "id"));
         const char *kind = item ? json_object_get_string(get(item, "kind")) : id;
+        if (graph_picker == 2) {
+            if (composition_row(row) ? i >= 10 : (i == 7 || i == 8)) continue;
+            if ((!strcmp(kind,"mask_shape") || !strcmp(kind,"weather_field")) && version < 3) continue;
+            if (!strcmp(kind,"roughness_mix") && version < 2) continue;
+        }
         if (graph_picker == 1 && assignment_section == 2 && strcmp(kind,"coordinate"))
             continue;
-        if (graph_search[0] && !strstr(id, graph_search) && !strstr(kind, graph_search))
+        char control[140]={0};
+        if (graph_controls_only && !graph_control_label(row,id,control,sizeof(control))) continue;
+        if (graph_search[0] && !strstr(id, graph_search) && !strstr(kind, graph_search) &&
+            !strstr(control,graph_search))
             continue;
+        if ((graph_picker == 6 || (RuntimeSurfaceGraphDetailOutput(port) && !strstr(port,"coverage") && !strstr(port,"normal") && (!strstr(port,"height") || strstr(port,"height_m"))) || strstr(port,"_reflection") || strstr(port,"_dielectric_f0")) && strcmp(kind, "scalar")) continue;
         if (graph_picker >= 3 && graph_panel_type(item) != expected)
             continue;
         ids[count] = id;
@@ -205,8 +272,9 @@ static int graph_picker_render(SDL_Renderer *r, SDL_Rect b, json_object *row) {
         snprintf(graph_choice_ids[slot], sizeof(graph_choice_ids[slot]), "%s", ids[i]);
         graph_choice_valid[slot] = valid[i];
         graph_choices[slot] = (SDL_Rect){b.x, y, b.w, 25};
-        snprintf(text, sizeof(text), "%s%s", ids[i][0] ? ids[i] : (graph_scope?"Inherit object output":"Use base roughness"),
+        snprintf(text, sizeof(text), "%s%s", ids[i][0] ? ids[i] : (graph_scope?"Inherit object output":graph_picker >= 7?"Disconnect / default":graph_picker == 6?"Use legacy response":"Use base roughness"),
                  valid[i] ? "" : " (cycle: unavailable)");
+        if (graph_controls_only) graph_control_label(row,ids[i],text,sizeof(text));
         SceneEditorSharedUiPanelButton(r,401,512+(slot),graph_choices[slot],text,false,true);
         y += 29;
     }
@@ -233,7 +301,8 @@ static int graph_picker_render(SDL_Renderer *r, SDL_Rect b, json_object *row) {
 static int graph_panel_render(SDL_Renderer *r, SDL_Rect b, int index, json_object *row) {
     SDL_Rect clip;if(SDL_RenderIsClipEnabled(r)){SDL_RenderGetClipRect(r,&clip);SDL_IntersectRect(&b,&clip,&b);}
     graph_bounds = b;
-    graph_scope_rect=graph_resource_rect=(SDL_Rect){0};
+    memset(weather_buttons,0,sizeof(weather_buttons));
+    graph_controls=graph_scope_rect=graph_resource_rect=(SDL_Rect){0};
     memset(graph_edges, 0, sizeof(graph_edges));
     memset(graph_outputs, 0, sizeof(graph_outputs));
     graph_list = graph_add = graph_delete = scope_rect = layer_rect = (SDL_Rect){0};
@@ -257,9 +326,14 @@ static int graph_panel_render(SDL_Renderer *r, SDL_Rect b, int index, json_objec
                                          !strcmp(kind, "triplanar_checker")
                                      ? 1
                                      : 0);
+    if (!strcmp(kind,"surface_elevation") || !strcmp(kind,"mask_shape")) parameter_count=2;
+    if (graph_probe_kind(kind)) parameter_count=1;
+    if (!strcmp(kind,"weather_field")) parameter_count=GRAPH_PARAMETERS;
     json_object *declared_inputs = get(node, "inputs");
     int input_count = declared_inputs ? (int)json_object_array_length(declared_inputs) : 0;
-    int maximum = 1 + parameter_count + input_count + (composition_row(row)?1:0) + (!strncmp(kind,"image_",6)?1:0) + 4 + (status[0] ? 1 : 0) - b.h / 29;
+    int output_count = graph_scope ? 2 : composition_row(row) ? 3 : GRAPH_PORT_COUNT;
+    bool has_groups = get(get(row,"surface_graph"),"node_groups") && assignment_section != 2;
+    int maximum = (parameter_count==GRAPH_PARAMETERS?4:0) + 1 + has_groups + parameter_count + input_count + (composition_row(row)?1:0) + (!strncmp(kind,"image_",6)?1:0) + output_count + 2 + (status[0] ? 1 : 0) - b.h / 29;
     if (maximum < 0)
         maximum = 0;
     if (graph_scroll > maximum)
@@ -267,6 +341,10 @@ static int graph_panel_render(SDL_Renderer *r, SDL_Rect b, int index, json_objec
     char text[180];
     int row_number = 0;
     snprintf(text, sizeof(text), "Node: %s (%s)", id, kind);
+    if (has_groups) {
+        graph_row(r,b,row_number++,&graph_controls,"Group controls...",false);
+        graph_control_label(row,id,text,sizeof(text));
+    }
     graph_row(r, b, row_number++, &graph_list, text, false);
     if (graph_list.w > 40) {
         graph_list.w -= 34;
@@ -296,22 +374,46 @@ static int graph_panel_render(SDL_Renderer *r, SDL_Rect b, int index, json_objec
         snprintf(text, sizeof(text), "Space: %s", json_object_get_string(get(node, "space")));
         graph_row(r, b, row_number++, &scope_rect, text, false);
     }
+    if (!strcmp(kind,"weather_field")) {
+        for(int a=0;a<GRAPH_PARAMETERS;++a) {
+            strcpy(graph_key[a],weather_keys[a]);
+            graph_component[a]=-1;
+        }
+        count=GRAPH_PARAMETERS;
+    }
     if (!strcmp(kind, "noise3d")) {
         strcpy(graph_key[0], "seed");
         graph_component[0] = -1;
         count = 1;
+    }
+    if (graph_probe_kind(kind)) {
+        strcpy(graph_key[0],"radius_m");
+        graph_component[0]=-1;
+        count=1;
+    }
+    if (!strcmp(kind,"surface_elevation") || !strcmp(kind,"mask_shape")) {
+        bool mask = !strcmp(kind,"mask_shape");
+        strcpy(graph_key[0],mask ? "coverage" : "low_m");
+        strcpy(graph_key[1],mask ? "softness" : "high_m");
+        graph_component[0]=graph_component[1]=-1;
+        count=2;
     }
     if (!strcmp(kind, "triplanar_checker")) {
         strcpy(graph_key[0], "sharpness");
         graph_component[0] = -1;
         count = 1;
     }
+    json_object *settings=get(get(row,"surface_graph"),"refinement");
+    json_object *defaults=count>WEATHER_LOCAL_COUNT && !settings ? weather_defaults() : NULL;
     for (int a = 0; a < count; ++a) {
-        json_object *value = get(node, graph_key[a]);
+        json_object *owner=a<WEATHER_LOCAL_COUNT ? node : (settings ? settings : defaults);
+        json_object *value = get(owner, graph_key[a]);
         if (graph_component[a] >= 0)
             value = json_object_array_get_idx(value, graph_component[a]);
         field_values[a] = json_object_get_double(value);
-        const char *label = graph_key[a];
+        const char *label = count==GRAPH_PARAMETERS ? weather_labels[a] : graph_key[a];
+        if (count==GRAPH_PARAMETERS && a==5 && json_object_get_boolean(get(settings,"expose_layers")))
+            label="Coat thickness (m)";
         char component[40];
         if (graph_component[a] >= 0) {
             snprintf(component, sizeof(component), "%s %s", label,
@@ -325,6 +427,13 @@ static int graph_panel_render(SDL_Renderer *r, SDL_Rect b, int index, json_objec
         else
             snprintf(text, sizeof(text), "%s: %.9g", label, field_values[a]);
         graph_row(r, b, row_number++, &fields[a], text, editing == a);
+    }
+    if (defaults) json_object_put(defaults);
+    if (count==GRAPH_PARAMETERS) {
+        const char *actions[]={"Preview displacement","Bake displacement","Revert to original"};
+        for (int i=0;i<3;i++) graph_row(r,b,row_number++,&weather_buttons[i],actions[i],false);
+        SDL_Rect message;
+        graph_row(r,b,row_number++,&message,status[0]?status:"Preview uses saved pose",false);
     }
     json_object *inputs = get(node, "inputs");
     for (size_t a = 0; inputs && a < json_object_array_length(inputs) && a < 3; ++a) {
@@ -344,14 +453,17 @@ static int graph_panel_render(SDL_Renderer *r, SDL_Rect b, int index, json_objec
         graph_row(r,b,row_number++,&graph_scope_rect,text,false);
     }
     json_object *outputs = graph_scoped_outputs(get(row,"surface_graph"),false);
-    for (int a = 0; a < 2; ++a) {
-        const char *output = json_object_get_string(get(outputs, a ? "roughness" : "base_color"));
-        snprintf(text, sizeof(text), "%s output: %s", a ? "Roughness" : "Color",
-                 output ? output : graph_scope?"inherit object":"base response");
+    for (int a = 0; a <= output_count; ++a) {
+        if (a == (output_count < 3 ? output_count : 3)) {
+            graph_row(r, b, row_number++, &graph_add, "Add node...", false);
+            graph_row(r, b, row_number++, &graph_delete, "Delete selected node", false);
+        }
+        if (a == output_count) break;
+        const char *output = json_object_get_string(get(outputs, graph_output_keys[a]));
+        snprintf(text, sizeof(text), "%s output: %s", graph_labels[a],
+                 output ? output : a >= 3 ? "default" : a == 2 ? "legacy response" : graph_scope?"inherit object":"base response");
         graph_row(r, b, row_number++, &graph_outputs[a], text, false);
     }
-    graph_row(r, b, row_number++, &graph_add, "Add node...", false);
-    graph_row(r, b, row_number++, &graph_delete, "Delete selected node", false);
     if (status[0]) {
         SDL_Rect message;
         graph_row(r, b, row_number++, &message, status, false);
@@ -369,17 +481,36 @@ static bool graph_panel_commit(int index, json_object *row, unsigned long long r
 static bool graph_panel_apply(int index, double value) {
     json_object *row = current(index), *node = graph_node(row);
     bool ok = false;
-    if (node && editing >= 0 && editing < 6 &&
+    if (node && editing >= 0 && editing < GRAPH_PARAMETERS &&
         !strcmp(graph_node_id, json_object_get_string(get(node, "id")))) {
         json_object *v = !strcmp(graph_key[editing], "seed") && value >= 0 && value <= UINT32_MAX &&
                                  floor(value) == value
                              ? json_object_new_int64((int64_t)value)
                              : json_object_new_double(value);
+        if (editing>=WEATHER_LOCAL_COUNT) {
+            json_object *graph=get(row,"surface_graph");
+            node=get(graph,"refinement");
+            if (!node) {
+                node=weather_defaults();
+                json_object_object_add(graph,"refinement",node);
+            }
+            if ((!strcmp(graph_key[editing],"separate_sheets") || !strcmp(graph_key[editing],"track_stock") ||
+                 !strcmp(graph_key[editing],"expose_layers")) && (value==0 || value==1)) {
+                json_object_put(v);
+                v=json_object_new_boolean(value==1);
+            } else if ((!strcmp(graph_key[editing],"triangle_budget") ||
+                        !strcmp(graph_key[editing],"max_levels")) &&
+                       value>=0 && value<=1000000 && floor(value)==value) {
+                json_object_put(v);
+                v=json_object_new_int((int)value);
+            }
+        }
         if (graph_component[editing] >= 0)
             json_object_array_put_idx(get(node, graph_key[editing]), graph_component[editing], v);
         else
             json_object_object_add(node, graph_key[editing], v);
         ok = graph_panel_commit(index, row, revision);
+        if (ok && (editing>=WEATHER_LOCAL_COUNT || get(node,"buildup_m") || get(node,"pit_m"))) weather_edit(index);
     }
     if (row)
         json_object_put(row);
@@ -415,6 +546,19 @@ static bool graph_add_kind(int index, json_object *row, const char *kind) {
         json_object_object_add(node, "space", json_object_new_string("object_rest"));
         json_object_object_add(node, "scale_m", json_object_new_double(.2));
         json_object_object_add(node, "offset", json_tokener_parse("[0,0,0]"));
+    } else if (!strcmp(kind,"weather_field")) {
+        json_object_object_add(node,"age",json_object_new_double(.5));
+        json_object_object_add(node,"erosion",json_object_new_double(.2));
+        json_object_object_add(node,"streak",json_object_new_double(.7));
+        json_object_object_add(node,"scale_m",json_object_new_double(.04));
+        json_object_object_add(node,"seed",json_object_new_int(37));
+    } else if (graph_probe_kind(kind)) {
+        json_object_object_add(node,"radius_m",json_object_new_double(.01));
+    } else if (!strcmp(kind,"surface_up") || !strcmp(kind,"surface_elevation")) {
+        if (!strcmp(kind,"surface_elevation")) {
+            json_object_object_add(node,"low_m",json_object_new_double(0));
+            json_object_object_add(node,"high_m",json_object_new_double(1));
+        }
     } else if(!strcmp(kind,"image_color") || !strcmp(kind,"image_scalar")) {
         const char *resource=NULL;
         if(!strcmp(kind,"image_color")){if(graph_channel_available(index,"base_color"))resource="base_color";}
@@ -426,7 +570,7 @@ static bool graph_add_kind(int index, json_object *row, const char *kind) {
         json_object_object_add(node, "inputs", inputs);
         int count = (!strcmp(kind, "mix") || !strcmp(kind,"roughness_mix")) ? 3 : !strcmp(kind, "multiply") ? 2 : 1;
         for (int i = 0; i < count; ++i) {
-            int type = !strcmp(kind, "mix") ? (i < 2 ? 1 : 0) : (!strcmp(kind, "multiply") || !strcmp(kind,"roughness_mix")) ? 0 : 2;
+            int type = !strcmp(kind, "mix") ? (i < 2 ? 1 : 0) : (!strcmp(kind, "multiply") || !strcmp(kind,"roughness_mix") || !strcmp(kind,"mask_shape")) ? 0 : 2;
             const char *source = graph_first_type(nodes, type);
             if (!source) {
                 snprintf(status, sizeof(status), "Add a %s node first",
@@ -437,6 +581,10 @@ static bool graph_add_kind(int index, json_object *row, const char *kind) {
                 return false;
             }
             json_object_array_add(inputs, json_object_new_string(source));
+        }
+        if (!strcmp(kind,"mask_shape")) {
+            json_object_object_add(node,"coverage",json_object_new_double(.5));
+            json_object_object_add(node,"softness",json_object_new_double(.2));
         }
         if (!strcmp(kind, "noise3d"))
             json_object_object_add(node, "seed", json_object_new_int(17));
@@ -456,6 +604,17 @@ static bool graph_add_kind(int index, json_object *row, const char *kind) {
 static bool graph_panel_click(int index, int x, int y) {
     if (graph_picker)
         return false;
+    for (int i=0;i<3;i++) if (inside(weather_buttons[i],x,y)) {
+        cancel();
+        if (i==2) weather_revert();
+        else weather_start(index,i==1);
+        return true;
+    }
+    if (inside(graph_controls,x,y)) {
+        graph_picker_open(1);
+        graph_controls_only=true;
+        return true;
+    }
     if (inside(graph_list, x, y)) {
         graph_picker_open(1);
         return true;
@@ -505,7 +664,7 @@ static bool graph_panel_click(int index, int x, int y) {
             graph_picker_open(3);
             handled = true;
         }
-    for (int a = 0; a < 2; ++a)
+    for (int a = 0; a < GRAPH_PORT_COUNT; ++a)
         if (inside(graph_outputs[a], x, y)) {
             graph_picker_open(4 + a);
             handled = true;
@@ -626,7 +785,7 @@ static bool graph_panel_event(const SDL_Event *e, int index) {
                 ok=SceneEditorDocumentSurfaceGraphSetRegionOutput(index,roles[graph_scope],graph_picker==4?"base_color":"roughness",graph_choice_ids[a][0]?graph_choice_ids[a]:NULL,graph_picker_revision,status,sizeof(status));
             else
                 ok = SceneEditorDocumentSurfaceGraphSetOutput(
-                    index, graph_picker == 4 ? "base_color" : "roughness",
+                    index, graph_output_keys[graph_picker - 4],
                     graph_choice_ids[a][0] ? graph_choice_ids[a] : NULL, graph_picker_revision,
                     status, sizeof(status));
             if (row)
@@ -638,8 +797,12 @@ static bool graph_panel_event(const SDL_Event *e, int index) {
     return inside(graph_bounds, x, y);
 }
 static bool graph_panel_control(const char *name, SDL_Rect *out) {
-    if(!strcmp(name,"graph_scope"))*out=graph_scope_rect;
+    if(!strcmp(name,"weather_preview"))*out=weather_buttons[0];
+    else if(!strcmp(name,"weather_bake"))*out=weather_buttons[1];
+    else if(!strcmp(name,"weather_revert"))*out=weather_buttons[2];
+    else if(!strcmp(name,"graph_scope"))*out=graph_scope_rect;
     else if(!strcmp(name,"image_resource"))*out=graph_resource_rect;
+    else if (!strcmp(name, "group_controls")) *out=graph_controls;
     else if (!strcmp(name, "node_list"))
         *out = graph_list;
     else if (!strcmp(name, "node_search"))
@@ -650,8 +813,16 @@ static bool graph_panel_control(const char *name, SDL_Rect *out) {
         *out = graph_delete;
     else if (!strcmp(name, "output_color"))
         *out = graph_outputs[0];
+    else if (!strcmp(name, "output_dielectric_f0"))
+        *out = graph_outputs[2];
     else if (!strcmp(name, "output_roughness"))
         *out = graph_outputs[1];
+    else if (!strncmp(name, "output_", 7)) {
+        int i = 3;
+        while (i < GRAPH_PORT_COUNT && strcmp(name + 7, graph_output_keys[i])) ++i;
+        if (i == GRAPH_PORT_COUNT) return false;
+        *out = graph_outputs[i];
+    }
     else if (!strcmp(name, "picker_cancel"))
         *out = graph_cancel_rect;
     else if (!strcmp(name, "picker_prev"))

@@ -15,6 +15,9 @@ typedef struct {
 RuntimeSpecularBSDF3DSample RuntimeSpecularBSDF3D_Sample(
     const RuntimePrincipledBSDF3D *bsdf, const HitInfo3D *hit, Vec3 view,
     double lobe_probability, double u, double v);
+/* Direct GGX response for normalized, front-facing view, light and half vectors. */
+Vec3 RuntimeSpecularBSDF3D_EvaluateCosines(const RuntimePrincipledBSDF3D *bsdf,
+    double nv, double nl, double nh, double vh);
 Vec3 RuntimeSpecularBSDF3D_EvaluateCos(const RuntimePrincipledBSDF3D *,
     const HitInfo3D *, Vec3 view, Vec3 direction);
 double RuntimeSpecularBSDF3D_Pdf(const RuntimePrincipledBSDF3D *bsdf,

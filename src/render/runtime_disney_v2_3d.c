@@ -3,6 +3,7 @@
 #include "render/runtime_physical_glass_3d.h"
 #include "render/runtime_disney_v2_atmosphere_3d.h"
 #include "render/runtime_disney_v2_internal_3d.h"
+#include "render/runtime_direct_light_internal_3d.h"
 
 static bool runtime_disney_v2_3d_shade_hit_with_payload(
     const RuntimeScene3D* scene,
@@ -321,8 +322,9 @@ static bool runtime_disney_v2_3d_shade_hit_with_payload(
     result.specularHalfPdf =
         RuntimePrincipledBSDF3D_GGXHalfVectorPdf(&result.principled, cos_theta_h, dot_i_h);
 
-    if (scene->hasLight &&
-        RuntimeDirectLight3D_ShadeHitWithPayload(scene, hit, &result.payload, sampling, &direct)) {
+    RuntimeCoatingLighting3D coating = {0};
+    if (scene->hasLight && runtime_direct_light_3d_shade_resolved(scene, hit, &result.payload,
+            sampling, &result.principled, view_dir, &coating, &direct)) {
         result.directSampleCount = scene->hasLight ? 1 : 0;
         result.directVisibilityOutcomeNoTraceCount = direct.visibilityOutcomeNoTraceCount;
         result.directVisibilityOutcomeClearVisibleCount =
@@ -379,7 +381,14 @@ static bool runtime_disney_v2_3d_shade_hit_with_payload(
                                                    0.0,
                                                    1.0);
 
-    if (!result.hairScatteringApplied) {
+    if (result.principled.coatedDielectric && !result.hairScatteringApplied) {
+        result.diffuseRadianceR = coating.diffuse.x;
+        result.diffuseRadianceG = coating.diffuse.y;
+        result.diffuseRadianceB = coating.diffuse.z;
+        result.specularRadianceR = coating.specular.x;
+        result.specularRadianceG = coating.specular.y;
+        result.specularRadianceB = coating.specular.z;
+    } else if (!result.hairScatteringApplied) {
         result.diffuseRadianceR = result.directRadianceR * diffuse_scale;
         result.diffuseRadianceG = result.directRadianceG * diffuse_scale;
         result.diffuseRadianceB = result.directRadianceB * diffuse_scale;

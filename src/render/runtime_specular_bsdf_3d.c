@@ -31,6 +31,16 @@ static HitInfo3D reflection_hit(const HitInfo3D* hit,Vec3 view) {
     }
     return oriented;
 }
+Vec3 RuntimeSpecularBSDF3D_EvaluateCosines(const RuntimePrincipledBSDF3D *bsdf,
+    double nv, double nl, double nh, double vh) {
+    if (nv <= 1e-9 || nl <= 1e-9 || nh <= 0 || vh <= 0) return vec3(0,0,0);
+    double alpha = alpha_for(bsdf);
+    double factor = distribution(alpha, nh) * masking(alpha, nv) * masking(alpha, nl) / (4 * nv);
+    return vec3(RuntimePrincipledBSDF3D_FresnelSchlick(vh, bsdf->specularF0R) * factor,
+                RuntimePrincipledBSDF3D_FresnelSchlick(vh, bsdf->specularF0G) * factor,
+                RuntimePrincipledBSDF3D_FresnelSchlick(vh, bsdf->specularF0B) * factor);
+}
+
 Vec3 RuntimeSpecularBSDF3D_EvaluateCos(const RuntimePrincipledBSDF3D *bsdf,
     const HitInfo3D *hit, Vec3 view, Vec3 direction) {
     if (!bsdf || !bsdf->valid || !hit) return vec3(0, 0, 0);
@@ -43,11 +53,7 @@ Vec3 RuntimeSpecularBSDF3D_EvaluateCos(const RuntimePrincipledBSDF3D *bsdf,
     double nh = vec3_dot(normal, half), vh = vec3_dot(view, half);
     if (nh <= 0 || vh <= 0) return vec3(0, 0, 0);
     double nv = vec3_dot(normal, view), nl = vec3_dot(normal, direction);
-    double alpha = alpha_for(bsdf);
-    double factor = distribution(alpha, nh) * masking(alpha, nv) * masking(alpha, nl) / (4 * nv);
-    return vec3(RuntimePrincipledBSDF3D_FresnelSchlick(vh, bsdf->specularF0R) * factor,
-                RuntimePrincipledBSDF3D_FresnelSchlick(vh, bsdf->specularF0G) * factor,
-                RuntimePrincipledBSDF3D_FresnelSchlick(vh, bsdf->specularF0B) * factor);
+    return RuntimeSpecularBSDF3D_EvaluateCosines(bsdf, nv, nl, nh, vh);
 }
 
 double RuntimeSpecularBSDF3D_Pdf(const RuntimePrincipledBSDF3D *bsdf,

@@ -16,6 +16,45 @@ bool runtime_scene_bridge_apply_json_prepared(const char *,RuntimeSceneBridgePre
 #include <stdlib.h>
 #include <string.h>
 
+/* Reject stale maps before a replacement mesh can reinterpret vertex IDs. */
+static bool rest_meshes_match(json_object *root,const RayTracingRuntimeMeshAssetSet *set,
+                              char *diagnostic,size_t size) {
+    json_object *objects=json_object_object_get(root,"objects");
+    if (!json_object_is_type(objects,json_type_array)) return true;
+    for (size_t i=0;i<json_object_array_length(objects);++i) {
+        json_object *o=json_object_array_get_idx(objects,i);
+        json_object *ext=json_object_object_get(o,"extensions");
+        json_object *rt=json_object_object_get(ext,"ray_tracing");
+        json_object *map=json_object_object_get(rt,"rest_surface_v1");
+        if (!map) continue;
+        const char *id=json_object_get_string(json_object_object_get(o,"object_id"));
+        json_object *points=json_object_object_get(map,"positions");
+        json_object *hash=json_object_object_get(map,"topology");
+        const RayTracingRuntimeMeshAssetInstance *items=ray_tracing_mesh_instances(set);
+        const CoreMeshAssetRuntimeDocument *mesh=NULL;
+        for (int j=0;id && j<set->instance_count;++j) {
+            int a=items[j].asset_index;
+            if (a>=0 && a<set->asset_count && !strcmp(id,items[j].object_id))
+                mesh=&set->assets[a].document;
+        }
+        if (!mesh || !json_object_is_type(points,json_type_array) ||
+            json_object_array_length(points)!=mesh->vertex_count ||
+            !json_object_is_type(hash,json_type_int)) goto stale;
+        uint32_t digest=2166136261u;
+        for (size_t j=0;j<mesh->triangle_count;++j) {
+            const CoreMeshAssetRuntimeTriangle *t=&mesh->triangles[j];
+            digest=(digest^(uint32_t)t->a)*16777619u;
+            digest=(digest^(uint32_t)t->b)*16777619u;
+            digest=(digest^(uint32_t)t->c)*16777619u;
+        }
+        if (json_object_get_int64(hash)!=digest) goto stale;
+    }
+    return true;
+stale:
+    snprintf(diagnostic,size,"Rest surface topology mismatch. Rebake from the source mesh.");
+    return false;
+}
+
 /* Surface charts, rigid bindings and optical boundaries need the full mesh.
  * The preview byte limit must not discard geometry required by a saved job. */
 static bool runtime_scene_bridge_requires_full_surface_meshes(const char *text) {
@@ -34,7 +73,7 @@ static bool runtime_scene_bridge_requires_full_surface_meshes(const char *text) 
         if(ext)json_object_object_get_ex(ext,"ray_tracing",&ray);
         if(ray){json_object_object_get_ex(ray,"surface_mapping",&map);json_object_object_get_ex(ray,"surface_sampling",&sampling);}
         if(map)json_object_object_get_ex(map,"method",&method);
-        required|=sampling!=NULL||(json_object_is_type(method,json_type_string)&&!strcmp(json_object_get_string(method),"authored_uv"));
+        required|=json_object_object_get(ray,"rest_surface_v1")!=NULL || sampling!=NULL||(json_object_is_type(method,json_type_string)&&!strcmp(json_object_get_string(method),"authored_uv"));
     }
     ext=ray=NULL;json_object_object_get_ex(root,"extensions",&ext);
     if(ext)json_object_object_get_ex(ext,"ray_tracing",&ray);
@@ -108,7 +147,13 @@ bool runtime_scene_bridge_preflight_file(const char *runtime_scene_path,
         runtime_scene_bridge_preflight_diag(out_preflight, "invalid surface resource scene path context");
         ok = false;
     }
-    if(ok) {json_object *root=json_tokener_parse(json_text);ok=root && RuntimeSequenceValidate(root,runtime_scene_path,out_preflight->diagnostics,sizeof(out_preflight->diagnostics)) && RuntimeRigidResultPrepare(root,runtime_scene_path,&rigid,out_preflight->diagnostics,sizeof(out_preflight->diagnostics));if(root)json_object_put(root);}
+    json_object *rest_root=ok ? json_tokener_parse(json_text) : NULL;
+    if (ok) {
+        ok=rest_root && RuntimeSequenceValidate(rest_root,runtime_scene_path,
+              out_preflight->diagnostics,sizeof(out_preflight->diagnostics)) &&
+            RuntimeRigidResultPrepare(rest_root,runtime_scene_path,&rigid,
+              out_preflight->diagnostics,sizeof(out_preflight->diagnostics));
+    }
     free(json_text);
     if (ok) {
         RayTracingRuntimeCurveAssetSet *curve_assets =
@@ -116,6 +161,7 @@ bool runtime_scene_bridge_preflight_file(const char *runtime_scene_path,
         if (!curve_assets) {
             runtime_scene_bridge_preflight_diag(
                 out_preflight, "out of memory");
+            if(rest_root) json_object_put(rest_root);
             RuntimeRigidResultFree(rigid);
             return false;
         }
@@ -139,21 +185,26 @@ bool runtime_scene_bridge_preflight_file(const char *runtime_scene_path,
         if (!mesh_assets) {
             runtime_scene_bridge_preflight_diag(
                 out_preflight, "out of memory");
+            if(rest_root) json_object_put(rest_root);
             RuntimeRigidResultFree(rigid);
             return false;
         }
-        if (!ray_tracing_runtime_mesh_assets_last_matches_scene_file(runtime_scene_path)) {
-            ray_tracing_runtime_mesh_asset_set_init(mesh_assets);
-            ok = ray_tracing_runtime_mesh_assets_load_scene_file(
-                runtime_scene_path,
-                mesh_assets,
-                out_preflight->diagnostics,
-                sizeof(out_preflight->diagnostics));
-            if(ok)ok=RuntimeRigidResultMeshesMatch(rigid,mesh_assets,out_preflight->diagnostics,sizeof(out_preflight->diagnostics));
-            ray_tracing_runtime_mesh_asset_set_free(mesh_assets);
-        } else {ok=RuntimeRigidResultMeshesMatch(rigid,ray_tracing_runtime_mesh_assets_last(),out_preflight->diagnostics,sizeof(out_preflight->diagnostics));}
+        const RayTracingRuntimeMeshAssetSet *loaded=mesh_assets;
+        ray_tracing_runtime_mesh_asset_set_init(mesh_assets);
+        if (ray_tracing_runtime_mesh_assets_last_matches_scene_file(runtime_scene_path)) {
+            loaded=ray_tracing_runtime_mesh_assets_last();
+        } else {
+            ok=ray_tracing_runtime_mesh_assets_load_scene_file(runtime_scene_path,mesh_assets,
+                out_preflight->diagnostics,sizeof(out_preflight->diagnostics));
+        }
+        if (ok) ok=RuntimeRigidResultMeshesMatch(rigid,loaded,out_preflight->diagnostics,
+                                                 sizeof(out_preflight->diagnostics)) &&
+                   rest_meshes_match(rest_root,loaded,out_preflight->diagnostics,
+                                     sizeof(out_preflight->diagnostics));
+        ray_tracing_runtime_mesh_asset_set_free(mesh_assets);
         free(mesh_assets);
     }
+    if(rest_root) json_object_put(rest_root);
     RuntimeRigidResultFree(rigid);
     return ok;
 }
@@ -256,6 +307,7 @@ static bool runtime_scene_bridge_apply_file_with_options(const char *runtime_sce
     RuntimeRigidResult *rigid=NULL;
     json_object *rigid_root=json_tokener_parse(json_text);
     bool rigid_ok=rigid_root && RuntimeSequenceValidate(rigid_root,runtime_scene_path_copy,out_summary->diagnostics,sizeof(out_summary->diagnostics)) && RuntimeRigidResultPrepare(rigid_root,runtime_scene_path_copy,&rigid,out_summary->diagnostics,sizeof(out_summary->diagnostics)) && RuntimeRigidResultMeshesMatch(rigid,mesh_assets,out_summary->diagnostics,sizeof(out_summary->diagnostics));
+    if (rigid_ok) rigid_ok=rest_meshes_match(rigid_root,mesh_assets,out_summary->diagnostics,sizeof(out_summary->diagnostics));
     if(rigid_root)json_object_put(rigid_root);
     if(!rigid_ok) {
         RuntimeRigidResultFree(rigid);free(json_text);

@@ -1,25 +1,76 @@
 #include "runtime_spectral_surface_path_internal.h"
+#include "render/runtime_opaque_response_3d.h"
+
+static SpectralFinish spectral_finish(RuntimeOpaqueResponse3D response, double nm, double area) {
+    SpectralFinish f = {.area=area, .ggx=RuntimePrincipledBSDF3D_Default()};
+    f.ggx.valid=true;
+    f.rho = RuntimeSpectral_RGBBasis(response.baseColor, nm);
+    f.diffuse = response.diffuseWeight;
+    f.specular = response.specularWeight;
+    f.ggx.roughness = response.roughness;
+    f.opaque_dielectric = response.coatedDielectric;
+    double f0 = response.dielectricF0;
+    if (!response.coatedDielectric && f.specular > 0)
+        f0 = RuntimeSpectral_RGBBasis(response.weightedSpecularF0, nm) / f.specular;
+    f.ggx.specularF0R=f.ggx.specularF0G=f.ggx.specularF0B=fmin(1,fmax(0,f0));
+    double sum=f.diffuse+f.specular;
+    f.probability=sum>0 ? f.specular/sum : 0;
+    return f;
+}
+
+static SpectralFinish effective_finish(const PathMaterial *m) {
+    return (SpectralFinish){.rho=m->rho, .diffuse=m->diffuse, .specular=m->specular,
+        .probability=m->probability, .ggx=m->ggx, .opaque_dielectric=m->opaque_dielectric, .area=1};
+}
 
 bool spectral_path_material(const RuntimeSpectralSurfacePath *context,
-    const HitInfo3D *hit, double nm, PathMaterial *out) {
+    HitInfo3D *hit, double nm, PathMaterial *out) {
     const RuntimeSpectralSurfacePathConfig *p=&context->profile->surface_path;
     PathMaterial m={0};
     m.ggx=RuntimePrincipledBSDF3D_Default();
     m.ggx.valid=true;
-    if (context->mapping[hit->primitiveIndex] < 0) {
+    int index = context->mapping[hit->primitiveIndex];
+    const RuntimeSpectralPathMaterial *material = index < 0 ? NULL : &p->materials[index];
+    if (!material || material->opaque_dielectric) {
         RuntimeMaterialPayload3D payload;
-        if (!RuntimeMaterialPayload3D_ResolveFromHit(hit,&payload) || !payload.valid ||
-            payload.transparency>0 || payload.emissive>0 || payload.hasGlassTransportOverride ||
-            payload.hasMicrodetailNormal) return false;
-        RuntimePrincipledBSDF3D native=RuntimePrincipledBSDF3D_FromMaterialPayload(&payload);
-        if (native.transmissionWeight>0) return false;
-        m.rho=RuntimeSpectral_RGBBasis(vec3(payload.baseColorR,payload.baseColorG,payload.baseColorB),nm);
-        m.diffuse=native.diffuseWeight; m.specular=native.specularWeight;
-        m.ggx.roughness=native.roughness;
-        double f0=m.specular>0 ? RuntimeSpectral_RGBBasis(vec3(native.specularF0R,native.specularF0G,native.specularF0B),nm)/m.specular : 0;
-        m.ggx.specularF0R=m.ggx.specularF0G=m.ggx.specularF0B=fmin(1,fmax(0,f0));
+        RuntimeOpaqueResponse3D response;
+        if (!RuntimeMaterialPayload3D_ResolveFromHit(hit, &payload) ||
+            !RuntimeOpaqueResponse3D_Resolve(&payload, material ? &material->dielectric_f0 : NULL, &response))
+            return false;
+        if (payload.hasMicrodetailNormal &&
+            !RuntimeMaterialPayload3D_ApplyShadingNormal(&payload, hit)) return false;
+        if (p->trace_enabled || p->output_component >= VIEW_BASE_COLOR) {
+
+            m.authored=true;
+            m.base_color=response.baseColor;
+            m.detail_active=payload.hasMicrodetailNormal;
+            m.graph_detail=payload.graphDetail;
+            m.height=payload.microdetailHeight;
+            m.coverage=payload.detailCoverage;
+            m.layer_coverage=payload.layerCoverage;
+            m.limited=payload.detailLimited;
+            m.slope_u=payload.microdetailSlopeU;
+            m.slope_v=payload.microdetailSlopeV;
+        }
+        SpectralFinish base = spectral_finish(response,nm,1);
+        m.rho=base.rho;
+        m.diffuse=base.diffuse;
+        m.specular=base.specular;
+        m.ggx=base.ggx;
+        m.opaque_dielectric=base.opaque_dielectric;
+        m.finish_count=payload.finishCount;
+        for (int i=0; i<m.finish_count; ++i) {
+            RuntimeOpaqueResponse3D part=payload.finishes[i];
+            if (material) {
+                part.coatedDielectric=true;
+                part.dielectricF0=material->dielectric_f0;
+                part.specularWeight=part.dielectricF0>0;
+                part.diffuseWeight=part.dielectricF0<1;
+            }
+            m.finishes[i]=spectral_finish(part,nm,payload.finishArea[i]);
+            m.finishes[i].detail_normal=payload.finishNormal[i];
+        }
     } else {
-        const RuntimeSpectralPathMaterial *material=&p->materials[context->mapping[hit->primitiveIndex]];
         m.rho=RuntimeSpectralCurve_Value(&material->reflectance,nm);
         m.mirror=material->mirror;
         m.diffuse=material->ggx ? 0 : 1; m.specular=material->ggx ? 1 : 0;
@@ -34,6 +85,13 @@ bool spectral_path_material(const RuntimeSpectralSurfacePath *context,
         m.ggx.specularF0R *= factor;
         m.ggx.specularF0G *= factor;
         m.ggx.specularF0B *= factor;
+        for (int i=0; i<m.finish_count; ++i) {
+            SpectralFinish *f=&m.finishes[i];
+            f->rho=spectral_growth_reflectance(&p->growth[thermal],hit->position,nm,f->rho,&factor);
+            f->ggx.specularF0R *= factor;
+            f->ggx.specularF0G *= factor;
+            f->ggx.specularF0B *= factor;
+        }
     }
     double sum=m.diffuse+m.specular;
     m.probability=sum>0 ? m.specular/sum : 0;
@@ -41,14 +99,33 @@ bool spectral_path_material(const RuntimeSpectralSurfacePath *context,
     return true;
 }
 
-double spectral_path_material_eval(const PathMaterial *m,const HitInfo3D *hit,
+/* The same view-conditioned normal is used to draw and evaluate a lobe.
+ * Keep the true boundary normal for rejection, visibility and ray offsets. */
+static const HitInfo3D *finish_hit(const SpectralFinish *f,const HitInfo3D *hit,
+                                   Vec3 view,HitInfo3D *scratch) {
+    if (vec3_dot(f->detail_normal,f->detail_normal)<1e-12) return hit;
+    *scratch=*hit;
+    scratch->shadingNormal=f->detail_normal;
+    scratch->normal=HitInfo3D_ShadingNormalForDirection(scratch,view);
+    scratch->shadingNormal=scratch->normal;
+    return scratch;
+}
+
+static double finish_eval(const SpectralFinish *m,const HitInfo3D *hit,
     Vec3 view,Vec3 direction,double *pdf) {
     if (vec3_dot(hit->geometricNormal,direction)<=0) {
         *pdf=0;
         return 0;
     }
+    HitInfo3D local;
+    hit=finish_hit(m,hit,view,&local);
     double cosine=fmax(0,vec3_dot(hit->normal,direction));
     double f=m->diffuse*m->rho*cosine/M_PI;
+    if (m->opaque_dielectric && m->specular > 0.0) {
+        /* Diffuse light crosses the untinted coating on entry and exit. */
+        double f0 = m->ggx.specularF0R;
+        f *= RuntimeOpaqueResponse3D_DiffuseTransmission(f0, cosine, vec3_dot(hit->normal,view));
+    }
     *pdf=(1-m->probability)*cosine/M_PI;
     if (m->specular>0) {
         f+=m->specular*RuntimeSpecularBSDF3D_EvaluateCos(&m->ggx,hit,view,direction).x;
@@ -57,19 +134,53 @@ double spectral_path_material_eval(const PathMaterial *m,const HitInfo3D *hit,
     return f;
 }
 
+/* Evaluate every visible lobe, including the joint density used by MIS. */
+double spectral_path_material_eval(const PathMaterial *m,const HitInfo3D *hit,
+    Vec3 view,Vec3 direction,double *pdf) {
+    if (!m->finish_count) {
+        SpectralFinish f=effective_finish(m);
+        return finish_eval(&f,hit,view,direction,pdf);
+    }
+    double sum=0;
+    *pdf=0;
+    for (int i=0; i<m->finish_count; ++i) {
+        const SpectralFinish *part=&m->finishes[i];
+        double density;
+        sum+=part->area*finish_eval(part,hit,view,direction,&density);
+        *pdf+=part->area*density;
+    }
+    return sum;
+}
+
 bool spectral_path_material_sample(const PathMaterial *m,const HitInfo3D *hit,
     Vec3 view,PathRandom *rng,Vec3 *direction,double *pdf,double *weight) {
-    bool specular=m->probability==1 || (m->probability>0 && spectral_path_random(rng)<m->probability);
+    SpectralFinish fallback;
+    const SpectralFinish *part;
+    if (m->finish_count) {
+        int k=0;
+        if (m->finish_count>1) {
+            double choice=spectral_path_random(rng);
+            while (k+1<m->finish_count && choice>=m->finishes[k].area)
+                choice-=m->finishes[k++].area;
+        }
+        part=&m->finishes[k];
+    } else {
+        fallback=effective_finish(m);
+        part=&fallback;
+    }
+    HitInfo3D local;
+    const HitInfo3D *chosen=finish_hit(part,hit,view,&local);
+    bool specular=part->probability==1 || (part->probability>0 && spectral_path_random(rng)<part->probability);
     double u=spectral_path_random(rng),v=spectral_path_random(rng);
     if (specular) {
-        RuntimeSpecularBSDF3DSample sample=RuntimeSpecularBSDF3D_Sample(&m->ggx,hit,view,1,u,v);
+        RuntimeSpecularBSDF3DSample sample=RuntimeSpecularBSDF3D_Sample(&part->ggx,chosen,view,1,u,v);
         if (!sample.valid) return false;
         *direction=sample.direction;
-        if (m->probability==1) { *pdf=sample.pdf; *weight=m->specular*sample.throughputR; return true; }
+        if (m->finish_count<2 && part->probability==1) { *pdf=sample.pdf; *weight=part->specular*sample.throughputR; return true; }
     } else {
-        *direction=spectral_path_direction(hit->normal,sqrt(u),2*M_PI*v);
+        *direction=spectral_path_direction(chosen->normal,sqrt(u),2*M_PI*v);
         if (vec3_dot(hit->geometricNormal,*direction)<=0) return false;
-        if (m->probability==0) { *pdf=fmax(0,vec3_dot(hit->normal,*direction))/M_PI; *weight=m->diffuse*m->rho; return true; }
+        if (m->finish_count<2 && part->probability==0) { *pdf=fmax(0,vec3_dot(chosen->normal,*direction))/M_PI; *weight=part->diffuse*part->rho; return true; }
     }
     double f=spectral_path_material_eval(m,hit,view,*direction,pdf);
     *weight=*pdf>0 ? f/ *pdf : 0;

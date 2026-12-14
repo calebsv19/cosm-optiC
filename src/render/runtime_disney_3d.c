@@ -252,7 +252,8 @@ static void runtime_disney_3d_apply_combiner(
                                                    vec3_normalize(view_dir)),
                                           0.0,
                                           1.0);
-    f0 = runtime_disney_3d_clamp(0.04 + (reflectivity * 0.96), 0.04, 1.0);
+    f0 = out_result->payload.hasAuthoredDielectricF0 ? out_result->payload.authoredDielectricF0
+        : runtime_disney_3d_clamp(0.04 + (reflectivity * 0.96), 0.04, 1.0);
     bsdf_signal = runtime_disney_3d_resolve_bsdf_signal(scene,
                                                         &out_result->hitInfo,
                                                         &out_result->payload,

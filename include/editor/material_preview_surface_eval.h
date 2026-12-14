@@ -6,6 +6,9 @@
 
 #include "render/runtime_material_texture_stack_3d.h"
 
+Uint8 MaterialPreviewDisplayChannel(double value, bool linear);
+SDL_Color MaterialPreviewShadeCoating(const RuntimeMaterialSurfaceEval *eval, Vec3 normal, Vec3 view);
+
 bool MaterialPreviewSurfacePrepareObject(const SceneObject* object, int scene_object_index,
     RuntimeMaterialTextureStack* stack, RuntimeMaterialSurfaceEval* base);
 

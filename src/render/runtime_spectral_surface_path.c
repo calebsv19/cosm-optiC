@@ -6,6 +6,8 @@
 #include "render/runtime_specular_bsdf_3d.h"
 #include "render/runtime_dielectric_transport_3d.h"
 #include "render/runtime_scene_accel_3d_internal.h"
+#include "render/runtime_surface_graph.h"
+#include "render/runtime_opaque_response_3d.h"
 #include <float.h>
 #include <math.h>
 #include <json-c/json.h>
@@ -16,6 +18,9 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
     int *mapping,int *glass,char *diag,size_t size) {
     const RuntimeSpectralSurfacePathConfig *p=&profile->surface_path;
     bool hybrid=profile->glass_id[0]!=0;
+    bool allow_native_fallback = hybrid;
+    for (int i = 0; i < p->material_count; ++i)
+        allow_native_fallback |= p->materials[i].opaque_dielectric;
     *glass=-1;
     if (hybrid && p->caustic_passes && (p->native_sources || p->thermal_plane_count)) {
         snprintf(diag,size,"surface_path_v1: glass %s cannot map caustics from %s; use passes=0 for path continuation",
@@ -48,17 +53,28 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
         }
         int j=0;
         while(j<p->material_count && strcmp(prim->source.objectId,p->materials[j].object_id))++j;
-        if(p->native_materials || (j==p->material_count && hybrid && !p->caustic_passes)) {
+        bool dielectric = j < p->material_count && p->materials[j].opaque_dielectric;
+        bool graph_dielectric = j == p->material_count &&
+            RuntimeSurfaceGraphDielectricF0(prim->source.sceneObjectIndex, NULL);
+        if ((dielectric || graph_dielectric) && p->caustic_passes) {
+            snprintf(diag,size,"surface_path_v1: opaque_dielectric %s requires camera-path transport (caustic passes=0)",prim->source.objectId);
+            return false;
+        }
+        if(dielectric || graph_dielectric || p->native_materials || (j==p->material_count && allow_native_fallback && !p->caustic_passes)) {
             RuntimeMaterialPayload3D payload;
             if(!RuntimeMaterialPayload3D_ResolveFromSceneObjectIndex(prim->source.sceneObjectIndex,&payload) ||
                !payload.valid || payload.transparency>0 || payload.emissive>0 ||
-               payload.hasGlassTransportOverride || payload.hasMicrodetailNormal) {
-                snprintf(diag,size,"surface_path_v1: object %s needs an explicit supported opaque material; glass, emission and microdetail normals require another qualified route",prim->source.objectId);return false;
+               payload.hasGlassTransportOverride) {
+                snprintf(diag,size,"surface_path_v1: object %s needs an explicit supported opaque material; glass and emission require another qualified route",prim->source.objectId);return false;
             }
-            if(RuntimePrincipledBSDF3D_FromMaterialPayload(&payload).transmissionWeight>0) {
+            const double *f0 = dielectric ? &p->materials[j].dielectric_f0 : NULL;
+            RuntimeOpaqueResponse3D response;
+            if (!RuntimeOpaqueResponse3D_Resolve(&payload, f0, &response)) {
                 snprintf(diag,size,"surface_path_v1: object %s has unsupported transmission",prim->source.objectId);return false;
             }
-            mapping[i]=-1;continue;
+            if (dielectric) used[j] = true;
+            mapping[i] = dielectric ? j : -1;
+            continue;
         }
         if(j==p->material_count) {snprintf(diag,size,"surface_path_v1: missing spectral material for %s",prim->source.objectId);return false;}
         if (hybrid && p->caustic_passes && (p->materials[j].ggx || p->materials[j].mirror)) {
@@ -263,6 +279,17 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
 void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *state,
     const RuntimeScene3D *scene,RuntimeSpectralReadout *out) {
     RuntimeSpectralSurfacePathReadout *s=&out->surface_path;
+    s->authored_dielectric_count = 0;
+    for (int i = 0; i < scene->primitiveCount; ++i) {
+        double f0;
+        const RuntimePrimitive3D *prim = &scene->primitives[i];
+        if (state->mapping[i] >= 0 || i == state->glass_primitive ||
+            !RuntimeSurfaceGraphDielectricF0(prim->source.sceneObjectIndex, &f0)) continue;
+        int slot = s->authored_dielectric_count++;
+        snprintf(s->authored_dielectrics[slot].id, sizeof(s->authored_dielectrics[slot].id),
+                 "%s", prim->source.objectId);
+        s->authored_dielectrics[slot].f0 = f0;
+    }
     s->source_count=state->profile->surface_path.native_sources?state->source_count:1;
     for (int i = 0; i < state->profile->surface_path.thermal_plane_count; ++i) {
         s->surface_emission_area_m2[i] = state->thermal_planes[i].area_m2;
@@ -307,6 +334,7 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
     bool previous=RuntimeRay3D_SetInclusiveTriangleEdges(true),ok=true;
     double total=RuntimeSpectral_TotalWatts(state->spectrum);
     for(int y=y0;y<y1 && ok;++y)for(int x=x0;x<x1 && ok;++x) {
+        Vec3 surface_view={0};
         RuntimeSpectralPathProbe value={0};double sum_y2=0;
         uint64_t pixel=(uint64_t)y*frame->width+x;
         double shift=RuntimeSpectral_Uniform64(pixel^((uint64_t)p->seed<<32));
@@ -341,6 +369,11 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
             }
 
             Vec3 color=vec3_scale(RuntimeSpectral_CIE1931(draw.nm),weight);
+            if (p->output_component>=VIEW_BASE_COLOR) {
+                Vec3 v=p->output_component>=VIEW_DIRECT_DIFFUSE ?
+                    vec3_scale(color,signal.surface_view.x) : signal.surface_view;
+                surface_view=vec3_add(surface_view,vec3_scale(v,1.0/p->samples));
+            }
             if(audit)spectral_path_audit_sample(&out->surface_path,p->sample_audit_limit,sample,draw.nm,weight,px,py,color,&signal,
                 out->surface_path.source_hit-hits_before,out->surface_path.volume_events-volume_before);
             value.direct=vec3_add(value.direct,vec3_scale(color,signal.direct/p->samples));
@@ -388,7 +421,12 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
         if (!pixels && !radiance) continue;
         Vec3 components[]={value.total,value.direct,value.indirect,value.volume,value.caustic,value.caustic_bounce,
                            value.volume_caustic};
-        Vec3 rgb=RuntimeSpectral_LinearRGB(vec3_scale(components[p->output_component],profile->exposure));
+        Vec3 rgb;
+        if (p->output_component<VIEW_BASE_COLOR)
+            rgb=RuntimeSpectral_LinearRGB(vec3_scale(components[p->output_component],profile->exposure));
+        else if (p->output_component>=VIEW_DIRECT_DIFFUSE)
+            rgb=RuntimeSpectral_LinearRGB(vec3_scale(surface_view,profile->exposure));
+        else rgb=surface_view;
         if(pixels)RuntimeSpectral_DisplayPixelWithTransform(pixels+((size_t)y*frame->width+x)*4,rgb,profile->soft_display);
         if(radiance) {size_t i=((size_t)(y-y0)*stride+x-x0)*RUNTIME_NATIVE_3D_RADIANCE_CHANNELS;
             radiance[i]=rgb.x;radiance[i+1]=rgb.y;radiance[i+2]=rgb.z;radiance[i+3]=0;}

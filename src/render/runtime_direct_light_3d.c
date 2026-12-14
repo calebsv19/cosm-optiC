@@ -102,6 +102,7 @@ static bool runtime_direct_light_3d_shade_hit_with_payload(
     const HitInfo3D* hit,
     const RuntimeMaterialPayload3D* payload,
     const RuntimeNative3DSamplingContext* sampling,
+    RuntimeCoatingLighting3D *coating,
     RuntimeRenderTraceCostDirectLightCaller3D caller,
     RuntimeDirectLight3DResult* out_result);
 
@@ -111,6 +112,7 @@ static bool runtime_direct_light_3d_shade_hit_with_light_set_and_payload(
     const RuntimeLightSet3D* light_set,
     const RuntimeMaterialPayload3D* payload,
     const RuntimeNative3DSamplingContext* sampling,
+    RuntimeCoatingLighting3D *coating,
     RuntimeRenderTraceCostDirectLightCaller3D caller,
     RuntimeDirectLight3DResult* out_result);
 
@@ -153,6 +155,19 @@ bool RuntimeDirectLight3D_ShadeHit(const RuntimeScene3D* scene,
     return RuntimeDirectLight3D_ShadeHitWithPayload(scene, hit, NULL, sampling, out_result);
 }
 
+bool runtime_direct_light_3d_shade_resolved(const RuntimeScene3D *scene, const HitInfo3D *hit,
+    const RuntimeMaterialPayload3D *payload, const RuntimeNative3DSamplingContext *sampling,
+    const RuntimePrincipledBSDF3D *bsdf, Vec3 view,
+    RuntimeCoatingLighting3D *split, RuntimeDirectLight3DResult *result) {
+    if (!bsdf || !bsdf->coatedDielectric)
+        return RuntimeDirectLight3D_ShadeHitWithPayload(scene, hit, payload, sampling, result);
+    RuntimeCoatingLighting3D local = {.bsdf = bsdf, .view = vec3_normalize(view)};
+    bool ok = runtime_direct_light_3d_shade_hit_with_payload(scene, hit, payload, sampling,
+        &local, RUNTIME_RENDER_TRACE_COST_DIRECT_LIGHT_CALLER_SHADED_HIT, result);
+    if (split) *split = local;
+    return ok;
+}
+
 bool RuntimeDirectLight3D_ShadeHitWithPayload(const RuntimeScene3D* scene,
                                               const HitInfo3D* hit,
                                               const RuntimeMaterialPayload3D* payload,
@@ -163,7 +178,7 @@ bool RuntimeDirectLight3D_ShadeHitWithPayload(const RuntimeScene3D* scene,
         hit,
         payload,
         sampling,
-        RUNTIME_RENDER_TRACE_COST_DIRECT_LIGHT_CALLER_SHADED_HIT,
+        NULL, RUNTIME_RENDER_TRACE_COST_DIRECT_LIGHT_CALLER_SHADED_HIT,
         out_result);
 }
 
@@ -172,6 +187,7 @@ static bool runtime_direct_light_3d_shade_hit_with_payload(
     const HitInfo3D* hit,
     const RuntimeMaterialPayload3D* payload,
     const RuntimeNative3DSamplingContext* sampling,
+    RuntimeCoatingLighting3D *coating,
     RuntimeRenderTraceCostDirectLightCaller3D caller,
     RuntimeDirectLight3DResult* out_result) {
     RuntimeLightSet3D light_set;
@@ -197,7 +213,7 @@ static bool runtime_direct_light_3d_shade_hit_with_payload(
                                                                           active_light_set,
                                                                           payload,
                                                                           sampling,
-                                                                          caller,
+                                                                          coating, caller,
                                                                           out_result);
     }
     if (active_light_set == &light_set) {
@@ -233,7 +249,7 @@ bool RuntimeDirectLight3D_ShadeHitWithLightSetAndPayload(
         light_set,
         payload,
         sampling,
-        RUNTIME_RENDER_TRACE_COST_DIRECT_LIGHT_CALLER_LIGHT_SET,
+        NULL, RUNTIME_RENDER_TRACE_COST_DIRECT_LIGHT_CALLER_LIGHT_SET,
         out_result);
 }
 
@@ -243,6 +259,7 @@ static bool runtime_direct_light_3d_shade_hit_with_light_set_and_payload(
     const RuntimeLightSet3D* light_set,
     const RuntimeMaterialPayload3D* payload,
     const RuntimeNative3DSamplingContext* sampling,
+    RuntimeCoatingLighting3D *coating,
     RuntimeRenderTraceCostDirectLightCaller3D caller,
     RuntimeDirectLight3DResult* out_result) {
     RuntimeDirectLight3DResult result = {0};
@@ -268,7 +285,8 @@ static bool runtime_direct_light_3d_shade_hit_with_light_set_and_payload(
 
     for (int i = 0; i < RuntimeLightSet3D_EnabledCount(light_set); ++i) {
         const RuntimeLightSource3D* source = RuntimeLightSet3D_GetEnabled(light_set, i);
-        Vec3 before = vec3(light_r, light_g, light_b);
+        Vec3 before = coating ? vec3_add(coating->diffuse, coating->specular)
+                              : vec3(light_r, light_g, light_b);
         runtime_direct_light_3d_accumulate_source(scene,
                                                   hit,
                                                   source,
@@ -276,6 +294,7 @@ static bool runtime_direct_light_3d_shade_hit_with_light_set_and_payload(
                                                   caller,
                                                   sampling,
                                                   &result,
+                                                  coating,
                                                   &light_r,
                                                   &light_g,
                                                   &light_b,
@@ -283,7 +302,8 @@ static bool runtime_direct_light_3d_shade_hit_with_light_set_and_payload(
         if (source && source->kind == RUNTIME_LIGHT_SOURCE_3D_KIND_RECT &&
             source->origin != RUNTIME_LIGHT_SOURCE_3D_ORIGIN_MATERIAL_EMITTER) {
             result.directOnlyRectangleRadiance = vec3_add(result.directOnlyRectangleRadiance,
-                vec3_sub(vec3(light_r, light_g, light_b), before));
+                vec3_sub(coating ? vec3_add(coating->diffuse, coating->specular)
+                                 : vec3(light_r, light_g, light_b), before));
         }
     }
     if (result.rectSampleCount > 0) {
@@ -292,13 +312,25 @@ static bool runtime_direct_light_3d_shade_hit_with_light_set_and_payload(
         result.rectEmitterCosAvg =
             result.rectEmitterCosSum / (double)result.rectSampleCount;
     }
+    if (coating && top_fill > 0) {
+        double f0 = coating->bsdf->dielectricF0;
+        coating->diffuse = vec3_add(coating->diffuse, vec3_scale(vec3(tint_r, tint_g, tint_b),
+            top_fill * (1 - f0) / M_PI));
+    }
     result.visible = any_light_sample_visible || top_fill > 1e-6;
-    result.radianceR = (light_r + top_fill) * tint_r;
-    result.radianceG = (light_g + top_fill) * tint_g;
-    result.radianceB = (light_b + top_fill) * tint_b;
-    result.directOnlyRectangleRadiance.x *= tint_r;
-    result.directOnlyRectangleRadiance.y *= tint_g;
-    result.directOnlyRectangleRadiance.z *= tint_b;
+    if (coating) {
+        Vec3 total = vec3_add(coating->diffuse, coating->specular);
+        result.radianceR = total.x;
+        result.radianceG = total.y;
+        result.radianceB = total.z;
+    } else {
+        result.radianceR = (light_r + top_fill) * tint_r;
+        result.radianceG = (light_g + top_fill) * tint_g;
+        result.radianceB = (light_b + top_fill) * tint_b;
+        result.directOnlyRectangleRadiance.x *= tint_r;
+        result.directOnlyRectangleRadiance.y *= tint_g;
+        result.directOnlyRectangleRadiance.z *= tint_b;
+    }
     result.radiance = runtime_direct_light_3d_peak(result.radianceR,
                                                    result.radianceG,
                                                    result.radianceB);
@@ -363,7 +395,7 @@ bool RuntimeDirectLight3D_ShadePrimaryHitWithPayload(
             &primary_hit->hitInfo,
             payload,
             sampling,
-            RUNTIME_RENDER_TRACE_COST_DIRECT_LIGHT_CALLER_PRIMARY_HIT,
+            NULL, RUNTIME_RENDER_TRACE_COST_DIRECT_LIGHT_CALLER_PRIMARY_HIT,
             &result)) {
         result.primaryRay = primary_hit->primaryRay;
         *out_result = result;

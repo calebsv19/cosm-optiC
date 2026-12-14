@@ -1,6 +1,7 @@
 #include "app/material_preview_request.h"
 #include "app/ray_tracing_request_utils.h"
 
+#include <math.h>
 #include <json-c/json.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -258,6 +259,16 @@ bool MaterialPreviewRequestLoadFromFile(const char* request_path,
     }
     RayTracingJsonGetIntAny(root, "width", "cell_width", &out_request->cell_width);
     RayTracingJsonGetIntAny(root, "height", "cell_height", &out_request->cell_height);
+    if (json_object_object_get_ex(root, "view_angle_deg", &value)) {
+        double angle = json_object_get_double(value);
+        if ((!json_object_is_type(value,json_type_double) && !json_object_is_type(value,json_type_int)) ||
+            !isfinite(angle) || fabs(angle) >= 90) {
+            material_preview_set_diagf(out_diagnostics,out_diagnostics_size,"view_angle_deg must be a number between -90 and 90 (exclusive)");
+            json_object_put(root);
+            return false;
+        }
+        out_request->view_angle_deg = angle;
+    }
     RayTracingJsonGetIntAny(root, "columns", NULL, &out_request->columns);
     {
         int background_color = 0;

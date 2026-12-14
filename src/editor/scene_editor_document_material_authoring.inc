@@ -362,6 +362,13 @@ bool SceneEditorDocumentMaterialPreset(int index, const char *preset, bool repla
         document_diag(diagnostic, size, "choose noise3d, triplanar_checker, solid or composition preset");
         return false;
     }
+    const SceneObject *target = &sceneSettings.sceneObjects[index];
+    if (target->material_id == MATERIAL_PRESET_DEFAULT || target->material_id == MATERIAL_PRESET_GLOSSY) {
+        json_object_array_add(document_member(graph, "nodes"),
+                              json_tokener_parse("{\"id\":\"coating_f0\",\"kind\":\"scalar\",\"value\":0.04}"));
+        json_object_object_add(document_member(graph, "outputs"), "dielectric_f0",
+                               json_object_new_string("coating_f0"));
+    }
     if (!document_begin_command(diagnostic, size)) {
         json_object_put(graph);
         return false;
@@ -628,6 +635,7 @@ static int material_named_port(json_object *node, const char *port) {
     const char *kind = json_object_get_string(document_member(node, "kind"));
     if (!kind || !port)
         return -1;
+    if (!strcmp(kind, "mask_shape") && !strcmp(port,"mask")) return 0;
     if ((!strcmp(kind, "noise3d") || !strcmp(kind, "triplanar_checker")) &&
         !strcmp(port, "coordinates"))
         return 0;
@@ -666,12 +674,12 @@ bool SceneEditorDocumentSurfaceGraphSetOutput(int index, const char *output,
     json_object *graph = material_graph_copy(index, revision, diagnostic, size);
     if (!graph)
         return false;
-    if (!output || (strcmp(output, "base_color") && strcmp(output, "roughness")) ||
-        (!source_node_id && strcmp(output, "roughness")) ||
+    if (!output || (strcmp(output, "base_color") && strcmp(output, "roughness") && strcmp(output, "dielectric_f0") && !RuntimeSurfaceGraphDetailOutput(output) && !RuntimeSurfaceGraphLayerOutput(output)) ||
+        (!source_node_id && !strcmp(output, "base_color")) ||
         (source_node_id && !material_find_node(graph, source_node_id, NULL))) {
         json_object_put(graph);
         document_diag(diagnostic, size,
-                      "select base_color or roughness and an existing compatible node");
+                      "choose a compatible node for a supported surface output");
         return false;
     }
     json_object *outputs = document_member(graph, "outputs");
@@ -726,14 +734,24 @@ bool SceneEditorDocumentMaterialResetSource(int index, unsigned long long revisi
         if (!copy)
             return false;
         json_object *defaults = material_preset("noise3d");
+        json_object *ports = document_member(copy, "outputs");
+        const char *f0_node = json_object_get_string(document_member(ports, "dielectric_f0"));
         json_object *nodes = document_member(copy, "nodes");
         for (size_t i = 0; i < material_array_size(nodes); ++i) {
             json_object *node = json_object_array_get_idx(nodes, i);
             const char *kind = json_object_get_string(document_member(node, "kind"));
             const char *id = json_object_get_string(document_member(node, "id"));
             json_object *preset = material_find_node(defaults, id, NULL);
+            /* Keep physical controls and encoded normals intact. A generic
+             * scalar reset to 0.65 would mean a 65 cm height or step. */
+            bool detail_control = false;
+            json_object_object_foreach(ports, key, source) {
+                if ((RuntimeSurfaceGraphDetailOutput(key) || RuntimeSurfaceGraphLayerOutput(key)) &&
+                    !strcmp(id, json_object_get_string(source))) detail_control = true;
+            }
+            if (detail_control) continue;
             if (!strcmp(kind, "scalar"))
-                json_object_object_add(node, "value", json_object_new_double(.65));
+                json_object_object_add(node, "value", json_object_new_double(f0_node && !strcmp(id, f0_node) ? .04 : .65));
             else if (!strcmp(kind, "color")) {
                 json_object *value =
                     preset ? material_clone(document_member(preset, "value")) : NULL;

@@ -3626,6 +3626,15 @@ $(BUILD_DIR)/tests/spectral_convergence_test: tests/spectral_convergence_test.c 
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS) $(LIBS)
 
+# Native comparison opens isolated editor windows. The matrix alone runs headlessly.
+.PHONY: test-material-integrator-matrix test-material-viewport-parity
+test-material-integrator-matrix: $(RAY_TRACING_RENDER_HEADLESS_BIN)
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_material_integrator_matrix.py --cli $(abspath $<)
+
+test-material-viewport-parity: $(RAY_TRACING_RENDER_HEADLESS_BIN) $(RAY_TRACING_MATERIAL_PREVIEW_HEADLESS_BIN) $(SCENE_EDITOR_WORKSPACE_VISUAL_BIN)
+	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_material_integrator_matrix.py --cli $(abspath $<) \
+		--swatch-cli $(abspath $(RAY_TRACING_MATERIAL_PREVIEW_HEADLESS_BIN)) --editor $(abspath $(SCENE_EDITOR_WORKSPACE_VISUAL_BIN))
+
 .PHONY: test-headless-spectral-surface-path
 test-headless-spectral-surface-path: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 	PYTHONDONTWRITEBYTECODE=1 python3 tests/integration/test_headless_spectral_surface_path.py --cli $(abspath $(RAY_TRACING_RENDER_HEADLESS_BIN))

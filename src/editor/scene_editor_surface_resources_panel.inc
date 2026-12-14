@@ -225,6 +225,7 @@ static void resource_picker_cancelled(const char *message) {
     snprintf(status, sizeof(status), "%s", message);
 }
 bool SceneEditorSurfaceMaterialPanelPoll(void) {
+    if (weather_poll()) return true;
     if (!resource_picker.active)
         return false;
     SceneEditorDocumentObjectInfo info;
@@ -269,6 +270,7 @@ bool SceneEditorSurfaceMaterialPanelPoll(void) {
     return true;
 }
 void SceneEditorSurfaceMaterialPanelShutdown(void) {
+    weather_shutdown();
     solid_end();
     json_object_put(solid_read); solid_read=NULL;
     json_object_put(solid_catalog); solid_catalog=NULL;

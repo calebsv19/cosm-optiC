@@ -149,6 +149,8 @@ static uint64_t scene_editor_mesh_surface_signature(
         RayTracingRuntimeMeshAssetInstance evaluated;
         SceneEditorObjectTransformPreviewMesh(instance,&evaluated);
         hash = scene_editor_mesh_surface_hash(hash, &evaluated, sizeof(evaluated));
+        uint64_t generation=SceneEditorWeatherGeneration();
+        hash = scene_editor_mesh_surface_hash(hash,&generation,sizeof(generation));
         hash = scene_editor_mesh_surface_hash(hash, &lod->vertex_count,
                                               sizeof(lod->vertex_count));
         hash = scene_editor_mesh_surface_hash(hash, &lod->triangle_count,
@@ -383,7 +385,9 @@ static void scene_editor_primitive_surface_rasterize_triangle(
     normal = scene_editor_mesh_surface_normal(wa, wb, wc);
     double ua=0,va=0,ub=0,vb=0,uc=0,vc=0;
     SceneEditorMeshPreviewShadeNormal view=material_view(projector);
-    if(mode==SCENE_EDITOR_MESH_DISPLAY_MATERIAL && !(RuntimeSurfaceSamplingActive(scene_object_index) || RuntimeSurfaceGraphActive(scene_object_index))) {
+    bool direct = mode==SCENE_EDITOR_MESH_DISPLAY_MATERIAL &&
+        (RuntimeSurfaceSamplingActive(scene_object_index) || RuntimeSurfaceGraphActive(scene_object_index));
+    if(mode==SCENE_EDITOR_MESH_DISPLAY_MATERIAL && !direct) {
         int face=0;
         RuntimeSurfaceMaterialPrimitiveIslandForSeed(primitive,vec3(wa.x,wa.y,wa.z),vec3(normal.x,normal.y,normal.z),&face,&ua,&va);
         RuntimeSurfaceMaterialPrimitiveIslandForSeed(primitive,vec3(wb.x,wb.y,wb.z),vec3(normal.x,normal.y,normal.z),&face,&ub,&vb);
@@ -407,19 +411,20 @@ static void scene_editor_primitive_surface_rasterize_triangle(
             if (w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4) continue;
             depth = w0 * a.depth + w1 * b.depth + w2 * c.depth;
             if (!SceneEditorMeshPreviewDepthWins(depth, g_surface.depth[pixel])) continue;
-            color = material ? SceneEditorViewportMaterialShade(material,normal,view,w0*ua+w1*ub+w2*uc,w0*va+w1*vb+w2*vc)
-                             : SceneEditorMeshPreviewShadeColor(base, normal);
-            if(mode==SCENE_EDITOR_MESH_DISPLAY_MATERIAL && (RuntimeSurfaceSamplingActive(scene_object_index) || RuntimeSurfaceGraphActive(scene_object_index))) {
+            if(direct) {
                 HitInfo3D hit;HitInfo3D_Reset(&hit);hit.sceneObjectIndex=scene_object_index;
                 hit.position=vec3(w0*wa.x+w1*wb.x+w2*wc.x,w0*wa.y+w1*wb.y+w2*wc.y,w0*wa.z+w1*wb.z+w2*wc.z);
                 hit.normal=hit.shadingNormal=hit.geometricNormal=vec3(normal.x,normal.y,normal.z);
                 hit.hasPixelFootprint=true;hit.pixelDpDx=dpdx;hit.pixelDpDy=dpdy;
                 RuntimeMaterialPayload3D p;
                 if(RuntimeMaterialPayload3D_ResolveFromHit(&hit,&p)){
-                    RuntimeMaterialSurfaceEval e=RuntimeMaterialSurfaceEvalMakeBase(p.baseColorR,p.baseColorG,p.baseColorB,p.bsdf.roughness,p.bsdf.reflectivity,p.bsdf.specWeight,p.bsdf.diffuseWeight,p.transparency);
-                    e.linearColor=true;e.worldNormalActive=p.hasMicrodetailNormal;e.worldNormal[0]=p.microdetailShadingNormal.x;e.worldNormal[1]=p.microdetailShadingNormal.y;e.worldNormal[2]=p.microdetailShadingNormal.z;
+                    RuntimeMaterialSurfaceEval e;
+                    RuntimeMaterialPayload3D_ToPreviewSample(&p,true,&e);
                     color=SceneEditorViewportMaterialShadeSample(&e,sceneSettings.sceneObjects[scene_object_index].emissiveStrength,normal,view);
                 }else color=(SDL_Color){255,0,255,255};
+            } else {
+                color = material ? SceneEditorViewportMaterialShade(material,normal,view,w0*ua+w1*ub+w2*uc,w0*va+w1*vb+w2*vc)
+                                 : SceneEditorMeshPreviewShadeColor(base, normal);
             }
             g_surface.depth[pixel] = depth;
             g_surface.owner[pixel] = scene_object_index;
@@ -472,6 +477,8 @@ static void scene_editor_mesh_surface_rasterize(
     const SDL_Color base = scene_editor_mesh_surface_base_color(
         mode,
         instance->scene_object_index);
+    const CoreObjectVec3 *rest_vertices=SceneEditorWeatherRest(lod);
+    const double *depths=NULL,*cuts=SceneEditorWeatherCuts(lod,&depths);
     bool direct_mapping=mode==SCENE_EDITOR_MESH_DISPLAY_MATERIAL && RuntimeSurfaceMappingNeedsMeshAttributes(instance->scene_object_index) && RuntimeSurfaceMappingPreviewSupported(instance->scene_object_index);
     bool unsupported_mapping=mode==SCENE_EDITOR_MESH_DISPLAY_MATERIAL && RuntimeSurfaceMappingActive(instance->scene_object_index) && !RuntimeSurfaceMappingPreviewSupported(instance->scene_object_index);
     const SceneEditorSurfaceMappingCache* mapped=mode==SCENE_EDITOR_MESH_DISPLAY_MATERIAL ? SceneEditorSurfaceMappingCachePrepare(instance->scene_object_index) : NULL;
@@ -551,6 +558,13 @@ static void scene_editor_mesh_surface_rasterize(
             SceneEditorMeshPreviewShadeNormal face=scene_editor_mesh_surface_normal(la,lb,lc);
             material_uv(la,face,&ua,&va);material_uv(lb,face,&ub,&vb);material_uv(lc,face,&uc,&vc);
         }
+        /* Keep projection, depth and normals on the displaced triangle.
+         * Drive procedural graph sampling from its corresponding original face. */
+        if (direct_mapping && rest_vertices) {
+            wa=scene_editor_mesh_surface_world(rest_vertices[ia],contract,instance);
+            wb=scene_editor_mesh_surface_world(rest_vertices[ib],contract,instance);
+            wc=scene_editor_mesh_surface_world(rest_vertices[ic],contract,instance);
+        }
         double wx[3]={(c.y-b.y)/area,(a.y-c.y)/area,(b.y-a.y)/area};
     double wy[3]={(b.x-c.x)/area,(c.x-a.x)/area,(a.x-b.x)/area};
     Vec3 dpdx=vec3(wx[0]*wa.x+wx[1]*wb.x+wx[2]*wc.x,wx[0]*wa.y+wx[1]*wb.y+wx[2]*wc.y,wx[0]*wa.z+wx[1]*wb.z+wx[2]*wc.z);
@@ -581,7 +595,14 @@ static void scene_editor_mesh_surface_rasterize(
                     /* Prepare only after coverage/depth wins; subpixel or occluded
                      * triangles must not pay setup they previously never needed. */
                     if(!prepare_attempted){prepared_direct=RuntimeSurfaceMaterialPrepareMeshTriangle(
-                        instance->scene_object_index,instance->asset_index,triangle,lod,&dpdx,&dpdy,&prepared_material);prepare_attempted=true;}
+                        instance->scene_object_index,instance->asset_index,triangle,lod,&dpdx,&dpdy,&prepared_material);prepare_attempted=true;
+                        if (prepared_direct && cuts) {
+                            prepared_material.coat_depths=depths;
+                            prepared_material.cut_m[0]=cuts[ia];
+                            prepared_material.cut_m[1]=cuts[ib];
+                            prepared_material.cut_m[2]=cuts[ic];
+                        }
+                    }
                     /* Coverage admits a small edge tolerance. Material queries stay
                      * on the triangle so prepared geometry fields remain valid. */
                     double weights[3]={fmax(0,w0),fmax(0,w1),fmax(0,w2)};

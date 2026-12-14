@@ -5,7 +5,7 @@
 #include <string.h>
 
 static const char *const component_names[] = {
-    "total", "direct", "surface_indirect", "volume", "caustic", "caustic_bounce", "volume_caustic"
+    OPTIC_SURFACE_COMPONENT_NAMES
 };
 
 static void write_xyz(FILE *f, const char *name, Vec3 value) {
@@ -83,6 +83,24 @@ static json_object *event_json(const RuntimeSpectralPathEvent *e) {
     ADD(o,"position_m",spectral_json_vec(e->position));ADD(o,"direction",spectral_json_vec(e->direction));
     S(o,"occluder_id",e->occluder_id);S(o,"component",e->component);
     ADD(o,"geometric_normal",spectral_json_vec(e->normal));
+    if (e->surface_sample) {
+        ADD(o,"smooth_normal",spectral_json_vec(e->smooth_normal));
+        ADD(o,"shading_normal",spectral_json_vec(e->shading_normal));
+        ADD(o,"base_color",spectral_json_vec(e->base_color));
+        N(o,"roughness",e->roughness);
+        B(o,"detail_active",e->detail_active);
+        N(o,"geometry_dot_light",vec3_dot(e->normal,e->direction));
+        N(o,"smooth_dot_light",vec3_dot(e->smooth_normal,e->direction));
+        N(o,"shading_dot_light",vec3_dot(e->shading_normal,e->direction));
+        N(o,"smooth_dot_shading",vec3_dot(e->smooth_normal,e->shading_normal));
+        if (e->graph_detail) {
+            N(o,"detail_height_m",e->detail_height);
+            N(o,"detail_coverage",e->detail_coverage);
+            N(o,"slope_u",e->slope_u);
+            N(o,"slope_v",e->slope_v);
+            B(o,"slope_limited",e->detail_limited);
+        }
+    }
     B(o,"integrated_light_weight",e->integrated_light);B(o,"distant_source",e->distant_source);
     S(o,"wavelength_measure",e->wavelength_is_line?"line_atom":"continuum");
     N(o,"wavelength_pdf",e->wavelength_pdf);N(o,"wavelength_weight",e->wavelength_weight);
@@ -382,7 +400,25 @@ json_object *RuntimeSpectralSurfacePath_JSON(const RuntimeSpectralPencil *p,cons
       c->native_sources?"native_incident_NEE_and_camera_continuation":"camera_path_light_BSDF_MIS");
     B(o,"ordinary_indirect",c->max_depth>1);B(o,"elastic_wavelengths",true);B(o,"photon_maps_used",mapped);
     if (glass) ADD(o,"smooth_glass",RuntimeSpectralSurfacePath_GlassReadoutJSON(p,readout));
-    S(o,"material_representation",c->native_materials?"native_rgb_basis_approximation":"explicit_spectral_reflectance");
+    json_object *dielectric_f0 = NULL;
+    for (int i = 0; i < c->material_count; ++i) {
+        const RuntimeSpectralPathMaterial *mat = &c->materials[i];
+        if (!mat->opaque_dielectric) continue;
+        if (!dielectric_f0) {
+            dielectric_f0 = json_object_new_object();
+            ADD(o,"opaque_dielectric_f0",dielectric_f0);
+        }
+        N(dielectric_f0,mat->object_id,mat->dielectric_f0);
+    }
+    bool authored = readout && readout->surface_path.authored_dielectric_count > 0;
+    if (authored) {
+        json_object *values = json_object_new_object();
+        ADD(o,"authored_graph_dielectric_f0",values);
+        for (int i = 0; i < readout->surface_path.authored_dielectric_count; ++i)
+            N(values, readout->surface_path.authored_dielectrics[i].id,
+              readout->surface_path.authored_dielectrics[i].f0);
+    }
+    S(o,"material_representation",authored?"authored_graph_dielectric_f0":dielectric_f0?"native_graph_with_explicit_dielectric_f0":c->native_materials?"native_rgb_basis_approximation":"explicit_spectral_reflectance");
     S(o,"environment_policy",c->sky?"explicit_spectral_sky_cap":"no_implicit_environment_illumination");
     S(o,"medium",c->thermal_volume.id[0]?"cell_centered_thermal_grid":
       c->medium?"homogeneous_HG_box":"vacuum");

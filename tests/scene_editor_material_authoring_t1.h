@@ -295,6 +295,8 @@ static void surface_material_authoring_t1_probe(SceneEditor *editor, bool reopen
         json_object *expected = json_object_from_file("t1-retained-expected.json");
         assert(expected && json_object_array_length(expected) == 2);
         for (int i = 0; i < 2; ++i) {
+            double f0;
+            assert(RuntimeSurfaceGraphDielectricF0(i, &f0) && f0 == (i == 0 ? .04 : .09));
             assert(RuntimeSurfaceGraphActive(i));
             authoring_t1_same(i, json_object_array_get_idx(expected, i));
         }
@@ -380,6 +382,7 @@ static void surface_material_authoring_t1_probe(SceneEditor *editor, bool reopen
     assert(SceneEditorDocumentUndo(diagnostic, sizeof(diagnostic)));
     authoring_t1_same(0, original);
 
+    authoring_t1_parameter_undo(editor, "coating_f0", "parameter0", "0.09");
     authoring_t1_parameter_undo(editor, "rough", "parameter0", "0.43");
     authoring_t1_parameter_undo(editor, "dark", "parameter0", "0.17");
     authoring_t1_parameter_undo(editor, "dark", "parameter1", "0.27");
@@ -399,7 +402,8 @@ static void surface_material_authoring_t1_probe(SceneEditor *editor, bool reopen
     json_object *nodes =
         authoring_t1_member(authoring_t1_member(with_node, "surface_graph"), "nodes");
     size_t count = json_object_array_length(nodes);
-    assert(count == 7);
+    assert(count == 1 + json_object_array_length(authoring_t1_member(
+        authoring_t1_member(original, "surface_graph"), "nodes")));
     char added_id[64];
     snprintf(added_id, sizeof(added_id), "%s",
              json_object_get_string(
@@ -411,6 +415,10 @@ static void surface_material_authoring_t1_probe(SceneEditor *editor, bool reopen
     authoring_t1_select(editor, "finish");
     authoring_t1_click(editor, "input0");
     authoring_t1_click(editor, "candidate:light");
+    assert(SceneEditorDocumentUndo(diagnostic, sizeof(diagnostic)));
+    authoring_t1_same(0, original);
+    authoring_t1_click(editor, "output_dielectric_f0");
+    authoring_t1_click(editor, "candidate:rough");
     assert(SceneEditorDocumentUndo(diagnostic, sizeof(diagnostic)));
     authoring_t1_same(0, original);
     authoring_t1_click(editor, "output_color");
@@ -452,6 +460,17 @@ static void surface_material_authoring_t1_probe(SceneEditor *editor, bool reopen
     assert(SceneEditorDocumentSurfaceGraphSetOutput(0, "roughness", "extra_noise",
                                                     SceneEditorDocumentRevision(), diagnostic,
                                                     sizeof(diagnostic)));
+    assert(!SceneEditorDocumentSurfaceGraphSetOutput(0, "height", "extra_mix",
+        SceneEditorDocumentRevision(), diagnostic, sizeof(diagnostic)));
+    const char *detail_ports[] = {"height", "detail_coverage", "detail_normal",
+                                  "height_m", "max_slope", "detail_strength"};
+    for (int port = 0; port < 6; ++port) {
+        const char *id = port == 2 ? "extra_mix" : port < 2 ? "extra_noise" : "extra_scalar";
+        assert(SceneEditorDocumentSurfaceGraphSetOutput(0, detail_ports[port], id,
+            SceneEditorDocumentRevision(), diagnostic, sizeof(diagnostic)));
+        assert(SceneEditorDocumentSurfaceGraphSetOutput(0, detail_ports[port], NULL,
+            SceneEditorDocumentRevision(), diagnostic, sizeof(diagnostic)));
+    }
     assert(SceneEditorDocumentSurfaceGraphConnect(0, "finish", "factor", "extra_checker",
                                                   SceneEditorDocumentRevision(), diagnostic,
                                                   sizeof(diagnostic)));
@@ -490,11 +509,97 @@ static void surface_material_authoring_t1_probe(SceneEditor *editor, bool reopen
                       authoring_t1_member(checker, "material_authoring"), "source_id")),
                   json_object_get_string(authoring_t1_member(
                       authoring_t1_member(assigned, "material_authoring"), "source_id"))));
+    authoring_t1_click(editor, "section:Sources");
+    authoring_t1_select(editor, "coating_f0");
+    authoring_t1_click(editor, "parameter0");
+    authoring_t1_text(editor, "0.09");
+    key(editor, SDLK_RETURN);
+    double source_f0, copy_f0;
+    assert(RuntimeSurfaceGraphDielectricF0(0, &source_f0) && source_f0 == .04);
+    assert(RuntimeSurfaceGraphDielectricF0(1, &copy_f0) && copy_f0 == .09);
     json_object_put(checker);
     json_object_put(assigned);
     ObjectEditorSetSelectedObjectIndex(0);
     authoring_t1_click(editor, "section:Sources");
     authoring_t1_mode(editor, SCENE_EDITOR_MESH_DISPLAY_MATERIAL);
+    /* Keep relief on one copy only. The reopen probe compares both retained rows. */
+    assert(SceneEditorDocumentSurfaceGraphSetOutput(0, "height", "pattern",
+        SceneEditorDocumentRevision(), diagnostic, sizeof(diagnostic)));
+    assert(SceneEditorDocumentSurfaceGraphSetOutput(0, "detail_coverage", "rough",
+        SceneEditorDocumentRevision(), diagnostic, sizeof(diagnostic)));
+    assert(SceneEditorDocumentSurfaceGraphAddNode(0,
+        "{\"id\":\"recess\",\"kind\":\"surface_cavity\",\"radius_m\":0.016}",
+        SceneEditorDocumentRevision(), diagnostic, sizeof(diagnostic)));
+    assert(SceneEditorDocumentSurfaceGraphSetOutput(0, "layer_roughness", "recess",
+        SceneEditorDocumentRevision(), diagnostic, sizeof(diagnostic)));
+    assert(SceneEditorDocumentSurfaceGraphSetOutput(0, "top_dielectric_f0", "coating_f0",
+        SceneEditorDocumentRevision(), diagnostic, sizeof(diagnostic)));
+    assert(SceneEditorDocumentSurfaceGraphSetOutput(0, "layer_color", "dark",
+        SceneEditorDocumentRevision(), diagnostic, sizeof(diagnostic)));
+    assert(SceneEditorDocumentSurfaceGraphSetOutput(0, "layer_coverage", "pattern",
+        SceneEditorDocumentRevision(), diagnostic, sizeof(diagnostic)));
+    assert(SceneEditorDocumentSurfaceGraphSetOutput(0, "top_roughness", "rough",
+        SceneEditorDocumentRevision(), diagnostic, sizeof(diagnostic)));
+    assert(SceneEditorDocumentSurfaceGraphSetOutput(0, "top_coverage", "rough",
+        SceneEditorDocumentRevision(), diagnostic, sizeof(diagnostic)));
+    assert(SceneEditorDocumentSurfaceGraphSetOutput(0, "layer_height", "pattern",
+        SceneEditorDocumentRevision(), diagnostic, sizeof(diagnostic)));
+    json_object *group_row=authoring_t1_row(0);
+    json_object *group_graph=authoring_t1_member(group_row,"surface_graph");
+    json_object_object_add(group_graph,"node_groups",json_tokener_parse(
+        "[{\"name\":\"Deposits\",\"members\":[\"recess\",\"pattern\"],"
+        "\"controls\":{\"recess\":\"Collection radius\"}}]"));
+    json_object_object_add(group_graph,"version",json_object_new_int(4));
+    json_object_object_add(group_graph,"required_capability",json_object_new_string("optic.finish_stack_v1"));
+    json_object_object_add(group_graph,"definitions",json_tokener_parse(
+        "{\"dirt\": {\"version\": 3, \"required_capability\": \"optic.surface_mask_ramp_v1\", \"color_space\": \"linear\", \"controls\": {\"area\": \"Area\"}, \"nodes\": [{\"id\": \"area\", \"kind\": \"surface_cavity\", \"radius_m\": 0.01}, {\"id\": \"paint\", \"kind\": \"color\", \"value\": [0.1, 0.2, 0.3]}], \"outputs\": {\"base_color\": \"paint\", \"layer_color\": \"paint\", \"layer_coverage\": \"area\"}}}"));
+    json_object_object_add(group_graph,"instances",json_tokener_parse(
+        "[{\"id\": \"silt\", \"definition\": \"dirt\", \"bindings\": {\"area\": \"recess\"}}]"));
+    json_object_array_add(authoring_t1_member(group_graph,"nodes"),json_tokener_parse(
+        "{\"id\":\"rain\",\"kind\":\"weather_field\",\"scale_m\":0.085,\"age\":0.535,\"streak\":0.9,\"erosion\":0.34,\"seed\":73,\"buildup_m\":0.001,\"pit_m\":0}"));
+    json_object_array_add(authoring_t1_member(group_graph,"node_groups"),json_tokener_parse(
+        "{\"name\":\"Weathering\",\"members\":[\"rain\"],\"controls\":{\"rain\":\"Physical growth\"}}"));
+    json_object_object_add(authoring_t1_member(group_graph,"definitions"),"growth",json_tokener_parse(
+        "{\"version\":3,\"required_capability\":\"optic.surface_mask_ramp_v1\",\"color_space\":\"linear\",\"controls\":{\"rain\":\"Weather\"},\"nodes\":[{\"id\":\"rain\",\"kind\":\"weather_field\",\"scale_m\":0.085,\"age\":0.535,\"streak\":0.9,\"erosion\":0.34,\"seed\":73,\"buildup_m\":0.001,\"pit_m\":0},{\"id\":\"earth\",\"kind\":\"color\",\"value\":[0.2,0.3,0.08]}],\"outputs\":{\"base_color\":\"earth\",\"layer_color\":\"earth\",\"layer_coverage\":\"rain\"}}"));
+    json_object_array_add(authoring_t1_member(group_graph,"instances"),json_tokener_parse(
+        "{\"id\":\"lichen\",\"definition\":\"growth\",\"bindings\":{\"rain\":\"rain\"}}"));
+    assert(SceneEditorDocumentSetSurfaceGraph(0,json_object_to_json_string(group_graph),
+        SceneEditorDocumentRevision(),diagnostic,sizeof(diagnostic)));
+    json_object_put(group_row);
+    authoring_t1_mode(editor, SCENE_EDITOR_MESH_DISPLAY_MATERIAL);
+    authoring_t1_click(editor,"group_controls");
+    authoring_t1_click(editor,"node:recess");
+    authoring_t1_click(editor,"parameter0");
+    authoring_t1_text(editor,"0.021");
+    key(editor,SDLK_RETURN);
+    authoring_t1_click(editor,"group_controls");
+    authoring_t1_click(editor,"node:rain");
+    authoring_t1_click(editor,"parameter5");
+    authoring_t1_text(editor,"0.0045");
+    key(editor,SDLK_RETURN);
+    assert(SceneEditorDocumentUndo(diagnostic,sizeof(diagnostic)));
+    assert(SceneEditorDocumentRedo(diagnostic,sizeof(diagnostic)));
+    authoring_t1_mode(editor, SCENE_EDITOR_MESH_DISPLAY_MATERIAL);
+    authoring_t1_click(editor,"group_controls");
+    authoring_t1_click(editor,"node:rain");
+    authoring_t1_click(editor,"parameter6");
+    authoring_t1_text(editor,"0.0005");
+    key(editor,SDLK_RETURN);
+    authoring_t1_click(editor,"parameter7");
+    authoring_t1_text(editor,"0.003");
+    key(editor,SDLK_RETURN);
+    authoring_t1_click(editor,"parameter10");
+    authoring_t1_text(editor,"240000");
+    key(editor,SDLK_RETURN);
+    authoring_t1_click(editor,"parameter13");
+    authoring_t1_text(editor,"1");
+    key(editor,SDLK_RETURN);
+    authoring_t1_click(editor,"parameter14");
+    authoring_t1_text(editor,"1");
+    key(editor,SDLK_RETURN);
+    authoring_t1_click(editor,"parameter12");
+    authoring_t1_text(editor,"1");
+    key(editor,SDLK_RETURN);
     assert(SceneEditorDocumentSave(diagnostic, sizeof(diagnostic)));
     authoring_t1_mode(editor, SCENE_EDITOR_MESH_DISPLAY_MATERIAL);
     json_object *expected = json_object_new_array();

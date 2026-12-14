@@ -143,7 +143,8 @@ typedef struct {
     char object_id[64];
     RuntimeSpectralCurve reflectance;
     double roughness;
-    bool ggx, mirror, two_sided;
+    bool ggx, mirror, two_sided, opaque_dielectric;
+    double dielectric_f0;
 } RuntimeSpectralPathMaterial;
 typedef struct {
     char name[32];
@@ -260,6 +261,9 @@ typedef struct {
     double bsdf_pdf, light_pdf, mis_weight, contribution, survival;
     double bsdf_fcos, source_weight, transmittance, absorption_per_m, scattering_per_m;
     int surface_depth, volume_events;
+    bool surface_sample, detail_active, detail_limited, graph_detail;
+    Vec3 smooth_normal, shading_normal, base_color;
+    double detail_height, detail_coverage, slope_u, slope_v, roughness;
 } RuntimeSpectralPathEvent;
 typedef struct {
     Vec3 direct, indirect, volume, total, caustic, caustic_bounce, volume_caustic;
@@ -309,6 +313,8 @@ typedef struct {
     unsigned long long pixels;
     int source_count;
     struct {char id[64];int kind,radiometry;} sources[32];
+    int authored_dielectric_count;
+    struct {char id[64]; double f0;} authored_dielectrics[SPECTRAL_PATH_MATERIALS];
     int sample_audit_count, sample_audit_observed;
     Vec3 sample_audit_sum;
     RuntimeSpectralSampleAudit sample_audit[SPECTRAL_SAMPLE_AUDIT_LIMIT];

@@ -1002,6 +1002,7 @@ bool RuntimeRay3D_TraceSceneFirstHitWithContext(RuntimeRay3DTraceContext* contex
         found=runtime_ray_3d_trace_scene_first_hit_flattened(scene,ray,t_min,t_max,out_hit);
     }
     if(found) {
+        out_hit->probeScene=scene;
         out_hit->hasPixelFootprint=false;out_hit->hasIncidentDifferentials=false;
         out_hit->footprintTransported=false;
         out_hit->footprintUnbounded=ray->footprintUnbounded || ray->hasDifferentials;

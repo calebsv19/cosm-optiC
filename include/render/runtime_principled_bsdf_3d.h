@@ -9,6 +9,7 @@
 
 typedef struct RuntimePrincipledBSDF3D {
     bool valid;
+    bool coatedDielectric;
     double baseColorR;
     double baseColorG;
     double baseColorB;

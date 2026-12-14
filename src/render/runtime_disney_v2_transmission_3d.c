@@ -1,3 +1,4 @@
+#include "render/runtime_direct_light_internal_3d.h"
 #include "render/runtime_disney_v2_photon_receiver_3d.h"
 #include "render/runtime_disney_v2_atmosphere_3d.h"
 #include "render/runtime_camera_dielectric_3d.h"
@@ -428,6 +429,7 @@ static bool runtime_disney_v2_3d_trace_primary_transmission_receiver(
             double contribution_g = 0.0;
             double contribution_b = 0.0;
             bool receiver_shaded = false;
+            (void)RuntimeMaterialPayload3D_ApplyShadingNormal(&payload, &hit);
             RuntimeRenderTraceCostLedger3D_RecordTransmissionSurface(
                 ledger_source,
                 RUNTIME_RENDER_TRACE_COST_TRANSMISSION_SURFACE_OPAQUE_RECEIVER,
@@ -447,11 +449,8 @@ static bool runtime_disney_v2_3d_trace_primary_transmission_receiver(
                 receiver_shaded = true;
             }
             if (!receiver_shaded) {
-                if (!RuntimeDirectLight3D_ShadeHitWithPayload(scene,
-                                                              &hit,
-                                                              &payload,
-                                                              sampling,
-                                                              &direct)) {
+                if (!runtime_direct_light_3d_shade_resolved(scene, &hit, &payload, sampling,
+                        &principled, vec3_scale(ray.direction, -1), NULL, &direct)) {
                     return false;
                 }
                 receiver_result.radianceR = direct.radianceR;

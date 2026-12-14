@@ -62,6 +62,50 @@ def main():
         graph["nodes"].append(dict(id="ramp",kind="color_ramp",start=.2,end=.8,inputs=["dark","light","shaped"]))
         graph["outputs"]["base_color"]="ramp"
 
+    graph_case('bad_member',lambda g:g.update(node_groups=[
+        dict(name='Dirt',members=['pattern'],controls={'unknown':'Load'})]),
+        ('invalid_group','-','node_groups'))
+    graph_case('shared_member',lambda g:g.update(node_groups=[
+        dict(name=k,members=['pattern'],controls={}) for k in ('A','B')]),
+        ('invalid_group','-','node_groups'))
+    graph_case('slot_type',lambda g:g['outputs'].update(layer_detail_normal='pattern'),
+        ('output_type','pattern','outputs.layer_detail_normal'))
+    graph_case('slot_step',lambda g:g['outputs'].update(top_step_m='pattern'),
+        ('output_type','pattern','outputs.top_step_m'))
+    graph_case('bad_radius', lambda g: g['nodes'].append(
+        dict(id='bad',kind='surface_cavity',radius_m=0)),
+        ('parameter_range','bad','radius_m'))
+    graph_case('bad_lobe', lambda g: g['outputs'].update(top_dielectric_f0='pattern'),
+               ('output_type','pattern','outputs.top_dielectric_f0'))
+    graph_case('conflicting_finish', lambda g: g['outputs'].update(
+        top_reflection=g['outputs']['roughness'],top_dielectric_f0=g['outputs']['roughness']),
+        ('conflicting_finish','-','outputs.top_dielectric_f0'))
+    graph_case('layer_type', lambda g: g['outputs'].update(layer_coverage='dark'),
+               ('output_type','dark','outputs.layer_coverage'))
+    graph_case('top_type', lambda g: g['outputs'].update(top_color='pattern'),
+               ('output_type','pattern','outputs.top_color'))
+    graph_case('finish_constant', lambda g: g['outputs'].update(top_reflection='pattern'),
+               ('output_type','pattern','outputs.top_reflection'))
+    graph_case('bad_elevation', lambda g: g['nodes'].append(
+        dict(id='alt',kind='surface_elevation',low_m=2,high_m=2)),
+        ('parameter_range','alt','high_m'))
+    graph_case('detail_height_type', lambda g: g['outputs'].update(height='dark'),
+               ('output_type','dark','outputs.height'))
+    graph_case('detail_normal_type', lambda g: g['outputs'].update(detail_normal='pattern'),
+               ('output_type','pattern','outputs.detail_normal'))
+    graph_case('detail_missing_mask', lambda g: g['outputs'].update(detail_coverage='missing'),
+               ('missing_reference','-','outputs.detail_coverage'))
+    graph_case('detail_step_field', lambda g: g['outputs'].update(step_m='pattern'),
+               ('output_type','pattern','outputs.step_m'))
+    def zero_step(g):
+        g['nodes'].append(dict(id='bad_step',kind='scalar',value=0))
+        g['outputs']['step_m']='bad_step'
+    graph_case('detail_step_zero', zero_step, ('parameter_range','bad_step','outputs.step_m'))
+
+    for source in ("dark", "pattern", "missing"):
+        graph_case("invalid_coating_" + source,
+                   lambda graph: graph["outputs"].update(dielectric_f0=source),
+                   ("invalid_dielectric_f0", "-", "outputs.dielectric_f0"))
     graph_case("shaped_valid",shaped,None)
     def reversed_ramp(graph):
         shaped(graph)

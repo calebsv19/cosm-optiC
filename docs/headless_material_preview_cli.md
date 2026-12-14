@@ -1,12 +1,28 @@
 # Headless Material Preview CLI
 
-Last updated: 2026-07-05
+Last updated: 2026-12-13
 
 `ray_tracing_material_preview_headless` is the non-raytraced material swatch
 lane for authored `ray_tracing` scenes. It evaluates the same object-level
 material and procedural texture stack used by the runtime/editor material path,
 but writes deterministic preview artifacts without running the native `3D`
 integrators.
+
+## Authored opaque coatings
+
+A saved graph with a connected `dielectric_f0` output uses the same fixed
+neutral light, GGX reflection, diffuse attenuation, and sRGB encoding as the
+material viewport. The center of an odd-sized cell has a face-on swatch normal.
+Set `view_angle_deg` to rotate the inspection view toward +X (default 0,
+exclusive range −90 to 90). Primitive swatches sample their front face.
+Mesh swatches evaluate a one-metre patch in object-rest space with a unit UV
+tile. The swatch shows the material independently of the mesh silhouette.
+
+Color and roughness variants can override the graph sample for inspection.
+Preset, transparency, legacy reflectivity, emission, texture-stack and overlay
+overrides select the compatibility swatch. Each variant's summary records
+`shading` and, for the authored route, its resolved `dielectric_f0` and view angle.
+The older swatch appearance is retained for materials without a coating socket.
 
 ## Build
 

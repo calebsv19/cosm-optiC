@@ -229,6 +229,48 @@ def sky_response_checks():
     (ROOT/'sky-response.json').write_text(json.dumps(results,indent=2))
     print('PASS broadband sky x selective material spectral response',flush=True)
 
+def opaque_dielectric_checks():
+    q, scene = setup()
+    path = q['spectral']['surface_path_v1']
+    path['light'] = {'type': 'sky_cap', 'axis': [1, 0, 0], 'half_angle_deg': 180,
+                     'spectrum': {'lines': [[530, 1]]}}
+    path['max_depth'] = 1
+    row = {'object_id': 'receiver', 'model': 'opaque_dielectric'}
+    path['materials'] = [row]
+    # The unlisted panel exercises native-material fallback. A black base
+    # isolates the untinted coating, including the index-matched endpoint.
+    scene['extensions'] = {'ray_tracing': {'authoring': {'object_materials': [
+        {'object_id': 'receiver', 'roughness': .25, 'surface_graph': {
+            'version': 3, 'color_space': 'linear', 'required_capability': 'optic.surface_mask_ramp_v1',
+            'nodes': [{'id': 'paint', 'kind': 'color', 'value': [0, 0, 0]}],
+            'outputs': {'base_color': 'paint'}}}]}}}
+    def measure(label, **control):
+        path['materials'] = [dict(row, **control)]
+        result = render('dielectric-' + label, q, scene, mesh=False)
+        f0 = result['spectral_transport']['opaque_dielectric_f0']['receiver']
+        return f0, probe(result)['total_xyz'][1]
+    eta, coated = measure('ior', ior=1.5)
+    f0, equivalent = measure('f0', f0=.04)
+    assert abs(eta-f0) < 1e-12 and abs(coated-equivalent) < 1e-10
+    assert measure('index-matched', ior=1) == (0, 0)
+    assert measure('stronger', f0=.16)[1] > coated > 0
+    paint = scene['extensions']['ray_tracing']['authoring']['object_materials'][0]
+    paint['reflectivity'] = .95
+    assert measure('legacy-slider', ior=1.5)[1] == coated
+    graph = paint['surface_graph']
+    graph['nodes'].append({'id':'coating_f0', 'kind':'scalar', 'value':.04})
+    graph['outputs']['dielectric_f0'] = 'coating_f0'
+    del path['materials']
+    native = render('dielectric-authored', q, scene, mesh=False)
+    assert native['spectral_transport']['authored_graph_dielectric_f0'] == {'receiver':.04}
+    assert abs(probe(native)['total_xyz'][1] - coated) < 1e-10
+    graph['nodes'][-1]['value'] = 0
+    assert probe(render('dielectric-authored-zero', q, scene, mesh=False))['total_xyz'][1] == 0
+    white_coating = measure('perfect-reflector-black', f0=1)
+    paint['surface_graph']['nodes'][0]['value'] = [.03, .3, .08]
+    assert measure('perfect-reflector-green', f0=1) == white_coating
+    print('PASS explicit opaque IOR, F0, endpoint and unlisted object fallback')
+
 def defaults_checks():
     q,sc=setup()
     p=q['spectral']['surface_path_v1']
@@ -279,5 +321,5 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory(prefix='optic-surface-path-') as scratch:
         ROOT=(args.output or Path(scratch)).resolve();ROOT.mkdir(parents=True,exist_ok=True)
         CLI=args.cli.resolve();bench.ROOT=ROOT;bench.CLI=CLI
-        reference_checks();transport_checks();angular_checks();sky_response_checks();defaults_checks()
+        reference_checks();transport_checks();angular_checks();sky_response_checks();defaults_checks();opaque_dielectric_checks()
     print('PASS native spectral surface path qualification')

@@ -981,6 +981,7 @@ void SceneEditorSessionRequestPreviewOnBegin(void) {
 }
 
 void SceneEditorSessionEnd(SceneEditor* editor) {
+    SceneEditorSurfaceMaterialPanelShutdown();
     SceneEditorSharedUiReset();
     SceneEditorRenderShutdown();
     if (!editor) {

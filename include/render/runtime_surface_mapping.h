@@ -43,6 +43,8 @@ bool RuntimeSurfaceMaterialSampleMesh(int index,int asset_index,size_t triangle,
  * runtime mapping revision change invalidates the prepared pointers. */
 typedef struct RuntimeSurfaceMeshSamplePrepared {
     HitInfo3D hit;
+    const double *coat_depths;
+    double cut_m[3];
     const CoreMeshAssetSurfaceCorner *corners;
     unsigned long long revision;
     bool valid;
