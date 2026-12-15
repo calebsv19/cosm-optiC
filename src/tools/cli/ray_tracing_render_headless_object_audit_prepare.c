@@ -215,7 +215,9 @@ void ray_tracing_headless_audit_prepared_frame(
                                                                 (double)x,
                                                                 (double)y);
             preflight->object_audit_sample_count += 1;
-            if (!RuntimeRay3D_TraceSceneFirstHit(&frame->scene, &ray, 1e-6, 1.0e9, &hit)) {
+            /* Match the rendered primary ray interval, including macro clipping. */
+            if (!RuntimeRay3D_TraceSceneFirstHit(&frame->scene, &ray,
+                                                 frame->projector.nearPlane, HUGE_VAL, &hit)) {
                 continue;
             }
             if (hit.sceneObjectIndex < 0) continue;

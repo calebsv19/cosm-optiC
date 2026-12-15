@@ -1,5 +1,7 @@
 """Opt-in projection of flat glass authoring and pinned, static scene observations."""
 from fractions import Fraction
+from pathlib import Path
+from pinned_macro import validate_macro
 import hashlib
 import json
 import math
@@ -200,14 +202,30 @@ def pose_dependencies(scene, sealed, observation=None):
 
 class Observations:
     """Check the independent pin and all declared file digests without importing a workspace."""
-    def __init__(self, root, pin, digest):
+    def __init__(self, root, pin, digest, macro_parent=None):
         self.root = root
         self.pin = pin
         self.digest = digest
         data = (root/'frames.json').read_bytes()
         require(hashlib.sha256(data).hexdigest() == pin, 'wrong frame report pin')
         self.report = read_strict(data)
+        self.parent = None
+        self.macro = None
+        has_macro = 'macro' in (self.report.get('origin') or {})
+        require(has_macro == (macro_parent is not None), 'macro inputs require --macro-parent DIRECTORY PIN exclusively')
+        if has_macro:
+            directory, parent_pin = macro_parent
+            self.parent = Observations(Path(directory).resolve(strict=True), parent_pin, digest)
         self.verify()
+        if has_macro:
+            self.macro = validate_macro(self, self.parent, read_strict)
+
+    def dimensions(self, size, out):
+        if not self.macro:
+            return size or [320, 180]
+        require(not out.is_relative_to(self.parent.root), 'choose output outside macro parent')
+        require(size is None or size == self.macro['resolution'], 'use sealed macro dimensions')
+        return self.macro['resolution']
 
     def path(self, name):
         path = (self.root/name).resolve(strict=True)
@@ -216,6 +234,8 @@ class Observations:
         return path
 
     def verify(self):
+        if self.parent:
+            self.parent.verify()
         require(self.digest(self.root/'frames.json') == self.pin, 'changed frame report')
         for name, sha in self.report['files'].items():
             require(self.digest(self.path(name)) == sha, f'stale frame input {name}')
@@ -272,6 +292,8 @@ class Observations:
         origin = dict(index=index, seconds=observation['seconds'], camera=row['camera'],
                       request=row['request_sha256'], runtime=observation['runtime'],
                       replaced_inspection=sorted(set(template['inspection'])-set(camera)))
+        if self.macro:
+            origin['macro'] = self.macro
         if history:
             if ages:
                 response = ages['response']
@@ -336,8 +358,10 @@ def check_rgb(summary, mode, inspection, rendering, resources):
             'expected one sharp RGB pose')
 
 
-def check_camera(summary, camera):
+def check_camera(summary, camera, macro=None):
     value = summary['evaluated_camera']
+    if macro is not None:
+        require(value['fov_y'] == 55, 'macro projection requires native 55 degree base FOV')
     require('zoom' in value, 'rebuild the native CLI for evaluated camera zoom readback')
     eye = [camera['camera_position'][k] for k in 'xyz']
     x, y, z = [camera['camera_look_at'][k]-v for k,v in zip('xyz',eye)]

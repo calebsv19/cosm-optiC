@@ -26,7 +26,7 @@ def refuse(fn):
 
 def check_crop(movie, rate):
     out = movie.with_suffix('.crop')
-    seal = digest(movie.with_suffix('.mp4.json'))
+    seal = digest(movie.with_suffix(movie.suffix+'.json'))
     window = [3, 5, 61, 37]
     pin = review(movie, seal, window, out)
     assert review(movie, seal, window, out, True) == pin
@@ -66,6 +66,33 @@ def pairs(root, cli, source, encoder):
     assert requests[0]['first_camera'] != requests[1]['first_camera'] == requests[2]['first_camera']
     assert [f['pts'] for f in proof['source']['frames']]==['0','1/12','1/6']
     check_crop(movie, rate)
+    rgb = root/'lossless.mov'
+    pin = digest(dst/'range.json')
+    cadence = Fraction(24000,1001)
+    proof = deliver(dst,rgb,cadence,pin,'png')
+    verify = lambda: deliver(dst,rgb,cadence,pin,'png',verify=True)
+    assert proof == verify()
+    first, second, held = proof['rgb24_sha256']
+    assert first != second == held
+    check_crop(rgb, cadence)
+    refuse(lambda:deliver(dst,root/'wrong.mp4',cadence,pin,'png'))
+    receipt = rgb.with_suffix('.mov.json')
+    receipt.write_text(json.dumps(dict(proof,rgb24_sha256=[second]*3)))
+    refuse(verify)
+    # Replace the film with a valid same-format, same-timing horizontally flipped copy.
+    other = root/'flipped.mov'
+    subprocess.run(['ffmpeg','-v','error','-i',rgb,'-vf','hflip','-c:v','png',
+                    '-pix_fmt','rgb24','-movie_timescale','24000','-video_track_timescale','24000',other],
+                   check=True)
+    other.replace(rgb)
+    receipt.write_text(json.dumps(dict(proof,video_sha256=digest(rgb))))
+    try:
+        verify()
+    except ValueError as exc:
+        assert 'decoded RGB differs' in str(exc),exc
+    else:
+        raise AssertionError('accepted substituted film')
+    print('PASS PNG MOV fractional cadence, hold, RGB digest and rehashed film substitution')
     for file in (source,a,b):
         raw = file.read_bytes()
         file.write_bytes(raw+b' ')

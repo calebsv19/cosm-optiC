@@ -41,7 +41,7 @@ def main():
     parser.add_argument('--cli', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True, help='new directory')
     parser.add_argument('--mode', required=True, help='native integrator label')
-    parser.add_argument('--size', nargs=2, type=int, default=[320, 180], metavar=('WIDTH', 'HEIGHT'))
+    parser.add_argument('--size', nargs=2, type=int, default=None, metavar=('WIDTH', 'HEIGHT'))
     parser.add_argument('--start', type=int, default=0)
     parser.add_argument('--count', type=int)
     parser.add_argument('--inspection', type=Path, help='JSON inspection object, passed unchanged')
@@ -60,8 +60,14 @@ def main():
     parser.add_argument('--replace-native-lights', action='store_true')
     parser.add_argument('--profile', type=Path, help='explicit surface_path_v1 profile JSON')
     parser.add_argument('--frames-pin', help='SHA-256 of frames.json in the input directory')
+    parser.add_argument('--macro-parent', nargs=2, metavar=('DIRECTORY', 'PIN'),
+                        help='sealed original range and its independent frames.json SHA-256 for a camera derivative')
     contexts.arguments(parser)
     args = parser.parse_args()
+    if args.macro_parent and not args.frames_pin:
+        parser.error('--macro-parent requires --frames-pin')
+    if args.size is None and not args.macro_parent:
+        args.size = [320,180]
     if args.pose:
         if args.scene or args.frames_pin is not None or args.inspection or args.start or args.count is not None:
             parser.error('--pose selects every listed pair and replaces scene, --frames-pin, --inspection, --start and --count')
@@ -108,7 +114,9 @@ def main():
     if args.inspection and not isinstance(inspection, dict):
         parser.error('--inspection must contain a JSON object')
     out = args.out.resolve()
-    observations = Observations(scene, args.frames_pin, digest) if args.frames_pin else None
+    observations = Observations(scene, args.frames_pin, digest, args.macro_parent) if args.frames_pin else None
+    if args.macro_parent:
+        args.size = observations.dimensions(args.size, out)
     if observations and (out.is_relative_to(scene) or args.start + args.count > len(observations.report['frames'])):
         parser.error('use an external output directory and an existing observation range')
     if args.pose:
@@ -131,6 +139,8 @@ def main():
                   workers=args.workers, size=args.size, derive_glass=args.derive_glass,
                   rgb_anchors=args.rgb_anchors, replace_native_lights=args.replace_native_lights,
                   profile_sha256=hashlib.sha256(profile.encode()).hexdigest() if profile else None)
+    if args.macro_parent:
+        report['macro_parent'] = [str(observations.parent.root), observations.parent.pin]
     if rgb:
         report['score_readback'] = True
     if args.pose:
@@ -273,7 +283,7 @@ def main():
                         contexts.confirm_bindings(expected_slots, receipt)
                         if rgb:
                             confirm_scores(expected_scores, receipt)
-                        check_camera(receipt, inspection)
+                        check_camera(receipt, inspection, origin.get('macro'))
                         if rgb:
                             check_rgb(receipt, args.mode, inspection, op == 'render', origin['resources'])
                             film = receipt['render']

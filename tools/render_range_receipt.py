@@ -39,6 +39,8 @@ def validated_range(root, rate, pin=None):
     require(inputs['range_id']==marker['range_id'],'mixed range IDs')
     context = inputs.get('render_context')
     pairs = inputs.get('authored_poses')
+    if 'macro_parent' in inputs:
+        require(inputs['frames_pin'] and not pairs, 'unexpected macro parent')
     if 'authored_poses' in inputs:
         require(pairs and inputs['frames_pin'] is None and marker['schema']=='optic_render_range_v2',
                 'mixed or missing authored poses')
@@ -75,7 +77,8 @@ def validated_range(root, rate, pin=None):
     elif inputs['frames_pin'] is not None:
         require((rgb or studio or mode=='disney_v3_spectral') and
                 inputs['frames_pin']==inputs['input_sha256'] and group==1,'inconsistent pinned range')
-        observations = Observations(source,inputs['frames_pin'],digest)
+        observations = Observations(source,inputs['frames_pin'],digest,inputs.get('macro_parent'))
+        observations.dimensions(size, root)
     else:
         require(digest(source)==inputs['input_sha256'] and mesh_pins(source)==inputs['mesh_sha256'],
                 'changed scene or referenced mesh')
@@ -168,7 +171,7 @@ def validated_range(root, rate, pin=None):
                         require(record['inspection'][key]==budget[key],f'unconfirmed {key} at {index}')
             if observations:
                 contexts.confirm_bindings(booked_slots.get(index), summary)
-                check_camera(summary,record['inspection'])
+                check_camera(summary,record['inspection'],record['origin'].get('macro'))
                 if rgb:
                     require(event['diagnostics'] == summary['diagnostics'],
                             f'changed pinned RGB controls or diagnostics {index}')

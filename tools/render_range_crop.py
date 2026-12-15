@@ -44,6 +44,9 @@ def review(movie, receipt_pin, crop, out, verify=False):
             w > 0 and h > 0 and x+w <= width and y+h <= height, 'crop outside source film')
     out = out.absolute()
     require(not out.resolve().is_relative_to(root.resolve()), 'keep review outside source range')
+    if 'macro_parent' in source['inputs']:
+        require(not out.resolve().is_relative_to(Path(source['inputs']['macro_parent'][0]).resolve()),
+                'keep output outside macro parent')
     if source['inputs']['frames_pin']:
         require(not out.resolve().is_relative_to(Path(source['inputs']['scene']).resolve()),
                 'keep review outside sealed input')
@@ -101,7 +104,7 @@ def review(movie, receipt_pin, crop, out, verify=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--movie', required=True, type=Path)
-    parser.add_argument('--receipt-pin', required=True, help='SHA-256 of the adjacent .mp4.json')
+    parser.add_argument('--receipt-pin', required=True, help='SHA-256 of the adjacent .mp4.json or .mov.json')
     parser.add_argument('--crop', type=int, nargs=4, metavar=('X','Y','WIDTH','HEIGHT'), required=True)
     parser.add_argument('--out', required=True, type=Path)
     parser.add_argument('--verify', action='store_true')

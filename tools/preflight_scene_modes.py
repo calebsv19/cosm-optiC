@@ -24,6 +24,8 @@ def probe(args, mode, folder, projected):
             command.extend(['--studio-environment',args.studio_environment])
         if args.studio_spheres:
             command.extend(['--studio-spheres',args.studio_spheres])
+    if args.macro_parent:
+        command.extend(['--macro-parent', *args.macro_parent])
     if args.frames_pin:
         command.extend(['--frames-pin', args.frames_pin, '--context-pin', args.context['digest']])
         for key, name in args.material_slot or []:
@@ -117,7 +119,7 @@ def main():
     parser.add_argument('scene',type=Path)
     parser.add_argument('--cli',required=True,type=Path)
     parser.add_argument('--out',required=True,type=Path)
-    parser.add_argument('--size',nargs=2,type=int,default=[320,180])
+    parser.add_argument('--size',nargs=2,type=int,default=None)
     parser.add_argument('--frame',type=int,default=0)
     parser.add_argument('--frames-pin')
     parser.add_argument('--inspection',type=Path,help='camera-only inspection JSON')
@@ -129,10 +131,16 @@ def main():
     parser.add_argument('--modes',nargs='+',default=['direct_light','glass_studio','disney_v2','disney_v3_spectral'])
     parser.add_argument('--derive-glass',action='store_true',help='also test a separate V3 glass projection')
     parser.add_argument('--rgb-anchors',action='store_true')
+    parser.add_argument('--macro-parent', nargs=2, metavar=('DIRECTORY', 'PIN'),
+                        help='sealed original range and its independent frames.json SHA-256 for a camera derivative')
     contexts.arguments(parser)
     args = parser.parse_args()
+    if args.macro_parent and not args.frames_pin:
+        parser.error('--macro-parent requires --frames-pin')
+    if args.size is None and not args.macro_parent:
+        args.size = [320,180]
     args.context = contexts.select(args)
-    require(args.frame>=0 and min(args.size)>0,'invalid frame or dimensions')
+    require(args.frame>=0 and (args.size is None or min(args.size)>0),'invalid frame or dimensions')
     require(not args.rgb_anchors or args.derive_glass,'--rgb-anchors requires --derive-glass')
     require(not args.derive_glass or 'disney_v3_spectral' in args.modes,'include disney_v3_spectral for projection')
     require(len(set(args.modes))==len(args.modes),'duplicate modes')
@@ -142,7 +150,8 @@ def main():
     observations = None
     if args.frames_pin is not None:
         require(not args.inspection and not out.is_relative_to(source),'use an external output and the pinned camera')
-        observations = Observations(source,args.frames_pin,digest)
+        observations = Observations(source,args.frames_pin,digest,args.macro_parent)
+        args.size = observations.dimensions(args.size, out)
         require(args.frame<len(observations.report['frames']),'observation out of range')
         source,_,_ = observations.frame(args.frame)
     if args.inspection:
