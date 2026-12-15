@@ -208,7 +208,7 @@ class Observations:
             require(set(origin['replaced_inspection']) <= {
                 'ambient_strength','background_brightness','environment_light_mode','environment_preset',
                 'light_intensity','light_radius','secondary_diffuse_samples_3d','transmission_samples_3d',
-                'top_fill_strength'}, 'unsupported pinned RGB inspection')
+                'top_fill_strength','forward_decay'}, 'unsupported pinned RGB inspection')
             origin.update(replaced_inspection=[], source_integrator=film['integrator_3d'],
                           resources=template.get('resources'))
             return path, template['inspection'], origin

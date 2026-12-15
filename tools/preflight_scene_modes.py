@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare native preflight receipts for one address. Never starts a render."""
 import argparse
+import pinned_render_context as contexts
 import json
 from pathlib import Path
 import subprocess
@@ -15,6 +16,8 @@ def probe(args, mode, folder, projected):
                args.scene, '--cli', args.cli, '--mode', mode, '--size', *map(str,args.size),
                '--start', str(args.frame), '--out', folder]
     if mode=='glass_studio':
+        if args.studio_passes:
+            command.extend(['--studio-passes', str(args.studio_passes)])
         if args.studio_shadow_mode:
             command.extend(['--studio-shadow-mode',args.studio_shadow_mode])
         if args.studio_environment:
@@ -22,7 +25,9 @@ def probe(args, mode, folder, projected):
         if args.studio_spheres:
             command.extend(['--studio-spheres',args.studio_spheres])
     if args.frames_pin:
-        command.extend(['--frames-pin', args.frames_pin])
+        command.extend(['--frames-pin', args.frames_pin, '--context-pin', args.context['digest']])
+        if args.defaults_dir:
+            command.extend(['--defaults-dir', args.defaults_dir])
     if args.inspection:
         command.extend(['--inspection', args.inspection])
     if projected:
@@ -45,6 +50,11 @@ def probe(args, mode, folder, projected):
     if result.returncode:
         row['reason'] = attempt.get('diagnostics') or result.stderr.strip()[-1500:] or 'preflight failed'
         return row
+    if args.context:
+        require(attempt.get('context_sha256') == args.context['digest']
+                and read_strict((folder/'inputs.json').read_text())['render_context'] == args.context,
+                'mode probe used different pinned defaults')
+        row['context_sha256'] = args.context['digest']
     if 'summary' not in attempt:
         row.update(stage='receipt',reason='missing native summary')
         return row
@@ -109,6 +119,7 @@ def main():
     parser.add_argument('--frame',type=int,default=0)
     parser.add_argument('--frames-pin')
     parser.add_argument('--inspection',type=Path,help='camera-only inspection JSON')
+    parser.add_argument('--studio-passes', type=int, choices=(1,2,3,4))
     parser.add_argument('--studio-shadow-mode', choices=('stable_disk','stable_chord'),
                         help='fixed sphere lamp samples, optional measured glass chords for straight shadows')
     parser.add_argument('--studio-environment',type=Path,help='gradient and card profile for glass_studio only')
@@ -116,7 +127,9 @@ def main():
     parser.add_argument('--modes',nargs='+',default=['direct_light','glass_studio','disney_v2','disney_v3_spectral'])
     parser.add_argument('--derive-glass',action='store_true',help='also test a separate V3 glass projection')
     parser.add_argument('--rgb-anchors',action='store_true')
+    contexts.arguments(parser)
     args = parser.parse_args()
+    args.context = contexts.select(args)
     require(args.frame>=0 and min(args.size)>0,'invalid frame or dimensions')
     require(not args.rgb_anchors or args.derive_glass,'--rgb-anchors requires --derive-glass')
     require(not args.derive_glass or 'disney_v3_spectral' in args.modes,'include disney_v3_spectral for projection')
@@ -136,12 +149,14 @@ def main():
                 'provide only camera_position, camera_look_at and camera_zoom')
     inputs = [source,args.cli] + ([args.inspection] if args.inspection else [])
     studio_inputs = [f for f in (args.studio_environment,args.studio_spheres) if f]
-    require(not (studio_inputs or args.studio_shadow_mode) or 'glass_studio' in args.modes,'include glass_studio for studio inputs')
+    require(not (studio_inputs or args.studio_shadow_mode or args.studio_passes) or 'glass_studio' in args.modes,'include glass_studio for studio inputs')
     inputs.extend(studio_inputs)
     hashes = [digest(f) for f in inputs]
     out.mkdir(parents=True)
     report = dict(scene=str(source), scene_sha256=hashes[0], cli_sha256=hashes[1],
                   frame=args.frame, frames_pin=args.frames_pin, size=args.size, results=[])
+    if args.context:
+        report['render_context'] = args.context
     modes = [(mode,False) for mode in args.modes]
     if args.derive_glass:
         modes.append(('disney_v3_spectral',True))
@@ -157,6 +172,7 @@ def main():
         report['results'].append(row)
     if observations:
         observations.verify()
+        contexts.verify(args.context)
     report['all_admitted'] = all(row['admitted'] for row in report['results'])
     text = json.dumps(report,indent=2,allow_nan=False)
     (out/'modes.json').write_text(text+'\n')

@@ -2,6 +2,7 @@
 """Preflight an authored scene or render an ordered range with the native local CLI."""
 from spectral_scene_inputs import PINNED_RGB, Observations, check_rgb, check_camera, project, read_strict
 import argparse
+import pinned_render_context as contexts
 import hashlib
 import json
 from pathlib import Path
@@ -55,6 +56,7 @@ def main():
     parser.add_argument('--replace-native-lights', action='store_true')
     parser.add_argument('--profile', type=Path, help='explicit surface_path_v1 profile JSON')
     parser.add_argument('--frames-pin', help='SHA-256 of frames.json in the input directory')
+    contexts.arguments(parser)
     args = parser.parse_args()
     if args.frames_pin is not None and not args.frames_pin:
         parser.error('an independent frames.json digest is required')
@@ -73,8 +75,6 @@ def main():
                                  studio_pixel_budget=(1, 8294400)).items():
         if key in studio_options and not low <= studio_options[key] <= high:
             parser.error(f'{key} must be in [{low}, {high}]')
-    if args.frames_pin == '':
-        parser.error('supply the independent frame report digest')
     if args.frames_pin and args.render and not (studio or args.mode in PINNED_RGB or args.derive_glass):
         parser.error('pinned renders support direct_light, disney_v2, glass_studio or disney_v3_spectral with --derive-glass')
     if (args.profile or args.rgb_anchors or args.replace_native_lights) and not args.derive_glass:
@@ -99,6 +99,7 @@ def main():
     profile = args.profile.read_text() if args.profile else None
     if profile is not None and not isinstance(read_strict(profile), dict):
         parser.error('--profile must contain an object')
+    context = contexts.select(args)
     out.mkdir(parents=True)
     spectral = args.mode == 'disney_v3_spectral'
     # Only an unpinned RGB scene owns a persistent frame loop. Each
@@ -113,6 +114,8 @@ def main():
                   workers=args.workers, size=args.size, derive_glass=args.derive_glass,
                   rgb_anchors=args.rgb_anchors, replace_native_lights=args.replace_native_lights,
                   profile_sha256=hashlib.sha256(profile.encode()).hexdigest() if profile else None)
+    if context:
+        report['render_context'] = context
     if args.render and not observations:
         report['mesh_sha256'] = mesh_pins(scene)
     (out/'inputs.json').write_text(json.dumps(report, indent=2))
@@ -183,13 +186,34 @@ def main():
                     raise SystemExit('request changed after admission')
                 before = time.monotonic()
                 log_path = out/f'{op}_{start}.log'
-                with log_path.open('x') as log:
+                with contexts.launch(context) as launch, log_path.open('x') as log:
                     result = subprocess.run([cli, '--request', request, '--'+op,
                                              '--summary', summary, '--summary-file-only'],
-                                            stdout=log, stderr=subprocess.STDOUT)
+                                            stdout=subprocess.PIPE if context else log,
+                                            stderr=subprocess.STDOUT, **launch)
+                    if context:
+                        # Native startup logs may contain local settings. Keep only
+                        # selection evidence and the separate native summary.
+                        messages = result.stdout.splitlines()
+                        for kind in ('scene','animation'):
+                            line = f'INFO: Loaded {kind} config from: config/{kind}_config.json'
+                            if not result.returncode and messages.count(line.encode()) != 1:
+                                raise SystemExit(f'unconfirmed pinned {kind} settings')
+                            if line.encode() in messages:
+                                print(line, file=log)
+                        if b'AddressSanitizer' in result.stdout or b'runtime error:' in result.stdout:
+                            raise SystemExit('native sanitizer diagnostic in pinned render')
+                        print('native exit', result.returncode, file=log)
+                        # Request parser failures precede LoadAllSettings.
+                        if result.returncode == 2:
+                            for message in messages:
+                                if message.startswith(b'ray_tracing_render_headless: '):
+                                    print(message.decode(errors='replace'), file=log)
                 event = dict(operation=op, start=start, count=count, exit=result.returncode,
                              request_sha256=admitted[start],
                              seconds=time.monotonic()-before, log=log_path.name)
+                if context:
+                    event['context_sha256'] = context['digest']
                 if summary.is_file():
                     event['summary'] = summary.name
                     event['summary_sha256'] = digest(summary)
@@ -247,6 +271,9 @@ def main():
             raise SystemExit('renderer or input report changed during render')
         completion = dict(schema='optic_render_range_v1', range_id=batch,
                           inputs_sha256=inputs_hash, events_sha256=digest(out/'events.jsonl'))
+        if context:
+            contexts.verify(context)
+            completion.update(schema='optic_render_range_v2', context_sha256=context['digest'])
         with (out/'range.json').open('x') as marker:
             marker.write(json.dumps(completion, indent=2)+'\n')
         print(json.dumps(dict(range_sha256=digest(out/'range.json'))), flush=True)

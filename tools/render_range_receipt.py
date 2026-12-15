@@ -1,6 +1,7 @@
 """Validate one completed local still range without synthesizing motion receipts."""
 from fractions import Fraction
 import hashlib
+import pinned_render_context as contexts
 from pathlib import Path
 import struct
 
@@ -31,9 +32,16 @@ def validated_range(root, rate, pin=None):
 
     text, seal = checked('range.json',unpinned if pin is None else pin)
     marker = read_strict(text)
-    require(marker['schema']=='optic_render_range_v1','expected a completed native still range')
+    require(marker['schema'] in ('optic_render_range_v1','optic_render_range_v2'),'expected a completed native still range')
     inputs = read_strict(checked('inputs.json',marker['inputs_sha256'])[0])
     require(inputs['range_id']==marker['range_id'],'mixed range IDs')
+    context = inputs.get('render_context')
+    if marker['schema'] == 'optic_render_range_v2':
+        require(inputs['frames_pin'] and context and marker['context_sha256'] == context['digest'],
+                'missing or changed pinned render context')
+        contexts.verify(context)
+    else:
+        require('render_context' not in inputs and 'context_sha256' not in marker, 'mixed legacy context')
     events = iter(checked('events.jsonl',marker['events_sha256'])[0].splitlines())
 
     def take():
@@ -102,6 +110,8 @@ def validated_range(root, rate, pin=None):
                                      inspection=settings, origin=origin, bindings=meta.get('bindings'))
             record = groups[index]
             event = take()
+            require(event.get('context_sha256') == (context['digest'] if context else None),
+                    f'mixed render context at {op} {index}')
             name = f'{op}_{index}.json'
             require(event['operation']==op and event['start']==index and event['count']==group
                     and event['exit']==0 and event['summary']==name
