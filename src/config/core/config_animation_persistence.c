@@ -26,7 +26,7 @@ static double ClampDoubleValue(double value, double minValue, double maxValue) {
     return value;
 }
 
-static FILE* OpenAnimationConfigRead(const char** loaded_path) {
+static FILE* OpenAnimationConfigRead(void) {
     char stable_input_root[PATH_MAX];
     char stable_output_root[PATH_MAX];
     char stable_runtime_file[PATH_MAX];
@@ -52,7 +52,13 @@ static FILE* OpenAnimationConfigRead(const char** loaded_path) {
     }
 
     candidates[candidate_count++] = ANIMATION_CONFIG_LEGACY_FILE;
-    return config_io_open_read_first(candidates, candidate_count, loaded_path);
+    /* The selected path can borrow one of the local buffers above. */
+    const char* loaded_path = NULL;
+    FILE* file = config_io_open_read_first(candidates, candidate_count, &loaded_path);
+    if (loaded_path) {
+        printf("INFO: Loaded animation config from: %s\n", loaded_path);
+    }
+    return file;
 }
 
 static double animation_config_legacy_environment_radiance_to_byte_floor(double radiance) {
@@ -469,8 +475,7 @@ bool SaveAnimationConfigChecked(void) {
 void SaveAnimationConfig(void) { (void)SaveAnimationConfigChecked(); }
 
 void LoadAnimationConfig(void) {
-    const char* loaded_path = NULL;
-    FILE* file = OpenAnimationConfigRead(&loaded_path);
+    FILE* file = OpenAnimationConfigRead();
     if (!file) {
         animSettings.startFrameIndex = 0;
         animSettings.resumeFromExistingFrames = false;
@@ -479,9 +484,6 @@ void LoadAnimationConfig(void) {
                ANIMATION_CONFIG_DEFAULT_FILE,
                ANIMATION_CONFIG_LEGACY_FILE);
         return;
-    }
-    if (loaded_path) {
-        printf("INFO: Loaded animation config from: %s\n", loaded_path);
     }
 
     struct json_object* config = config_io_parse_json_file(file, "animation config", true);

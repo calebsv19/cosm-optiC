@@ -187,7 +187,7 @@ static void LoadMaterialPresets(void) {
     (void)LoadMaterialsFromDirIfPresent(MATERIALS_LEGACY_DIR);
 }
 
-static FILE* OpenSceneConfigRead(const char** loaded_path) {
+static FILE* OpenSceneConfigRead(void) {
     char stable_input_root[PATH_MAX];
     char stable_output_root[PATH_MAX];
     char stable_runtime_file[PATH_MAX];
@@ -213,7 +213,13 @@ static FILE* OpenSceneConfigRead(const char** loaded_path) {
     }
 
     candidates[candidate_count++] = SCENE_CONFIG_LEGACY_FILE;
-    return config_io_open_read_first(candidates, candidate_count, loaded_path);
+    /* The selected path can borrow one of the local buffers above. */
+    const char* loaded_path = NULL;
+    FILE* file = config_io_open_read_first(candidates, candidate_count, &loaded_path);
+    if (loaded_path) {
+        printf("INFO: Loaded scene config from: %s\n", loaded_path);
+    }
+    return file;
 }
 
 void LoadAllSettings(void) {
@@ -851,8 +857,7 @@ void LoadSceneObjects(struct json_object* config) {
 
 
 void LoadSceneConfig(void) {
-    const char *loaded_path = NULL;
-    FILE *file = OpenSceneConfigRead(&loaded_path);
+    FILE *file = OpenSceneConfigRead();
     if (!file) {
         printf("INFO: Scene config file not found (tried %s, %s, %s); using defaults/runtime overrides.\n",
                SCENE_CONFIG_RUNTIME_FILE,
@@ -861,10 +866,7 @@ void LoadSceneConfig(void) {
         config_scene_ensure_camera_path_default(&sceneSettings);
         return;
     }
-    if (loaded_path) {
-        printf("INFO: Loaded scene config from: %s\n", loaded_path);
-    }
-     
+
     struct json_object *config = config_io_parse_json_file(file, "scene config", false);
     if (!config) {
         config_scene_ensure_camera_path_default(&sceneSettings);
