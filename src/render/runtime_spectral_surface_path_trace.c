@@ -526,6 +526,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
                 } else {
                     weight=event==0 || delta_tail ? 1 : mis_weight(previous_pdf,pdf);
                     value=beta*weight*(context->area_spectrum ? RuntimeSpectral_Value(context->area_spectrum,nm,measure) : 1);
+                    if (p->disk_count) value*=spectral_studio_gain(p,ray.direction);
                     spectral_nonscattered_add(&signal,value,previous_depth,volume_events,after_diffuse,gr,gt);
                     if(last_nondelta_volume && !delta_tail)
                         spectral_volume_diagnostic(p,stats,ray.origin,volume_events,false,3,value);

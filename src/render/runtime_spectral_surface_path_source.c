@@ -185,9 +185,20 @@ double spectral_path_source_intersection(const RuntimeSpectralSurfacePath *conte
     return t;
 }
 
+/* Overlap is additive. Both camera hits and next-event estimation query
+ * this same angular field. The summed density is gain / integrated gain. */
+double spectral_studio_gain(const RuntimeSpectralSurfacePathConfig *p, Vec3 direction) {
+    double gain=0;
+    for (int i=0;i<p->disk_count;++i)
+        if (p->disks[i].cosine<=-1 || vec3_dot(direction,p->disks[i].axis)>=p->disks[i].cosine)
+            gain+=p->disks[i].gain;
+    return gain;
+}
+
 double spectral_path_source_pdf(const RuntimeSpectralSurfacePath *context, Ray3D ray, double distance) {
     const RuntimeSpectralSurfacePathConfig *p = &context->profile->surface_path;
     if (p->native_sources) return 0;
+    if (p->disk_count) return spectral_studio_gain(p,ray.direction)/p->disk_mass;
     if (p->sky) {
         double limit = cos(p->sky_angle * M_PI / 180);
         return vec3_dot(ray.direction, p->sky_axis) >= limit ? 1 / (2 * M_PI * (1 - limit)) : 0;
@@ -236,7 +247,19 @@ SourceSample spectral_path_sample_source(const RuntimeSpectralSurfacePath *conte
     if (context->emitting_plane_count && spectral_path_random(rng) >= .5)
         return sample_thermal(context, 0, at, nm, rng);
     double u = spectral_path_random(rng), v = spectral_path_random(rng);
-    if (p->sky) {
+    if (p->disk_count) {
+        /* Invert the mixture CDF and reuse its conditional residual for
+         * uniform solid-angle sampling, preserving the two-draw schedule. */
+        double mass=u*p->disk_mass;
+        int i=0;
+        while (i+1<p->disk_count && mass>=p->disks[i].mass)
+            mass-=p->disks[i++].mass;
+        double local=fmin(1,mass/p->disks[i].mass);
+        s.direction=spectral_path_direction(p->disks[i].axis,
+            1-local*(1-p->disks[i].cosine),2*M_PI*v);
+        s.distance=INFINITY;
+        s.weight=spectral_studio_gain(p,s.direction);
+    } else if (p->sky) {
         double cosine = 1 - u * (1 - cos(p->sky_angle * M_PI / 180));
         s.direction = spectral_path_direction(p->sky_axis, cosine, 2 * M_PI * v);
         s.distance = INFINITY;

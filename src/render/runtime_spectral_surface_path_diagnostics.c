@@ -447,7 +447,12 @@ json_object *RuntimeSpectralSurfacePath_JSON(const RuntimeSpectralPencil *p,cons
               readout->surface_path.authored_dielectrics[i].f0);
     }
     S(o,"material_representation",authored?"authored_graph_dielectric_f0":dielectric_f0?"native_graph_with_explicit_dielectric_f0":c->native_materials?"native_rgb_basis_approximation":"explicit_spectral_reflectance");
-    S(o,"environment_policy",c->sky?"explicit_spectral_sky_cap":"no_implicit_environment_illumination");
+    if (c->disk_count) {
+        I(o,"studio_disk_count",c->disk_count);
+        N(o,"studio_integrated_gain_sr",c->disk_mass);
+        S(o,"studio_sampling","gain times solid angle; additive overlap; full mixture PDF");
+    }
+    S(o,"environment_policy",c->disk_count?"studio_disks_v1":c->sky?"explicit_spectral_sky_cap":"no_implicit_environment_illumination");
     S(o,"medium",c->thermal_volume.id[0]?"cell_centered_thermal_grid":
       c->medium?"homogeneous_HG_box":"vacuum");
     S(o,"component_partition",glass?(c->medium?

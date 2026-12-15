@@ -240,6 +240,27 @@ def sky_response_checks():
     (ROOT/'sky-response.json').write_text(json.dumps(results,indent=2))
     print('PASS broadband sky x selective material spectral response',flush=True)
 
+def studio_disk_checks():
+    q,sc=setup()
+    sc['objects']=sc['objects'][:1]
+    p=q['spectral']['surface_path_v1']
+    p['materials']=p['materials'][:1]
+    # Two coaxial disks. Lambertian radiance is rho * sum(gain * sin^2(radius)).
+    p['light']=dict(type='studio_disks_v1',spectrum={'lines':[[530,1]]},disks=[
+        dict(axis=[1,0,0],half_angle_deg=30,gain=2),
+        dict(axis=[1,0,0],half_angle_deg=60,gain=.5)])
+    for depth in (1,2):
+        p['max_depth']=depth
+        result=render('studio-mis-'+str(depth),q,sc,mesh=False)
+        report=result['spectral_transport']
+        assert report['studio_disk_count']==2 and report['termination']['all_started_paths_classified']
+        assert abs(probe(result)['total_xyz'][1]/cie(530)[1]-.8*(2*.25+.5*.75))<.02
+    # Both disks are visible to the camera. Their integrated radiances add.
+    q['inspection']['camera_look_at']=v(1,0,0)
+    result=render('studio-camera',q,sc,mesh=False)
+    assert abs(probe(result)['total_xyz'][1]/cie(530)[1]-2.5)<1e-7
+    print('PASS overlapping studio disks, direct camera radiance and Lambertian integral')
+
 def opaque_dielectric_checks():
     q, scene = setup()
     path = q['spectral']['surface_path_v1']
@@ -385,5 +406,5 @@ if __name__=='__main__':
     with tempfile.TemporaryDirectory(prefix='optic-surface-path-') as scratch:
         ROOT=(args.output or Path(scratch)).resolve();ROOT.mkdir(parents=True,exist_ok=True)
         CLI=args.cli.resolve();bench.ROOT=ROOT;bench.CLI=CLI
-        grid_checks();band_checks();reference_checks();transport_checks();angular_checks();sky_response_checks();defaults_checks();opaque_dielectric_checks()
+        studio_disk_checks();grid_checks();band_checks();reference_checks();transport_checks();angular_checks();sky_response_checks();defaults_checks();opaque_dielectric_checks()
     print('PASS native spectral surface path qualification')

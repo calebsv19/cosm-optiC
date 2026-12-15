@@ -123,7 +123,7 @@ static bool surface_caustics_parse(json_object *q, RuntimeSpectralPencil *out) {
     json_object *options = NULL;
     bool has_options = json_object_object_get_ex(q, "caustics", &options);
     if (!out->glass_id[0]) return !has_options;
-    if (p->sky) return false;
+    if (p->sky && !p->disk_count) return false;
     /* Mixed emitters use path continuation for dielectric paths. The photon
      * map owns paths from a single explicitly configured area light. */
     bool mixed=p->native_sources || json_object_object_get_ex(q,"surface_emission_v1",NULL);
@@ -252,6 +252,27 @@ static bool surface_path_parse(json_object *s, const char *dir, int width, int h
         p->axis_v = vec3_normalize(p->axis_v);
         if (fabs(vec3_dot(p->axis_u, p->axis_v)) > 1e-8) return false;
         p->normal = vec3_cross(p->axis_u, p->axis_v);
+    } else if (!strcmp(kind, "studio_disks_v1")) {
+        json_object *disks=json_object_object_get(light,"disks");
+        if (!ONLY(light,"type","disks","spectrum") || !json_object_is_type(disks,json_type_array) ||
+            !json_object_array_length(disks) || json_object_array_length(disks)>8) return false;
+        p->sky=true;
+        p->disk_count=(int)json_object_array_length(disks);
+        for (int i=0;i<p->disk_count;++i) {
+            json_object *disk=json_object_array_get_idx(disks,i);
+            Vec3 axis;
+            double angle,gain;
+            if (!ONLY(disk,"axis","half_angle_deg","gain") ||
+                !vector(json_object_object_get(disk,"axis"),&axis) ||
+                !(vec3_length(axis)>1e-9) || !isfinite(vec3_length(axis)) ||
+                !number(json_object_object_get(disk,"half_angle_deg"),1,180,&angle) ||
+                !number(json_object_object_get(disk,"gain"),1e-6,10000,&gain)) return false;
+            p->disks[i].axis=vec3_normalize(axis);
+            p->disks[i].cosine=cos(angle*M_PI/180);
+            p->disks[i].gain=gain;
+            p->disks[i].mass=gain*2*M_PI*(1-p->disks[i].cosine);
+            p->disk_mass+=p->disks[i].mass;
+        }
     } else if (!strcmp(kind, "sky_cap")) {
         if (!ONLY(light, "type", "axis", "half_angle_deg", "spectrum") ||
             !vector(json_object_object_get(light, "axis"), &p->sky_axis) ||

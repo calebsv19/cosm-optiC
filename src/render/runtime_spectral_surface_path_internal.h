@@ -162,6 +162,7 @@ Vec3 spectral_volume_sample_direction(double,Vec3,const SpectralVolumeProposal *
 SourceSample spectral_volume_sample_light(const RuntimeSpectralSurfacePath *,Vec3,const SpectralVolumeProposal *,PathRandom *);
 Vec3 spectral_path_direction(Vec3, double, double);
 double spectral_path_source_intersection(const RuntimeSpectralSurfacePath *, Ray3D);
+double spectral_studio_gain(const RuntimeSpectralSurfacePathConfig *, Vec3);
 double spectral_path_source_pdf(const RuntimeSpectralSurfacePath *, Ray3D, double);
 SourceSample spectral_path_sample_source(const RuntimeSpectralSurfacePath *, Vec3, double, PathRandom *);
 bool spectral_path_material(const RuntimeSpectralSurfacePath *, HitInfo3D *, double, PathMaterial *, SpectralPrimary *);

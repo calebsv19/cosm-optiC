@@ -229,6 +229,10 @@ typedef struct {
     int samples, max_depth, seed, material_count, probe_count, output_component;
     Vec3 origin, axis_u, axis_v, normal, sky_axis;
     double width, height, sky_angle;
+    /* Distant uniform disks share the source spectrum. Mass is gain times steradians. */
+    int disk_count;
+    double disk_mass;
+    struct { Vec3 axis; double cosine, gain, mass; } disks[8];
     int line_count, knot_count;
     RuntimeSpectralLine lines[16];
     RuntimeSpectralKnot knots[32];

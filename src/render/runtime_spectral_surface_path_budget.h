@@ -7,6 +7,11 @@
  * Validate after all sources and medium settings have been resolved. */
 static inline bool spectral_glass_budget_valid(const RuntimeSpectralPencil *profile) {
     const RuntimeSpectralSurfacePathConfig *p = &profile->surface_path;
+    if (p->disk_count && (p->disk_count<1 || p->disk_count>8 || !(p->disk_mass>0) ||
+        !p->sky || p->native_sources || p->medium || p->thermal_plane_count ||
+        p->thermal_volume.id[0] || p->ember.id[0] || p->caustic_passes || p->caustic_guided ||
+        p->area_continuation || p->glass_split_first || p->glass_split_camera_exit ||
+        p->glass_split_bounded)) return false;
     if (profile->glass_count < 0 || profile->glass_count > SPECTRAL_PATH_MATERIALS) return false;
     /* Split branches carry a single interior bit. Keep those estimators and
      * the photon map on their original scalar single-body contract. */

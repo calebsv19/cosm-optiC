@@ -124,6 +124,22 @@ def qualify(root, cli, *, package_config=None):
         pair(document, settings, offset=.30)
         document['objects'][-1]['transform']['position']['y'] = .25
     assert run('diagonal',diagonal)['smooth_glass']['camera_transmissions'] > 0
+    def studio(document, settings, *, gain=1, count=1, angle=180):
+        pair(document, settings)
+        disk=dict(axis=[0,0,1],half_angle_deg=angle,gain=gain)
+        settings['light']=dict(type='studio_disks_v1',disks=[disk]*count,
+                               spectrum={'lines':[[450,1],[550,1],[650,1]]})
+    sky=run('studio',studio)
+    twice=run('studio_double',lambda d,p:studio(d,p,gain=2))
+    assert sky['environment_policy']=='studio_disks_v1'
+    assert math.isclose(sky['studio_integrated_gain_sr'],4*math.pi)
+    assert sky['smooth_glass']['camera_transmissions']>0
+    values=sky['nonscattered_indirect']['film_xyz']
+    assert values['glass_reflection_only'][1]>0 and values['glass_transmission_only'][1]>0
+    for key in ('direct','surface_indirect','total'):
+        assert math.isclose(twice['film_components_xyz'][key][1],2*sky['film_components_xyz'][key][1])
+    for k,options in enumerate([dict(gain=0),dict(count=9),dict(count=0),dict(angle=181)]):
+        run('invalid_studio_'+str(k),lambda d,p:studio(d,p,**options),valid=False)
     print('PASS separate closed glasses, order, extinction and conservative refusals')
     disabled = run('export_disabled', lambda _,p:p.update(linear_components=False))
     assert (root/'default/frames/frame_0000.bmp').read_bytes() == (root/'export_disabled/frames/frame_0000.bmp').read_bytes()
