@@ -4,6 +4,7 @@ from spectral_scene_inputs import PINNED_RGB, Observations, check_rgb, check_cam
 import argparse
 from authored_poses import AuthoredPoses
 import pinned_render_context as contexts
+import pinned_exact_reuse as holds
 from pinned_glass_delivery import check_source
 from pinned_surface_history import confirm_scores, score_passes
 import hashlib
@@ -50,7 +51,7 @@ def projection_arguments(parser):
     parser.add_argument('--profile', type=Path, help='explicit surface_path_v1 profile JSON')
 
 
-def main(argv=None, *, native_check=None, projection=None):
+def main(argv=None, *, native_check=None, projection=None, reuse=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('scene', type=Path, nargs='?')
     parser.add_argument('--pose', nargs=2, action='append', type=Path, metavar=('SCENE','CAMERA'),
@@ -154,6 +155,9 @@ def main(argv=None, *, native_check=None, projection=None):
         report['authored_poses'] = observations.rows
     if context:
         report['render_context'] = context
+    if reuse is not None:
+        report['reuse_exact'] = True
+        holds.scope(report)
     if args.render and not observations:
         report['mesh_sha256'] = mesh_pins(scene)
     (out/'inputs.json').write_text(json.dumps(report, indent=2))
@@ -230,6 +234,17 @@ def main(argv=None, *, native_check=None, projection=None):
                     admitted[start] = digest(request)
                 if digest(request) != admitted[start]:
                     raise SystemExit('request changed after admission')
+                if reuse is not None and digest(cli)!=report['cli_sha256']:
+                    raise SystemExit('renderer changed during exact reuse range')
+                if reuse is not None and op=='render' and start in reuse.references:
+                    contexts.verify(context)
+                    event = reuse.copy(out,start,admitted[start],context,digest)
+                    print(json.dumps(event),file=events,flush=True)
+                    print(json.dumps(event),flush=True)
+                    frame = holds.bmp(out,start)
+                    print(json.dumps(dict(frame=start,path=str(frame.relative_to(out)),
+                                          sha256=event['source_image_sha256'])),file=events,flush=True)
+                    continue
                 before = time.monotonic()
                 log_path = out/f'{op}_{start}.log'
                 with contexts.launch(context) as launch, log_path.open('x') as log:
@@ -282,6 +297,8 @@ def main(argv=None, *, native_check=None, projection=None):
                                 raise SystemExit(f'wrong native receipt at {start}')
                             if native_check is not None:
                                 native_check(receipt, op, start, read_strict(request.read_bytes()))
+                    if reuse is not None and not result.returncode and op=='preflight':
+                        reuse.preflight(start,report,payload,document,origin,receipt,event)
                 if result.returncode and not event.get('diagnostics'):
                     with log_path.open('rb') as log:
                         log.seek(max(0, log_path.stat().st_size-1024))
@@ -295,8 +312,12 @@ def main(argv=None, *, native_check=None, projection=None):
                 if op == 'render':
                     for index in range(start, start+count):
                         frame = target/'frames'/f'frame_{0 if observations else index:04}.bmp'
+                        sha = digest(frame)
+                        if reuse is not None:
+                            holds.independent(frame)
+                            reuse.rendered(index,receipt,event['summary_sha256'],sha)
                         print(json.dumps(dict(frame=index, path=str(frame.relative_to(out)),
-                                              sha256=digest(frame))), file=events, flush=True)
+                                              sha256=sha)), file=events, flush=True)
 
     if args.render:
         if observations:
@@ -309,7 +330,8 @@ def main(argv=None, *, native_check=None, projection=None):
                           inputs_sha256=inputs_hash, events_sha256=digest(out/'events.jsonl'))
         if context:
             contexts.verify(context)
-            completion.update(schema='optic_render_range_v2', context_sha256=context['digest'])
+            completion.update(schema=holds.SCHEMA if reuse is not None else 'optic_render_range_v2',
+                              context_sha256=context['digest'])
         with (out/'range.json').open('x') as marker:
             marker.write(json.dumps(completion, indent=2)+'\n')
         pin = digest(out/'range.json')

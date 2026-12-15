@@ -9,6 +9,7 @@ import subprocess
 
 import pinned_render_context as contexts
 from pinned_surface_history import identity
+from pinned_exact_reuse import ExactReuse
 from pinned_placement_material import COUPLED, WITH_PLAIN
 from pinned_graph_history import baked_history_identity
 from pinned_material_shots import ratio, verify_presentation
@@ -39,6 +40,8 @@ def arguments():
     parser.add_argument('--rate', help='playback fps, required only without presentation.rate')
     parser.add_argument('--macro-parent', nargs=2, metavar=('DIRECTORY','PIN'))
     parser.add_argument('--render', action='store_true', help='render all addresses and verify lossless movie.mov')
+    parser.add_argument('--reuse-exact', action='store_true',
+                        help='preflight every indexed Disney V2 address, copy exact holds within this run (v3)')
     parser.add_argument('--mp4', action='store_true', help='also preflight or deliver H.264 movie.mp4')
     contexts.arguments(parser)
     args = parser.parse_args()
@@ -157,6 +160,10 @@ def main():
     if 'receipt_sha256' in pins:
         check_bake(base,obs,plan)
     plan_projection(args,plan,options,obs,out)
+    reuse = ExactReuse() if args.reuse_exact else None
+    if reuse is not None:
+        require(not args.mode and plan['mode']=='disney_v2','exact reuse requires source Disney V2')
+        plan['reuse_exact'] = True
     context = contexts.select(args)
     cli = args.cli.resolve(strict=True)
     encoders = [('png','.mov','rgb24')]
@@ -216,7 +223,7 @@ def main():
     fresh()
     with (out/'native.log').open('x') as log, redirect_stdout(log):
         try:
-            pin = run_range(command,native_check=confirm,projection=plan.get('projection'))
+            pin = run_range(command,native_check=confirm,projection=plan.get('projection'),reuse=reuse)
         except SystemExit as exc:
             log.flush()
             lines = (out/'native.log').read_text().splitlines()
@@ -227,6 +234,9 @@ def main():
     require(inputs['cli_sha256']==plan['cli_sha256'] and inputs['render_context']==context and routes,
             'native context or binary changed')
     result = dict(plan,trace_routes=sorted(routes),preflight=True,movies={})
+    if reuse is not None:
+        result['launches'] = dict(preflights=len(reuse.states),distinct=len(reuse.first),
+                                  renders=len(reuse.traced),copies=len(reuse.references) if args.render else 0)
     if args.mode:
         result['native_projection'] = proofs
         if args.derive_glass:

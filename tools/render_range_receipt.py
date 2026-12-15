@@ -2,10 +2,11 @@
 from fractions import Fraction
 import hashlib
 import pinned_render_context as contexts
+import pinned_exact_reuse as holds
 from pathlib import Path
 import struct
 
-from pinned_surface_history import confirm_scores, score_passes
+from pinned_surface_history import confirm_scores, score_passes, identity
 from pinned_glass_delivery import check_request, confirm_projection
 from authored_poses import AuthoredPoses
 from render_scene_frames import digest, mesh_pins
@@ -35,7 +36,7 @@ def validated_range(root, rate, pin=None):
 
     text, seal = checked('range.json',unpinned if pin is None else pin)
     marker = read_strict(text)
-    require(marker['schema'] in ('optic_render_range_v1','optic_render_range_v2'),'expected a completed native still range')
+    require(marker['schema'] in ('optic_render_range_v1','optic_render_range_v2',holds.SCHEMA),'expected a completed native still range')
     inputs = read_strict(checked('inputs.json',marker['inputs_sha256'])[0])
     require(inputs['range_id']==marker['range_id'],'mixed range IDs')
     context = inputs.get('render_context')
@@ -45,7 +46,12 @@ def validated_range(root, rate, pin=None):
     if 'authored_poses' in inputs:
         require(pairs and inputs['frames_pin'] is None and marker['schema']=='optic_render_range_v2',
                 'mixed or missing authored poses')
-    if marker['schema'] == 'optic_render_range_v2':
+    reuse = holds.ExactReuse() if marker['schema']==holds.SCHEMA else None
+    if reuse is not None:
+        holds.scope(inputs)
+    else:
+        require('reuse_exact' not in inputs,'exact reuse needs a v3 marker')
+    if marker['schema'] in ('optic_render_range_v2',holds.SCHEMA):
         require((inputs['frames_pin'] or pairs) and context and marker['context_sha256'] == context['digest'],
                 'missing or changed pinned render context')
         contexts.verify(context)
@@ -133,6 +139,9 @@ def validated_range(root, rate, pin=None):
                             and film == dict(integrator_3d=mode, start_frame=0, frame_count=1, width=size[0],
                                              height=size[1], normalized_t=0, temporal_frames=1, denoise_enabled=False),
                             f'wrong RGB pose settings {index}')
+                if reuse is not None:
+                    require(identity(meta)==identity(dict(start=index,origin=origin,lighting='native'))
+                            and identity(settings)==identity(camera), f'changed exact reuse provenance at {index}')
                 controls = ({k:v for k,v in settings.items() if not (observations and k.startswith('camera_'))},
                             {k:v for k,v in film.items() if k!='start_frame'}, q.get('resources'))
                 require(common is None or common==controls, f'mixed range controls {index}')
@@ -145,6 +154,17 @@ def validated_range(root, rate, pin=None):
             event = take()
             require(event.get('context_sha256') == (context['digest'] if context else None),
                     f'mixed render context at {op} {index}')
+            if rendering and reuse is not None and index in reuse.references:
+                ref = reuse.verify_copy(root,index,event,record['request_sha256'],context)
+                record['reuse'] = ref
+                row = take()
+                path = holds.bmp(root,index)
+                expected = dict(frame=index,path=str(path.relative_to(root)),sha256=ref['source_image_sha256'])
+                require(identity(row)==identity(expected), f'wrong reused BMP address or hash at {index}')
+                holds.independent(path)
+                image_bytes(path,row,size)
+                frames.append(dict(**row,request_index=index,pts=str(Fraction(index-start,1)/rate)))
+                continue
             name = f'{op}_{index}.json'
             require(event['operation']==op and event['start']==index and event['count']==group
                     and event['exit']==0 and event['summary']==name
@@ -192,6 +212,8 @@ def validated_range(root, rate, pin=None):
                     check_rgb(summary, mode, record['inspection'], rendering, record['origin']['resources'])
                     record[op+'_diagnostics'] = summary['diagnostics']
             if not rendering:
+                if reuse is not None:
+                    reuse.preflight(index,inputs,q,doc,origin,summary,event)
                 record['first_camera'] = summary['evaluated_camera']
                 continue
             record['last_camera'] = summary['evaluated_camera']
@@ -201,10 +223,15 @@ def validated_range(root, rate, pin=None):
                 row = take()
                 relative = f'output_{index}/frames/frame_{0 if observations else address:04}.bmp'
                 path = root/relative
+                if reuse is not None:
+                    require(set(row)=={'frame','path','sha256'}, 'unexpected native BMP metadata')
                 require(type(row['frame']) is int and row['frame']==address and row['path']==relative,
                         f'expected ordered frame {address}')
                 require(path.resolve(strict=True)==path and path.is_file(), f'nonlocal image {relative}')
                 image_bytes(path,row,size)
+                if reuse is not None:
+                    holds.independent(path)
+                    reuse.rendered(index,summary,event['summary_sha256'],row['sha256'])
                 frames.append(dict(**row, request_index=index, pts=str(Fraction(address-start,1)/rate)))
     require(next(events,None) is None,'extra range events')
     require({str(p.relative_to(root)) for p in root.glob('output_*/frames/*.bmp')}=={f['path'] for f in frames},
