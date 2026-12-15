@@ -614,6 +614,13 @@ for either composition profile. The sibling plan must match the profile
 and any plain motion declarations. Direct ranges still require the
 independent frame pin. Camera derivatives retain the entire parent tag.
 
+A compact plan with `mapping.hold` must expand to one identical row per
+output frame. An explicit mapping list is checked in order. The raw
+`plan.json` digest always covers the original bytes. For comparison to
+`graph_keys.json`, the reader sorts a copy of the tracks by draw and
+control and converts numeric control values to floating point, matching
+the producer. Key times remain ordered integer milliseconds.
+
 #### Play a sampled camera over moving, keyed surfaces
 
 For a camera derivative marked `origin.composition_shots`, use its own
