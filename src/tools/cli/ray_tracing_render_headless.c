@@ -70,6 +70,7 @@ static bool studio_preview(RuntimeScene3D *scene,void *data,char *diag,size_t si
         json_object_put(spheres);
     }
     scene->studioGlassPreview=true;
+    scene->studioEnvironment=request->studio_environment;
     scene->studioExposureEV=request->studio_exposure_ev;
     scene->studioCardGain=request->studio_card_gain;
     return true;

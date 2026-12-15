@@ -1,0 +1,13 @@
+{
+  "camera_position": {
+    "x": 0.24,
+    "y": -1.46,
+    "z": 0.73
+  },
+  "camera_look_at": {
+    "x": 0,
+    "y": 0,
+    "z": 0.23
+  },
+  "camera_zoom": 1.55
+}

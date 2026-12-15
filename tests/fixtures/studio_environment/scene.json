@@ -1,0 +1,202 @@
+{
+  "schema_family": "codework_scene",
+  "schema_variant": "scene_runtime_v1",
+  "schema_version": 1,
+  "scene_id": "studio_glass_shapes",
+  "space_mode_default": "3d",
+  "unit_system": "meters",
+  "world_scale": 1,
+  "objects": [
+    {
+      "object_id": "table",
+      "object_type": "plane_primitive",
+      "space_mode_intent": "2d",
+      "dimensional_mode": "plane_locked",
+      "locked_plane": "xy",
+      "transform": {
+        "position": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "scale": {
+          "x": 1,
+          "y": 1,
+          "z": 1
+        }
+      },
+      "primitive": {
+        "kind": "plane_primitive",
+        "width": 3,
+        "height": 3,
+        "frame": {
+          "origin": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+          },
+          "axis_u": {
+            "x": 1,
+            "y": 0,
+            "z": 0
+          },
+          "axis_v": {
+            "x": 0,
+            "y": 1,
+            "z": 0
+          },
+          "normal": {
+            "x": 0,
+            "y": 0,
+            "z": 1
+          }
+        }
+      },
+      "flags": {
+        "visible": true,
+        "locked": false,
+        "selectable": true
+      }
+    },
+    {
+      "object_id": "block",
+      "object_type": "mesh_asset_instance",
+      "space_mode_intent": "3d",
+      "dimensional_mode": "full_3d",
+      "geometry_ref": {
+        "kind": "mesh_asset",
+        "id": "psg10_source_cube",
+        "variant": "runtime_default"
+      },
+      "extensions": {
+        "line_drawing": {
+          "runtime_mesh_path": "../procedural_solid_graphs/source_cube.runtime.json"
+        }
+      },
+      "transform": {
+        "position": {
+          "x": -0.22,
+          "y": 0,
+          "z": 0.176
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0.4
+        },
+        "scale": {
+          "x": 0.28,
+          "y": 0.28,
+          "z": 0.22
+        }
+      },
+      "flags": {
+        "visible": true,
+        "locked": false,
+        "selectable": true
+      }
+    },
+    {
+      "object_id": "drop",
+      "object_type": "mesh_asset_instance",
+      "space_mode_intent": "3d",
+      "dimensional_mode": "full_3d",
+      "geometry_ref": {
+        "kind": "mesh_asset",
+        "id": "asset_sphere_64x32",
+        "variant": "runtime_default"
+      },
+      "extensions": {
+        "line_drawing": {
+          "runtime_mesh_path": "../mesh_asset_runtime_spheres/assets/mesh_assets/asset_sphere_64x32.runtime.json"
+        }
+      },
+      "transform": {
+        "position": {
+          "x": 0.24,
+          "y": 0,
+          "z": 0.28
+        },
+        "rotation": {
+          "x": 0,
+          "y": 0,
+          "z": 0
+        },
+        "scale": {
+          "x": 0.17,
+          "y": 0.17,
+          "z": 0.28
+        }
+      },
+      "flags": {
+        "visible": true,
+        "locked": false,
+        "selectable": true
+      }
+    }
+  ],
+  "lights": [
+    {
+      "light_id": "key",
+      "kind": "sphere",
+      "position": {
+        "x": -0.5,
+        "y": -0.6,
+        "z": 1.4
+      },
+      "radius": 0.12,
+      "intensity": 1.4,
+      "falloff_distance": 6,
+      "color": {
+        "r": 1,
+        "g": 1,
+        "b": 1
+      },
+      "enabled": true,
+      "moving": false
+    }
+  ],
+  "extensions": {
+    "ray_tracing": {
+      "authoring": {
+        "object_materials": [
+          {
+            "object_id": "table",
+            "material_id": 0,
+            "object_color": 8947848,
+            "alpha": 1
+          },
+          {
+            "material_id": 5,
+            "glass_transport_override": true,
+            "glass_ior": 1.5,
+            "glass_thin_walled": false,
+            "glass_transmission": 1,
+            "roughness": 0,
+            "glass_absorption_distance": 0.4,
+            "alpha": 0.2,
+            "object_id": "block",
+            "object_color": 6868223
+          },
+          {
+            "material_id": 5,
+            "glass_transport_override": true,
+            "glass_ior": 1.5,
+            "glass_thin_walled": false,
+            "glass_transmission": 1,
+            "roughness": 0,
+            "glass_absorption_distance": 0.4,
+            "alpha": 0.2,
+            "object_id": "drop",
+            "object_color": 16755302
+          }
+        ]
+      }
+    }
+  }
+}

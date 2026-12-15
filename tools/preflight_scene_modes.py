@@ -14,6 +14,11 @@ def probe(args, mode, folder, projected):
     command = [sys.executable, '-B', Path(__file__).with_name('render_scene_frames.py'),
                args.scene, '--cli', args.cli, '--mode', mode, '--size', *map(str,args.size),
                '--start', str(args.frame), '--out', folder]
+    if mode=='glass_studio':
+        if args.studio_environment:
+            command.extend(['--studio-environment',args.studio_environment])
+        if args.studio_spheres:
+            command.extend(['--studio-spheres',args.studio_spheres])
     if args.frames_pin:
         command.extend(['--frames-pin', args.frames_pin])
     if args.inspection:
@@ -55,6 +60,10 @@ def probe(args, mode, folder, projected):
         row.update(stage='receipt',reason='missing projected spectral transport')
         return row
     if studio:
+        for key,model in [('studio_environment','studio_environment_model'),('studio_spheres','studio_geometry')]:
+            if key in inspection:
+                row[key]=inspection[key]
+                row['approximations'].append(inspection[model])
         row['budget'] = inspection['glass_studio']
         row['approximations'].append(row['budget']['approximation'])
     elif 'spectral_transport' in proof:
@@ -94,6 +103,8 @@ def main():
     parser.add_argument('--frame',type=int,default=0)
     parser.add_argument('--frames-pin')
     parser.add_argument('--inspection',type=Path,help='camera-only inspection JSON')
+    parser.add_argument('--studio-environment',type=Path,help='gradient and card profile for glass_studio only')
+    parser.add_argument('--studio-spheres',type=Path,help='analytic sphere map for glass_studio only')
     parser.add_argument('--modes',nargs='+',default=['direct_light','glass_studio','disney_v2','disney_v3_spectral'])
     parser.add_argument('--derive-glass',action='store_true',help='also test a separate V3 glass projection')
     parser.add_argument('--rgb-anchors',action='store_true')
@@ -116,6 +127,9 @@ def main():
         require(isinstance(camera,dict) and set(camera)<= {'camera_zoom','camera_look_at','camera_position'},
                 'provide only camera_position, camera_look_at and camera_zoom')
     inputs = [source,args.cli] + ([args.inspection] if args.inspection else [])
+    studio_inputs = [f for f in (args.studio_environment,args.studio_spheres) if f]
+    require(not studio_inputs or 'glass_studio' in args.modes,'include glass_studio for studio inputs')
+    inputs.extend(studio_inputs)
     hashes = [digest(f) for f in inputs]
     out.mkdir(parents=True)
     report = dict(scene=str(source), scene_sha256=hashes[0], cli_sha256=hashes[1],

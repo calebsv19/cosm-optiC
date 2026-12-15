@@ -1,0 +1,81 @@
+{
+  "lower": [
+    0.004,
+    0.006,
+    0.012
+  ],
+  "upper": [
+    0.135,
+    0.2,
+    0.275
+  ],
+  "receiver": [
+    0.32,
+    0.435,
+    0.6
+  ],
+  "reflection": 1,
+  "transmission": 0.078,
+  "cards": [
+    {
+      "shape": "rectangle",
+      "azimuth": -150,
+      "elevation": 28,
+      "roll": 34,
+      "width": 13,
+      "height": 99,
+      "feather": 0.46,
+      "color": [
+        0.04,
+        0.73,
+        1
+      ],
+      "intensity": 20
+    },
+    {
+      "shape": "rectangle",
+      "azimuth": 24,
+      "elevation": 16,
+      "roll": -32,
+      "width": 12,
+      "height": 108,
+      "feather": 0.45,
+      "color": [
+        1,
+        0.39,
+        0.06
+      ],
+      "intensity": 24
+    },
+    {
+      "shape": "rectangle",
+      "azimuth": 76,
+      "elevation": 24,
+      "roll": 33,
+      "width": 92,
+      "height": 12,
+      "feather": 0.4,
+      "color": [
+        0.77,
+        0.94,
+        1
+      ],
+      "intensity": 11
+    },
+    {
+      "shape": "ellipse",
+      "azimuth": 106,
+      "elevation": 23,
+      "roll": -14,
+      "width": 123,
+      "height": 97,
+      "feather": 1,
+      "color": [
+        0.22,
+        0.72,
+        1
+      ],
+      "intensity": 2.7
+    }
+  ]
+}

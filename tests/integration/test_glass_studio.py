@@ -65,7 +65,9 @@ def check(root, cli):
                 assert len(j['object_audit'])==39
                 assert all(obj['primary_hit_pixels'] for obj in j['object_audit'][-2:])
             for key,value in (settings or {}).items():
-                if key=='studio_spheres':
+                if key=='studio_environment':
+                    assert j['inspection'][key]==value and j['inspection']['studio_environment_model']
+                elif key=='studio_spheres':
                     assert j['inspection'][key]==value
                     stats=j['scene_acceleration_trace_summary']
                     assert stats['studio_sphere_tests']>=stats['studio_sphere_hits']>0
@@ -91,6 +93,26 @@ def check(root, cli):
                             dict(studio_pixel_budget=2.5),dict(studio_card_gain='1')]):
         run('invalid'+str(i),valid=False,settings=bad)
     run('wrong_mode',valid=False,preset=False,settings=dict(studio_exposure_ev=1))
+    env=json.loads((REPO/'tests/fixtures/studio_environment/cove.json').read_text())
+    def lit(name,profile,**opts):
+        return run(name,settings=dict(studio_environment=profile),**opts)
+    cove=lit('cove',env)
+    assert cove!=image and cove==lit('replay',env)
+    assert cove!=lit('no_reflections',dict(env,reflection=0))
+    assert cove!=lit('no_transmissions',dict(env,transmission=0))
+    assert cove!=lit('black_receiver',dict(env,receiver=[0,0,0]))
+    assert cove!=lit('sky',dict(env,cards=[]))
+    assert cove!=lit('tilt',dict(env,cards=[dict(c,roll=90) for c in env['cards']]))
+    lit('non_studio',env,preset=False,valid=False)
+    for i,bad in enumerate([None,{},dict(env,unknown=True),dict(env,reflection=True),
+                            dict(env,receiver=[0,5,0]),dict(env,upper=[0,1]),
+                            dict(env,transmission=-1),dict(env,cards=env['cards']*3)]):
+        lit('invalid_env'+str(i),bad,valid=False)
+    for i,change in enumerate([dict(shape='disk'),dict(roll=361),dict(width=0),dict(height=161),
+                               dict(intensity=65),dict(feather=0),dict(color=[0,0,'1']),
+                               dict(elevation=-92),dict(extra=1)]):
+        lit('invalid_card'+str(i),dict(env,cards=[dict(env['cards'][0],**change)]),valid=False)
+    print('PASS deterministic studio environment, sky, receiver, both glass paths, tilt and invalid controls')
     sphere=dict(studio_spheres={'amber':1})
     def uniform(doc,rows):
         doc['objects'][1]['transform'].update(scale=v(.18,.18,.18))

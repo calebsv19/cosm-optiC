@@ -276,6 +276,11 @@ void ray_tracing_render_headless_write_summary(
             preflight->stats.denoiseRawPixelCount > 0 ? "true" : "false");
     fprintf(file, "  },\n");
     fprintf(file, "  \"inspection\": {\n");
+    if (request->studio_environment.enabled)
+        fprintf(file,"    \"studio_environment\": %s,\n"
+                     "    \"studio_environment_model\": \"World gradient on camera and glass misses, "
+                     "additive distant cards only on glass misses by last interface, opaque RGB multiplier, "
+                     "no card illumination or shadow sampling\",\n",request->studio_environment_json);
     if (request->studio_spheres_json[0])
         fprintf(file,"    \"studio_spheres\": %s,\n"
                      "    \"studio_geometry\": \"analytic glass spheres about mesh pivots, no face attributes\",\n",

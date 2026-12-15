@@ -90,6 +90,10 @@ def check(root, cli):
         return report['results']
     success=probe('native',['--modes','direct_light','glass_studio'],0)
     assert success[1]['budget']['max_interface_depth']==8 and success[1]['approximations']
+    profile_path=REPO/'tests/fixtures/studio_environment/pearl.json'
+    styled=probe('styled',['--modes','direct_light','glass_studio','--studio-environment',profile_path],0)
+    assert 'studio_environment' not in styled[0] and styled[1]['studio_environment']==json.loads(profile_path.read_text())
+    assert any('gradient' in model for model in styled[1]['approximations'])
     probes=probe('compare',['--modes','invalid_mode','disney_v3_spectral','--derive-glass','--rgb-anchors'],1)
     assert probes[0]['stage']=='native' and not probes[0]['admitted']
     assert probes[-1]['admitted'] and probes[-1]['bindings']==sources and probes[-1]['approximations']

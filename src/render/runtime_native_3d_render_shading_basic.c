@@ -63,6 +63,12 @@ bool runtime_native_3d_render_shade_direct_light(float* radiance_buffer,
                                                                              &stats);
                 continue;
             }
+            if (scene->studioGlassPreview && scene->studioEnvironment.enabled && !primary_trace.primary.hit) {
+                Vec3 sky=RuntimeStudioPreview_Sky(&scene->studioEnvironment,primary_trace.primary.primaryRay.direction);
+                stats.maxRadiance=fmax(stats.maxRadiance,fmax(sky.x,fmax(sky.y,sky.z)));
+                runtime_native_3d_render_write_radiance_rgb(radiance_buffer,idx,sky.x,sky.y,sky.z,0);
+                continue;
+            }
             if (scene->studioGlassPreview && primary_trace.primary.hit) {
                 RuntimeMaterialPayload3D *payload=&primary_trace.payload;
                 if (!primary_trace.payloadResolved &&
@@ -140,6 +146,13 @@ bool runtime_native_3d_render_shade_direct_light(float* radiance_buffer,
                                                                 &result.radianceB,
                                                                 &result.radiance,
                                                                 &result.visible);
+            if (scene->studioGlassPreview && scene->studioEnvironment.enabled) {
+                Vec3 tint=scene->studioEnvironment.receiver;
+                result.radianceR*=tint.x;
+                result.radianceG*=tint.y;
+                result.radianceB*=tint.z;
+                result.radiance=fmax(result.radianceR,fmax(result.radianceG,result.radianceB));
+            }
             if (result.radiance > stats.maxRadiance) {
                 stats.maxRadiance = result.radiance;
             }

@@ -2,6 +2,7 @@
 #define RENDER_RUNTIME_SCENE_3D_H
 
 #include <stdbool.h>
+#include "render/runtime_studio_environment.h"
 #include "core_mesh_asset.h"
 
 #include "config/config_manager.h"
@@ -222,6 +223,7 @@ typedef struct RuntimeScene3D {
     RuntimeVolumeAttachment3D volume;
     RuntimeEnvironment3D environment;
     RuntimeLight3D light;
+    RuntimeStudioEnvironment studioEnvironment;
     double studioExposureEV, studioCardGain;
     bool studioGlassPreview; /* Request-local RGB inspection only. */
     bool hasLight;

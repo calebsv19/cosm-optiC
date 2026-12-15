@@ -1,4 +1,5 @@
 #include "app/agent_render_request_internal.h"
+#include "agent_render_studio_environment.h"
 
 static bool agent_render_request_json_get_double_any(json_object* owner,
                                                      const char* key_a,
@@ -524,6 +525,12 @@ bool ray_tracing_agent_render_request_load_file(const char *request_path,
     if (RayTracingJsonGetObject(root, "inspection", &inspection)) {
         if (RayTracingJsonGetString(inspection, "preset", &value)) {
             request.inspection_preset = agent_render_request_parse_inspection_preset(value);
+        }
+        json_object *environment=NULL;
+        if (json_object_object_get_ex(inspection,"studio_environment",&environment) &&
+            !studio_environment(environment,&request,out_diagnostics,out_diagnostics_size)) {
+            json_object_put(root);
+            return false;
         }
         json_object *spheres=NULL;
         if (json_object_object_get_ex(inspection,"studio_spheres",&spheres)) {

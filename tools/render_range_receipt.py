@@ -114,6 +114,10 @@ def validated_range(root, rate, pin=None):
             if studio:
                 require(record['inspection'].get('studio_spheres')==summary['inspection'].get('studio_spheres'),
                         f'wrong studio geometry at {index}')
+                require(record['inspection'].get('studio_environment')==summary['inspection'].get('studio_environment')
+                        and ('studio_environment' not in record['inspection'] or
+                             summary['inspection'].get('studio_environment_model')),
+                        f'wrong studio environment at {index}')
                 budget = summary['inspection']['glass_studio']
                 for key in ('studio_card_gain','studio_exposure_ev','studio_pixel_budget'):
                     if key in record['inspection']:

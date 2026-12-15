@@ -106,7 +106,33 @@ static double soft_card(double x,double y) {
     return t*t*(3-2*t);
 }
 
-static Vec3 background(const RuntimeScene3D *scene,Vec3 d) {
+Vec3 RuntimeStudioPreview_Sky(const RuntimeStudioEnvironment *env,Vec3 direction) {
+    double t=fmin(1,fmax(0,.5+.5*direction.z));
+    return vec3_add(vec3_scale(env->lower,1-t),vec3_scale(env->upper,t));
+}
+
+static Vec3 authored_background(const RuntimeScene3D *scene,Vec3 d,bool reflected) {
+    const RuntimeStudioEnvironment *env=&scene->studioEnvironment;
+    Vec3 sky=RuntimeStudioPreview_Sky(env,d);
+    double gain=scene->studioCardGain*(reflected?env->reflection:env->transmission);
+    if (gain==0) return sky;
+    for (int i=0;i<env->count;++i) {
+        const RuntimeStudioCard *card=&env->cards[i];
+        double z=vec3_dot(d,card->axis);
+        if (z<=1e-12) continue;
+        double x=fabs(vec3_dot(d,card->horizontal))/z;
+        double y=fabs(vec3_dot(d,card->vertical))/z;
+        if (x>=1 || y>=1) continue;
+        double radius=card->ellipse?sqrt(x*x+y*y):fmax(x,y);
+        if (radius>=1) continue;
+        double t=fmin(1,(1-radius)/card->feather);
+        sky=vec3_add(sky,vec3_scale(card->radiance,gain*t*t*(3-2*t)));
+    }
+    return sky;
+}
+
+static Vec3 background(const RuntimeScene3D *scene,Vec3 d,bool reflected) {
+    if (scene->studioEnvironment.enabled) return authored_background(scene,d,reflected);
     Vec3 c;
     RuntimeEnvironment3D_EvaluateBackgroundRGB(&scene->environment,d,&c.x,&c.y,&c.z);
     double roof=d.z>0 ? soft_card(d.x/(.72*d.z),(d.y/d.z-.42)/.23) : 0;
@@ -130,7 +156,7 @@ static Vec3 follow(Preview *view,const HitInfo3D *hit,Vec3 direction,RuntimeCame
     Ray3D ray=RuntimeRay3D_MakeOffset(hit->position,HitInfo3D_OffsetNormal(hit),direction,1e-7);
     RuntimeLightEmitterTrace3DResult trace={0};
     if (!RuntimeLightEmitter3D_ResolveFirstHit(view->scene,&ray,1e-8,RUNTIME_RAY_3D_UNBOUNDED_SCENE_DISTANCE,&trace))
-        return medium.count==1 ? product(beta,background(view->scene,direction)) : zero;
+        return medium.count==1 ? product(beta,background(view->scene,direction,reflected)) : zero;
     ++view->stats->secondaryHitCount;
     HitInfo3D *next=&trace.geometryHitInfo;
     Vec3 attenuation;
@@ -146,7 +172,9 @@ static Vec3 follow(Preview *view,const HitInfo3D *hit,Vec3 direction,RuntimeCame
     if (!RuntimeDirectLight3D_ShadeHitWithPayload(view->scene,next,&p,view->sampling,&r)) return zero;
     runtime_native_3d_render_apply_ambient_hit_lighting(view->scene,next,&r.radianceR,&r.radianceG,
                                                        &r.radianceB,&r.radiance,&r.visible);
-    return product(beta,vec3(r.radianceR,r.radianceG,r.radianceB));
+    Vec3 receiver=vec3(r.radianceR,r.radianceG,r.radianceB);
+    if (view->scene->studioEnvironment.enabled) receiver=product(receiver,view->scene->studioEnvironment.receiver);
+    return product(beta,receiver);
 }
 
 static Vec3 studio_interface(Preview *view,const HitInfo3D *hit,const RuntimeMaterialPayload3D *p,

@@ -3,6 +3,7 @@
 
 #include <limits.h>
 #include <stdbool.h>
+#include "render/runtime_studio_environment.h"
 #include <stddef.h>
 
 #include "config/config_manager.h"
@@ -75,6 +76,8 @@ typedef struct RayTracingAgentRenderRequest {
     double environment_brightness_override;
     double studio_exposure_ev, studio_card_gain;
     int studio_pixel_budget;
+    RuntimeStudioEnvironment studio_environment;
+    char studio_environment_json[4096];
     char studio_spheres_json[4096];
     bool has_ambient_strength_override;
     double ambient_strength_override;
