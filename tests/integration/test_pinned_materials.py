@@ -109,6 +109,15 @@ def check(tmp, cli):
     run('conflict',order,failure='conflicting preset ID')
     file.unlink()
     run('deleted',order,failure='supply --material-slot')
+    # Reach the actual 16-entry MaterialLibrary boundary without changing it.
+    file.write_bytes(old)
+    full = order[:]
+    for slot in range(8,16):
+        write(folder/'materials'/f'p{slot}.json',dict(material_id=slot,base_color=[.3,.5,.2]))
+        full.extend(['--material-slot',str(slot),f'p{slot}.json'])
+    run('capacity',full,folder=folder)
+    write(folder/'materials/overflow.json',{})
+    run('overflow',full,folder=folder,failure='MAX_MATERIALS')
     print('PASS custom slots, visible colors, creation order, probe, duplicate, missing and stale controls')
 
 
