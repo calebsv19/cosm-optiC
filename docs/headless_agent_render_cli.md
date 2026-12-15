@@ -1358,6 +1358,78 @@ The current D2.18 denoise ablation review set is:
 ray_tracing/docs/render_review_sets/disney_v2_d218_denoise_on_off_visual_proof/
 ```
 
+## Bake sealed placement samples into an editable scene
+
+Use `tools/bake_scene_frames.py` to turn a verified SR13 placement range into
+one ordinary `scene_runtime_v1` file, local runtime meshes and a separate
+`bake.json` receipt. This is sampled motion. It has no live solver and needs
+no original recording to play. Keep the sealed range and independently
+supplied `frames.json` digest for later verification. The command never
+writes to the input range.
+
+Obtain the vertical field of view from `evaluated_camera.fov_y` in a pinned
+native preflight. The source inspection binds eye, aim and zoom but omits
+that default. The following example uses a measured 55° field and a range
+without presentation metadata. Choose a playback rate explicitly for such
+a range. **Omit `--rate` when the report includes a presentation edit.**
+The edit already specifies its cadence, absolute frame origin and shots.
+
+```sh
+python3 -B tools/bake_scene_frames.py bake "$SOURCE" --frames-pin "$PIN" \
+  --fov-y 55 --rate 24 --out product > product-proof.json
+BAKE_PIN=$(python3 -c 'import json;print(json.load(open("product-proof.json"))["bake_pin"])')
+python3 -B tools/bake_scene_frames.py verify "$SOURCE" --frames-pin "$PIN" \
+  --out product --bake-pin "$BAKE_PIN"
+```
+
+Choose a new output directory outside the source with an existing parent.
+Move the whole directory together. The receipt retains body-to-draw IDs
+as strings, source state, camera and request hashes, recording and native
+tick metadata, solver time in seconds, presentation mapping and clip-relative
+PTS. For each frame, `sample_index` selects `source.origin.samples`. That
+entry describes the native tick or the producer's interpolation between
+ticks, including any contact-side choice. The placement clock can differ
+from the native solver rate. The original static shared-object index stays
+in the receipt because its bounds apply only to the first pose.
+
+The bake keys absolute XYZ in metres. It linearly interpolates sampled
+positions and unwrapped camera yaw and pitch. It uses separate native cameras
+for each contiguous shot, constant zoom per shot and a step on each object's
+last key before a cut. Repeated camera poses remain keyed while object time
+can advance. An in-between key sample is an authored interpolation and has
+no guarantee of physical contact accuracy. Scene lights and material rows
+are preserved. The receipt lists displaced request inspection settings in
+`source_inspection_not_applied`. Choose preview lighting separately.
+
+Supported inputs have a placement origin with one metre-scale world-pose
+channel per bound mesh, fixed scale and rotation, stable assets, draw order,
+stock material slots 0–5, lights and a flat scene. Changing meshes, material
+edits, animated rotations, varying zoom within one shot, procedural or
+simulation attachments and unbound custom presets require another path.
+Use pinned rendering for deforming observations. Dense keys must fit the
+native limits of 128 samples per track, 64 tracks and 16 cameras. This
+importer uses three tracks per bound object and per shot.
+
+To compare a movie against the sealed motion, render the complete range
+using [studio motion preview](#studio-lighting-on-an-authored-timeline)
+with `--scene product/scene.json` and `--step 1`. Use the absolute first
+and last frames from `scene_timeline.range`. Save the returned receipt
+path and its SHA-256 independently at delivery. Then run
+
+```sh
+python3 -B tools/bake_scene_frames.py verify "$SOURCE" --frames-pin "$PIN" \
+  --out product --bake-pin "$BAKE_PIN" --preview "$PREVIEW_JSON" "$PREVIEW_PIN"
+```
+
+Verification regenerates the expected scene and receipt from pinned inputs
+and checks the actual scene and mesh bytes. The optional preview check
+also compares native transform and camera readback at every sample, checks
+the movie digest, decodes it and verifies exact timestamps. This checks
+the trusted preview receipt without re-rendering. It does not certify a
+new simulation or compare arbitrary lighting setups. Editing a key or
+reformatting the scene invalidates the original bake identity. Keep a
+pristine copy for comparison and plan a new preview for the edited scene.
+
 ## Local animation motion preview
 
 In the native **Render** workspace, open **Preview range**. Set inclusive
