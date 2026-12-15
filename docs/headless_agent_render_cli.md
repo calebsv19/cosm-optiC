@@ -34,7 +34,9 @@ Inspect `preflight.json` for the confirmed trace routes, context pin,
 pixel count and raw BMP pixel bytes. Allow extra disk space for summaries,
 movie data and receipts. This path accepts sharp `scene_runtime_v1` stills
 with uniform native `direct_light` or `disney_v2` settings and positive even
-dimensions. Use the separate mode tools below for explicit projections.
+dimensions. A declared runtime scene version must be integer 1. Older
+versionless scenes can still use the native import bridge. This delivery
+command requires an explicit version.
 
 `--render` writes lossless RGB `movie.mov`. Add `--mp4` for a lossy viewing
 copy. Keep the source and output directory together with their original
@@ -42,6 +44,39 @@ paths. `delivery.json` records the verified range and movie hashes after
 all requested checks pass. If a later step fails, keep `native.log`, the
 `range/` directory and any completed receipts for diagnosis. Choose a new
 output for a retry.
+
+### Deliver a glass derivative
+
+Use the same input and output conventions. The examples assume 24 fps
+playback and at least ten observations. Omit `--start 7 --count 3` for
+the full sequence. Omit `--render` for a native cost and capability check.
+
+```sh
+python3 -B tools/deliver_scene_frames.py "$SOURCE" --frames-pin "$PIN" --cli "$CLI" \
+  --rate 24 --mode glass_studio --replace-inspection --studio-exposure-ev 1.5 \
+  --start 7 --count 3 --out preview --render --mp4
+python3 -B tools/deliver_scene_frames.py "$SOURCE" --frames-pin "$PIN" --cli "$CLI" \
+  --rate 24 --mode disney_v3_spectral --derive-glass --rgb-anchors --replace-inspection \
+  --start 7 --count 3 --size 96 54 --out spectral --render
+```
+
+Each derivative preserves the source camera, pose and CPU budget.
+`--replace-inspection` authorizes dropping all non-camera inspection
+controls, including RGB lighting, sampling and trace settings. The plan
+retains the originals. Sealed camera dimensions still apply. Sampled
+surface histories require the original RGB route.
+
+Studio uses sharp direct receivers and approximate reflection cards.
+Choose `--studio-environment FILE` for authored cards. Only explicit
+`--studio-spheres FILE` replaces selected mesh geometry. V3 projects
+smooth glass with zero caustic passes. `--rgb-anchors` allows approximate
+tint conversion. Use `--profile FILE` for explicit optics or an area
+light, adding `--replace-native-lights` to replace existing lights.
+`--workers N` overrides only the V3 worker count. Check per-frame
+`native_projection` in `preflight.json` for studio budgets or spectral
+samples, depth, bindings and native RGB receivers. A refused projection
+stops delivery. The range receipt retains the selected settings and
+rechecks them against the original input when verifying either movie.
 
 ## Check native modes on one scene
 
