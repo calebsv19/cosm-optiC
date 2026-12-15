@@ -1300,6 +1300,9 @@ static bool runtime_native_3d_prepare_frame_internal(
         RuntimeScene3D_Free(&frame.scene);return false;
     }
     if (frame.scene.studioGlassPreview) {
+        /* Empty tiles still see the direction-dependent studio environment.
+         * The scheduler's flat background clear cannot represent these rays. */
+        frame.tileOccupancyConservativeAllTiles = true;
         char reason[512]={0};
         if (!RuntimeStudioPreview_Admit(&frame.scene,reason,sizeof(reason))) {
             runtime_native_3d_prepare_frame_set_diagf("glass_studio: %s",reason);

@@ -114,6 +114,15 @@ def check(root, cli):
     env=json.loads((REPO/'tests/fixtures/studio_environment/cove.json').read_text())
     def lit(name,profile,**opts):
         return run(name,settings=dict(studio_environment=profile),**opts)
+    def floating(doc, rows):
+        del doc['objects'][0], rows[0]
+    # Empty temporal tiles need the same directional sky as tiles with geometry.
+    sky=lit('floating',env,change=floating,render=dict(width=192,height=96,temporal_frames=4))
+    offset=struct.unpack_from('<I',sky,10)[0]
+    for y in range(96):
+        for x in (0,191):
+            at=offset+4*(192*y+x)
+            assert all(sky[at:at+3]), (x,y,sky[at:at+4])
     cove=lit('cove',env)
     assert cove!=image and cove==lit('replay',env)
     assert cove!=lit('no_reflections',dict(env,reflection=0))
