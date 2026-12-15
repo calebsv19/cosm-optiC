@@ -4,6 +4,7 @@ from spectral_scene_inputs import PINNED_RGB, Observations, check_rgb, check_cam
 import argparse
 from authored_poses import AuthoredPoses
 import pinned_render_context as contexts
+from pinned_glass_delivery import check_source
 from pinned_surface_history import confirm_scores, score_passes
 import hashlib
 import json
@@ -33,19 +34,7 @@ def mesh_pins(scene):
     return files
 
 
-def main(argv=None, *, rgb_check=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('scene', type=Path, nargs='?')
-    parser.add_argument('--pose', nargs=2, action='append', type=Path, metavar=('SCENE','CAMERA'),
-                        help='repeat in playback order instead of a single scene or sealed sequence')
-    parser.add_argument('--cli', type=Path, required=True)
-    parser.add_argument('--out', type=Path, required=True, help='new directory')
-    parser.add_argument('--mode', required=True, help='native integrator label')
-    parser.add_argument('--size', nargs=2, type=int, default=None, metavar=('WIDTH', 'HEIGHT'))
-    parser.add_argument('--start', type=int, default=0)
-    parser.add_argument('--count', type=int)
-    parser.add_argument('--inspection', type=Path, help='JSON inspection object, passed unchanged')
-    parser.add_argument('--render', action='store_true', help='render only after successful preflight')
+def projection_arguments(parser):
     parser.add_argument('--studio-passes', type=int, choices=(1,2,3,4))
     parser.add_argument('--studio-shadow-mode', choices=('stable_disk','stable_chord'),
                         help='fixed sphere lamp samples, optional measured glass chords for straight shadows')
@@ -59,6 +48,22 @@ def main(argv=None, *, rgb_check=None):
     parser.add_argument('--rgb-anchors', action='store_true')
     parser.add_argument('--replace-native-lights', action='store_true')
     parser.add_argument('--profile', type=Path, help='explicit surface_path_v1 profile JSON')
+
+
+def main(argv=None, *, native_check=None, projection=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('scene', type=Path, nargs='?')
+    parser.add_argument('--pose', nargs=2, action='append', type=Path, metavar=('SCENE','CAMERA'),
+                        help='repeat in playback order instead of a single scene or sealed sequence')
+    parser.add_argument('--cli', type=Path, required=True)
+    parser.add_argument('--out', type=Path, required=True, help='new directory')
+    parser.add_argument('--mode', required=True, help='native integrator label')
+    parser.add_argument('--size', nargs=2, type=int, default=None, metavar=('WIDTH', 'HEIGHT'))
+    parser.add_argument('--start', type=int, default=0)
+    parser.add_argument('--count', type=int)
+    parser.add_argument('--inspection', type=Path, help='JSON inspection object, passed unchanged')
+    parser.add_argument('--render', action='store_true', help='render only after successful preflight')
+    projection_arguments(parser)
     parser.add_argument('--frames-pin', help='SHA-256 of frames.json in the input directory')
     parser.add_argument('--macro-parent', nargs=2, metavar=('DIRECTORY', 'PIN'),
                         help='sealed original range and its independent frames.json SHA-256 for a camera derivative')
@@ -139,6 +144,8 @@ def main(argv=None, *, rgb_check=None):
                   workers=args.workers, size=args.size, derive_glass=args.derive_glass,
                   rgb_anchors=args.rgb_anchors, replace_native_lights=args.replace_native_lights,
                   profile_sha256=hashlib.sha256(profile.encode()).hexdigest() if profile else None)
+    if projection is not None:
+        report["delivery_projection"] = projection
     if args.macro_parent:
         report['macro_parent'] = [str(observations.parent.root), observations.parent.pin]
     if rgb:
@@ -202,7 +209,11 @@ def main(argv=None, *, rgb_check=None):
                             payload['render'].update(normalized_t=0, temporal_frames=1, denoise_enabled=False)
                         print(json.dumps(dict(start=start, origin=origin, lighting='native')),
                               file=events, flush=True)
-                    if args.workers is not None:
+                    if projection is not None:
+                        check_source(document,origin,projection)
+                        if projection['resources'] is not None:
+                            payload['resources'] = projection['resources']
+                    elif args.workers is not None:
                         payload['resources'] = dict(max_workers=args.workers)
                     if inspection is not None and not studio:
                         payload['inspection'] = inspection
@@ -264,12 +275,13 @@ def main(argv=None, *, rgb_check=None):
                         check_camera(receipt, inspection, origin.get('macro'), origin.get('composition_shots'))
                         if rgb:
                             check_rgb(receipt, args.mode, inspection, op == 'render', origin['resources'])
+                        if rgb or projection is not None:
                             film = receipt['render']
                             if (receipt['run_id'] != f'r{batch}_{start}' or receipt['runtime_scene_path'] != str(scene)
                                     or [film['width'], film['height']] != args.size):
-                                raise SystemExit(f'wrong native RGB receipt at {start}')
-                            if rgb_check is not None:
-                                rgb_check(receipt, op, start)
+                                raise SystemExit(f'wrong native receipt at {start}')
+                            if native_check is not None:
+                                native_check(receipt, op, start, read_strict(request.read_bytes()))
                 if result.returncode and not event.get('diagnostics'):
                     with log_path.open('rb') as log:
                         log.seek(max(0, log_path.stat().st_size-1024))

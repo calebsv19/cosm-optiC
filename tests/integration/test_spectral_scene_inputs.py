@@ -24,7 +24,7 @@ def refuse(call, text):
         raise AssertionError(text)
 
 
-def check(root, cli):
+def glass_fixture():
     asset = 'asset_sphere_64x32'
     mesh = REPO/'tests/fixtures/mesh_asset_runtime_spheres/assets/mesh_assets'/f'{asset}.runtime.json'
     def body(name, x):
@@ -46,6 +46,11 @@ def check(root, cli):
     scene['extensions'] = dict(ray_tracing=dict(authoring=dict(object_materials=[
         dict(native,object_id='violet',glass_ior=2),native]),
         spectral_transport_v1=dict(quality_profile='surface_path_v1',surface_path_v1=settings)))
+    return scene,native
+
+
+def check(root, cli):
+    scene,native = glass_fixture()
     def derive(anchors=True):
         return project(copy.deepcopy(scene),anchors,None,False)
     profile, sources = derive()

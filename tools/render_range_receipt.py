@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 
 from pinned_surface_history import confirm_scores, score_passes
+from pinned_glass_delivery import check_request, confirm_projection
 from authored_poses import AuthoredPoses
 from render_scene_frames import digest, mesh_pins
 from spectral_scene_inputs import PINNED_RGB, Observations, check_rgb, check_camera, read_strict, require
@@ -113,6 +114,12 @@ def validated_range(root, rate, pin=None):
                 require(q['run_id']==run and q['scene']=={'runtime_scene_path':str(scene)}
                         and q['output']==dict(root=f'output_{index}',overwrite=False)
                         and q['render']['integrator_3d']==integrator, f'mixed request {index}')
+                if 'delivery_projection' in inputs:
+                    require(inputs['frames_pin'] and not rgb and
+                            inputs['delivery_projection']['source']['count']==len(observations.report['frames']),
+                            'wrong glass delivery source')
+                    original = observations.report['frames'][index]['request']
+                    check_request(inputs,q,doc,meta,camera,read_strict(observations.path(original).read_bytes()))
                 settings = q.get('inspection',{})
                 film = q['render']
                 require(film['start_frame']==native and film['frame_count']==group
@@ -154,6 +161,8 @@ def validated_range(root, rate, pin=None):
                     and render['frame_count']==group and summary['evaluated_scene_first_frame']==native
                     and summary['evaluated_scene_last_frame']==native+(group-1 if rendering else 0),
                     f'mismatched native receipt {name}')
+            if 'delivery_projection' in inputs:
+                confirm_projection(summary,read_strict(checked(f'request_{index}.json',record['request_sha256'])[0]))
             if studio:
                 require(record['inspection'].get('studio_spheres')==summary['inspection'].get('studio_spheres'),
                         f'wrong studio geometry at {index}')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plan pinned native RGB delivery. Add --render for a verified MOV and --mp4 for a viewing copy."""
+"""Plan pinned RGB delivery or an explicit native glass derivative. Add --render for a verified MOV and --mp4 for a viewing copy."""
 import argparse
 from contextlib import redirect_stdout
 from fractions import Fraction
@@ -11,13 +11,23 @@ import pinned_render_context as contexts
 from pinned_surface_history import identity
 from pinned_material_shots import ratio, verify_presentation
 from render_range_video import RANGE_PROFILES, deliver
-from render_scene_frames import digest, main as run_range
+from render_scene_frames import digest, main as run_range, projection_arguments
+from pinned_glass_delivery import plan_projection, confirm_projection
 from sequence_encoder import probe_encoder
 from spectral_scene_inputs import Observations, PINNED_RGB, read_strict, require
 
 
 def arguments():
-    parser = argparse.ArgumentParser(description=__doc__)
+    controls = argparse.ArgumentParser(add_help=False)
+    projection_arguments(controls)
+    parser = argparse.ArgumentParser(description=__doc__,parents=[controls],allow_abbrev=False)
+    parser.add_argument('--mode', choices=('glass_studio','disney_v3_spectral'),
+                        help='opt in to a derivative, default preserves the pinned RGB request')
+    parser.add_argument('--replace-inspection', action='store_true',
+                        help='allow a derivative to discard non-camera RGB inspection settings')
+    parser.add_argument('--size',nargs=2,type=int,metavar=('WIDTH','HEIGHT'))
+    parser.add_argument('--start',type=int)
+    parser.add_argument('--count',type=int)
     parser.add_argument('source', type=Path, help='trusted local bake receipt.json, or pinned frames.json or its directory')
     parser.add_argument('--cli', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True, help='new external directory, including for preflight')
@@ -29,7 +39,8 @@ def arguments():
     parser.add_argument('--render', action='store_true', help='render all addresses and verify lossless movie.mov')
     parser.add_argument('--mp4', action='store_true', help='also preflight or deliver H.264 movie.mp4')
     contexts.arguments(parser)
-    return parser.parse_args()
+    args = parser.parse_args()
+    return args,{k:getattr(args,k) for k,v in vars(controls.parse_args([])).items() if getattr(args,k) is not v}
 
 
 def source(args):
@@ -123,7 +134,7 @@ def save(path, data):
 
 
 def main():
-    args = arguments()
+    args,options = arguments()
     root, base, pins = source(args)
     args.frames_pin = pins['frames_pin']
     obs = Observations(root,args.frames_pin,digest,args.macro_parent)
@@ -134,6 +145,7 @@ def main():
     plan = settings(obs,Fraction(args.rate) if args.rate is not None else None)
     if 'receipt_sha256' in pins:
         check_bake(base,obs,plan)
+    plan_projection(args,plan,options,obs,out)
     context = contexts.select(args)
     cli = args.cli.resolve(strict=True)
     encoders = [('png','.mov','rgb24')]
@@ -149,6 +161,12 @@ def main():
     command = [str(root),'--cli',str(cli),'--out',str(native),'--frames-pin',args.frames_pin,
                '--count',str(plan['count']),'--size',*map(str,plan['size']),'--mode',plan['mode'],
                '--context-pin',context['digest']]
+    if args.mode:
+        command.extend(['--start',str(plan['start'])])
+        for key,value in options.items():
+            command.append('--'+key.replace('_','-'))
+            if value is not True:
+                command.append(str(value))
     if args.defaults_dir:
         command.extend(['--defaults-dir',str(args.defaults_dir)])
     for slot in args.material_slot or []:
@@ -159,7 +177,15 @@ def main():
         command.append('--render')
     routes = set()
 
-    def confirm(summary, op, i):
+    proofs = {}
+
+    def confirm(summary, op, i, request):
+        if args.mode:
+            proof = confirm_projection(summary,request)
+            if op=='preflight':
+                proofs[i] = proof
+            else:
+                require(proofs[i]==proof, f'changed native projection at {i}')
         accel = summary['prepared_acceleration']
         route = accel['active_trace_route']
         require(route and route==accel['requested_trace_route'] and not accel['route_flattened_fallback_calls']
@@ -169,20 +195,37 @@ def main():
 
     def fresh():
         require(source(args)==(root,base,pins) and digest(cli)==plan['cli_sha256'], 'changed bake or CLI')
+        for key,value in options.items():
+            if isinstance(value,Path):
+                require(identity(read_strict(value.read_bytes()))==identity(plan['projection']['options'][key]),
+                        f'changed {key} input')
         obs.verify()
         contexts.verify(context)
 
     fresh()
     with (out/'native.log').open('x') as log, redirect_stdout(log):
         try:
-            pin = run_range(command,rgb_check=confirm)
+            pin = run_range(command,native_check=confirm,projection=plan.get('projection'))
         except SystemExit as exc:
-            raise ValueError(f'native range failed ({exc}), inspect {out/"native.log"} and {native}') from exc
+            log.flush()
+            lines = (out/'native.log').read_text().splitlines()
+            reason = read_strict(lines[-1]).get('diagnostics','') if lines else ''
+            raise ValueError(f'native range failed ({exc}) {reason}, inspect {out/"native.log"} and {native}') from exc
     fresh()
     inputs = read_strict((native/'inputs.json').read_bytes())
     require(inputs['cli_sha256']==plan['cli_sha256'] and inputs['render_context']==context and routes,
             'native context or binary changed')
     result = dict(plan,trace_routes=sorted(routes),preflight=True,movies={})
+    if args.mode:
+        result['native_projection'] = proofs
+        if args.derive_glass:
+            events = (native/'events.jsonl').read_text().splitlines()
+            for event in map(read_strict,events):
+                if 'bindings' in event:
+                    proof = proofs[event['start']]
+                    proof['bindings'] = event['bindings']
+                    if 'rgb_anchors' in event['bindings'].values():
+                        proof['approximation'] = 'RGB transmission anchors at 450, 550 and 650 nm'
     save(out/'preflight.json',result)
     if args.render:
         require(pin and digest(native/'range.json')==pin,'missing or changed completed range')
