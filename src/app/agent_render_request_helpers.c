@@ -91,6 +91,7 @@ int agent_render_request_parse_inspection_preset(const char *label) {
     if (!label || !label[0] || strcmp(label, "none") == 0) {
         return RAY_TRACING_AGENT_RENDER_PRESET_NONE;
     }
+    if (strcmp(label, "glass_studio") == 0) return RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO;
     if (strcmp(label, "glass_preview") == 0) {
         return RAY_TRACING_AGENT_RENDER_PRESET_GLASS_PREVIEW;
     }

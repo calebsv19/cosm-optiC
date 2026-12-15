@@ -11,6 +11,25 @@ bool agent_render_request_finalize_loaded(RayTracingAgentRenderRequest* request,
         return false;
     }
 
+    if (request->inspection_preset == RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO) {
+        if ((request->has_integrator_3d_override && request->integrator_3d!=RAY_TRACING_3D_INTEGRATOR_DIRECT_LIGHT) ||
+            request->temporal_frames>4 || request->frame_count!=1 || request->has_sampling_window ||
+            request->checkpoint_enabled || (request->has_adaptive_sampling_override && request->adaptive_sampling_enabled_override) ||
+            (request->has_denoise_enabled_override && request->denoise_enabled_override) ||
+            request->has_transmission_samples_3d_override || request->has_secondary_diffuse_samples_3d_override ||
+            (int64_t)request->width*request->height>2073600) {
+            json_object_put(root);
+            agent_render_request_set_diagf(out_diagnostics,out_diagnostics_size,
+                "glass_studio requires direct_light, one frame up to 2073600 pixels, 1-4 fixed passes, no denoise, checkpoint, window or lobe overrides");
+            return false;
+        }
+        request->has_adaptive_sampling_override=true;
+        request->adaptive_sampling_enabled_override=false;
+        request->has_denoise_enabled_override=true;
+        request->denoise_enabled_override=false;
+        request->integrator_3d=RAY_TRACING_3D_INTEGRATOR_DIRECT_LIGHT;
+        request->has_integrator_3d_override=true;
+    }
     if (request->inspection_preset == RAY_TRACING_AGENT_RENDER_PRESET_GLASS_PREVIEW ||
         request->inspection_preset == RAY_TRACING_AGENT_RENDER_PRESET_GLASS_REVIEW) {
         if (!request->has_integrator_3d_override) {

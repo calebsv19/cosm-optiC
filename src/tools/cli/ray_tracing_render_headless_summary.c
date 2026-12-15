@@ -2,6 +2,7 @@
 #include "tools/ray_tracing_render_headless_internal.h"
 
 #include "app/ray_tracing_request_utils.h"
+#include "app/agent_render_request_internal.h"
 #include "app/scene_atmosphere_runtime.h"
 #include "app/ray_tracing_temporal_checkpoint.h"
 #include "import/runtime_mesh_asset_loader.h"
@@ -275,6 +276,9 @@ void ray_tracing_render_headless_write_summary(
             preflight->stats.denoiseRawPixelCount > 0 ? "true" : "false");
     fprintf(file, "  },\n");
     fprintf(file, "  \"inspection\": {\n");
+    if (request->inspection_preset==RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO)
+        fprintf(file,"    \"glass_studio\": {\"approximation\":\"sharp RGB direct receivers, environment reflection cards, no indirect or caustics\","
+                     "\"max_interface_depth\":8,\"max_secondary_rays_per_sample\":20,\"throughput_cutoff\":0.002},\n");
     fprintf(file, "    \"preset\": ");
     RayTracingJsonWriteString(file,
                       ray_tracing_agent_render_request_inspection_preset_label(

@@ -1,0 +1,124 @@
+/* Bounded deterministic continuations for the native Direct Light inspection pass. */
+#include "runtime_studio_preview.h"
+#include "runtime_glass_bounds.h"
+#include "render/runtime_camera_dielectric_3d.h"
+#include "render/runtime_spectral_film.h"
+#include "render/runtime_render_trace_cost_ledger_3d.h"
+
+bool RuntimeStudioPreview_Admit(const RuntimeScene3D *scene,char *diag,size_t size) {
+    const char *ids[SPECTRAL_PATH_MATERIALS]={0};
+    if (scene->primitiveCount>SPECTRAL_PATH_MATERIALS || scene->volume.enabled || scene->curveInstanceCount) {
+        snprintf(diag,size,"requires at most 32 primitives without attached volume or curves");
+        return false;
+    }
+    for (int i=0;i<scene->primitiveCount;++i) {
+        const RuntimePrimitive3D *prim=&scene->primitives[i];
+        RuntimeMaterialPayload3D p;
+        if (!RuntimeMaterialPayload3D_ResolveFromSceneObjectIndex(prim->source.sceneObjectIndex,&p) ||
+            !p.valid || p.emissive>0) {
+            snprintf(diag,size,"unsupported material or emissive geometry on %s",prim->source.objectId);
+            return false;
+        }
+        if (!p.hasGlassTransportOverride && !(p.transparency>0)) continue;
+        if (prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH ||
+            !RuntimeSpectralFilm_IsClosedMesh(prim->source.objectId) || !p.hasGlassTransportOverride ||
+            p.thinWalled || p.transparency!=1 || p.bsdf.roughness!=0 || !(p.opticalIor>1)) {
+            snprintf(diag,size,"%s needs a closed mesh with explicit solid glass, IOR > 1, roughness 0 and transmission 1",
+                     prim->source.objectId);
+            return false;
+        }
+        ids[i]=prim->source.objectId;
+    }
+    return glass_separation(scene,ids,0,diag,size);
+}
+
+typedef struct {
+    const RuntimeScene3D *scene;
+    const RuntimeNative3DSamplingContext *sampling;
+    RuntimeNative3DRenderStats *stats;
+    int remaining;
+} Preview;
+
+static Vec3 product(Vec3 a,Vec3 b) {return vec3(a.x*b.x,a.y*b.y,a.z*b.z);}
+static double peak(Vec3 c) {return fmax(c.x,fmax(c.y,c.z));}
+
+/* Distant white cards are a preview cue only. They do not illuminate receivers. */
+static double soft_card(double x,double y) {
+    double r=fmax(fabs(x),fabs(y));
+    if (r>=1.15) return 0;
+    if (r<=.85) return 1;
+    double t=(1.15-r)/.3;
+    return t*t*(3-2*t);
+}
+
+static Vec3 background(const RuntimeScene3D *scene,Vec3 d) {
+    Vec3 c;
+    RuntimeEnvironment3D_EvaluateBackgroundRGB(&scene->environment,d,&c.x,&c.y,&c.z);
+    double roof=d.z>0 ? soft_card(d.x/(.72*d.z),(d.y/d.z-.42)/.23) : 0;
+    double side=fabs(d.x);
+    double strip=side>0 ? soft_card((d.y/side+.25)/.10,(d.z/side-.28)/.68) : 0;
+    double gain=(roof*3+strip*2)*fmin(1,fmax(0,scene->light.intensity));
+    return vec3_add(c,vec3(gain,gain,gain));
+}
+
+static Vec3 studio_interface(Preview *,const HitInfo3D *,const RuntimeMaterialPayload3D *,
+                      Vec3,RuntimeCameraMedium3D,Vec3,int);
+
+static Vec3 follow(Preview *view,const HitInfo3D *hit,Vec3 direction,RuntimeCameraMedium3D medium,
+                   Vec3 beta,int depth,bool reflected) {
+    Vec3 zero=vec3(0,0,0);
+    if (!view->remaining || peak(beta)<.002) return zero;
+    --view->remaining;
+    ++view->stats->secondaryRayCount;
+    RuntimeRenderTraceCostLedger3D_RecordRayAtDepth(reflected ?
+        RUNTIME_RENDER_TRACE_COST_RAY_REFLECTION_SPECULAR : RUNTIME_RENDER_TRACE_COST_RAY_TRANSMISSION, depth);
+    Ray3D ray=RuntimeRay3D_MakeOffset(hit->position,HitInfo3D_OffsetNormal(hit),direction,1e-7);
+    RuntimeLightEmitterTrace3DResult trace={0};
+    if (!RuntimeLightEmitter3D_ResolveFirstHit(view->scene,&ray,1e-8,RUNTIME_RAY_3D_UNBOUNDED_SCENE_DISTANCE,&trace))
+        return medium.count==1 ? product(beta,background(view->scene,direction)) : zero;
+    ++view->stats->secondaryHitCount;
+    HitInfo3D *next=&trace.geometryHitInfo;
+    Vec3 attenuation;
+    if (!RuntimeCausticPhotonMediumEntry3D_SegmentTransmittance(
+            RuntimeCausticPhotonMediumStack3D_Top(&medium),trace.emitterWins?trace.emitterHitInfo.t:next->t,
+            &attenuation)) return zero;
+    beta=product(beta,attenuation);
+    if (trace.emitterWins) return product(beta,RuntimeLightEmitter3D_RadianceRGB(&trace.emitterHitInfo));
+    RuntimeMaterialPayload3D p;
+    if (!RuntimeMaterialPayload3D_ResolveFromHit(next,&p)) return zero;
+    if (p.hasGlassTransportOverride) return studio_interface(view,next,&p,direction,medium,beta,depth);
+    RuntimeDirectLight3DResult r={0};
+    if (!RuntimeDirectLight3D_ShadeHitWithPayload(view->scene,next,&p,view->sampling,&r)) return zero;
+    runtime_native_3d_render_apply_ambient_hit_lighting(view->scene,next,&r.radianceR,&r.radianceG,
+                                                       &r.radianceB,&r.radiance,&r.visible);
+    return product(beta,vec3(r.radianceR,r.radianceG,r.radianceB));
+}
+
+static Vec3 studio_interface(Preview *view,const HitInfo3D *hit,const RuntimeMaterialPayload3D *p,
+                      Vec3 incoming,RuntimeCameraMedium3D medium,Vec3 beta,int depth) {
+    Vec3 total=vec3(0,0,0);
+    RuntimeDielectricTransport3D event;
+    if (depth>=8 || !RuntimeCameraDielectric3D_Resolve(&medium,p,hit,incoming,&event)) return total;
+    double f=event.totalInternalReflection?1:event.fresnel;
+    /* Visit transmission first so dim internal branches cannot exhaust the
+     * per-sample ray budget before the principal image has been resolved. */
+    if (event.hasRefraction && f<1) {
+        RuntimeCameraMedium3D next=medium;
+        if (RuntimeCameraMedium3D_Transmit(&next,p,hit,&event)) {
+            Vec3 weight=vec3_scale(beta,(1-f)*RuntimeCameraDielectric3D_RadianceScale(p,&event));
+            if (p->hasGlassInterfaceTintOverride)
+                weight=product(weight,vec3(p->glassInterfaceTintR,p->glassInterfaceTintG,p->glassInterfaceTintB));
+            total=follow(view,hit,event.refractionDir,next,weight,depth+1,false);
+        }
+    }
+    return vec3_add(total,follow(view,hit,event.reflectionDir,medium,vec3_scale(beta,f),depth+1,true));
+}
+
+Vec3 RuntimeStudioPreview_Shade(const RuntimeScene3D *scene,const RuntimePrimaryHit3DResult *primary,
+    const RuntimeMaterialPayload3D *payload,const RuntimeNative3DSamplingContext *sampling,
+    RuntimeNative3DRenderStats *stats) {
+    Preview view={scene,sampling,stats,20};
+    RuntimeCameraMedium3D medium;
+    RuntimeCameraMedium3D_Init(&medium);
+    return studio_interface(&view,&primary->hitInfo,payload,primary->primaryRay.direction,medium,vec3(1,1,1),0);
+}

@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stddef.h>
+#include "runtime_studio_preview.h"
 
 bool runtime_native_3d_render_shade_direct_light(float* radiance_buffer,
                                                         int radiance_stride,
@@ -61,6 +62,21 @@ bool runtime_native_3d_render_shade_direct_light(float* radiance_buffer,
                                                                              caustic_cache,
                                                                              &stats);
                 continue;
+            }
+            if (scene->studioGlassPreview && primary_trace.primary.hit) {
+                RuntimeMaterialPayload3D *payload=&primary_trace.payload;
+                if (!primary_trace.payloadResolved &&
+                    !RuntimeMaterialPayload3D_ResolveFromHit(&primary_trace.primary.hitInfo,payload)) return false;
+                primary_trace.payloadResolved=true;
+                if (payload->hasGlassTransportOverride) {
+                    Vec3 color=RuntimeStudioPreview_Shade(scene,&primary_trace.primary,payload,sampling,&stats);
+                    ++stats.hitPixelCount;
+                    double peak=fmax(color.x,fmax(color.y,color.z));
+                    if (peak>0) ++stats.visiblePixelCount;
+                    stats.maxRadiance=fmax(stats.maxRadiance,peak);
+                    runtime_native_3d_render_write_radiance_rgb(radiance_buffer,idx,color.x,color.y,color.z,0);
+                    continue;
+                }
             }
             if (!RuntimeDirectLight3D_ShadePrimaryHitWithPayload(
                     scene,

@@ -249,6 +249,7 @@ NATIVE3D_AUDIT_DEPS = \
 	$(BUILD_DIR)/render/runtime_spectral_emitter.o \
 	$(BUILD_DIR)/render/runtime_spectral_pencil.o \
 	$(BUILD_DIR)/render/runtime_spectral_observer.o \
+	$(BUILD_DIR)/render/runtime_studio_preview.o \
 	$(BUILD_DIR)/render/runtime_native_3d_render_shading_basic.o \
 	$(BUILD_DIR)/render/runtime_native_3d_render_shading_background.o \
 	$(BUILD_DIR)/render/runtime_native_3d_render_shading_disney_v2.o \
@@ -739,6 +740,7 @@ TEST_DEPS := \
 	$(BUILD_DIR)/render/runtime_spectral_emitter.o \
 	$(BUILD_DIR)/render/runtime_spectral_pencil.o \
 	$(BUILD_DIR)/render/runtime_spectral_observer.o \
+	$(BUILD_DIR)/render/runtime_studio_preview.o \
 	$(BUILD_DIR)/render/runtime_native_3d_render_shading_basic.o \
 	$(BUILD_DIR)/render/runtime_native_3d_render_shading_disney_v2.o \
 	$(BUILD_DIR)/render/runtime_native_3d_render_shading_shared.o \

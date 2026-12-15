@@ -1,5 +1,6 @@
 #include "render/runtime_spectral_film.h"
 #include "render/runtime_spectral_transport.h"
+#include "runtime_studio_preview.h"
 #include "app/agent_render_request_internal.h"
 #include "app/evaluated_scene_service.h"
 #include "render/runtime_volume_3d_integrate.h"
@@ -1306,6 +1307,14 @@ static bool runtime_native_3d_prepare_frame_internal(
         return false;
     }
     RuntimeScene3D_RefreshCapabilities(&frame.scene);
+    if (frame.scene.studioGlassPreview) {
+        char reason[512]={0};
+        if (!RuntimeStudioPreview_Admit(&frame.scene,reason,sizeof(reason))) {
+            runtime_native_3d_prepare_frame_set_diagf("glass_studio: %s",reason);
+            RuntimeScene3D_Free(&frame.scene);
+            return false;
+        }
+    }
     (void)clock_gettime(CLOCK_MONOTONIC, &caustic_prep_started_at);
     if (animSettings.integratorMode3D != RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL) {
         frame.causticSidecarProbeValid =

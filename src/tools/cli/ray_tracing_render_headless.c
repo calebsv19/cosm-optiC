@@ -16,7 +16,16 @@
 #include <string.h>
 #include <time.h>
 
-#include "app/agent_render_request.h"
+#include "app/agent_render_request_internal.h"
+
+static bool studio_preview(RuntimeScene3D *scene,void *data,char *diag,size_t size) {
+    if (data) {
+        snprintf(diag,size,"glass_studio does not support compound ingestion");
+        return false;
+    }
+    scene->studioGlassPreview=true;
+    return true;
+}
 #include "app/evaluated_scene_service.h"
 #include "app/scene_atmosphere_runtime.h"
 #include "app/ray_tracing_sha256.h"
@@ -563,7 +572,8 @@ static int run_preflight(const RayTracingAgentRenderRequest *request,
                 request->height,
                 &evaluated_scene.snapshot,
                 NULL,
-                compound_ingestion.active
+                request->inspection_preset==RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO
+                    ? studio_preview : compound_ingestion.active
                     ? ray_tracing_headless_compound_ingestion_mutate : NULL,
                 compound_ingestion.active ? &compound_ingestion : NULL);
         }
@@ -1017,7 +1027,8 @@ static int run_render(const RayTracingAgentRenderRequest *request,
                 &temporal_progress,
                 active_resource_budget,
                 active_scheduler_control,
-                compound_ingestion.active
+                request->inspection_preset==RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO
+                    ? studio_preview : compound_ingestion.active
                     ? ray_tracing_headless_compound_ingestion_mutate : NULL,
                 compound_ingestion.active ? &compound_ingestion : NULL,
                 &stats);

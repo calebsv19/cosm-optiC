@@ -28,6 +28,7 @@ def main():
     parser.add_argument('--count', type=int, default=1)
     parser.add_argument('--inspection', type=Path, help='JSON inspection object, passed unchanged')
     parser.add_argument('--render', action='store_true', help='render only after successful preflight')
+    parser.add_argument('--studio-passes', type=int, choices=(1,2,3,4))
     parser.add_argument('--workers', type=int, help='V3 worker limit, 1 through 64')
     parser.add_argument('--derive-glass', action='store_true')
     parser.add_argument('--rgb-anchors', action='store_true')
@@ -37,7 +38,11 @@ def main():
     args = parser.parse_args()
     if args.frames_pin is not None and not args.frames_pin:
         parser.error('an independent frames.json digest is required')
-    if (args.profile or args.rgb_anchors or args.replace_native_lights or args.frames_pin) and not args.derive_glass:
+    studio = args.mode == 'glass_studio'
+    if args.studio_passes and not studio:
+        parser.error('--studio-passes requires --mode glass_studio')
+    if (args.profile or args.rgb_anchors or args.replace_native_lights or
+            (args.frames_pin and not studio)) and not args.derive_glass:
         parser.error('glass projection options require --derive-glass')
     if args.workers is not None and (args.mode != 'disney_v3_spectral' or not 1 <= args.workers <= 64):
         parser.error('--workers requires V3 and a value from 1 through 64')
@@ -63,7 +68,7 @@ def main():
     spectral = args.mode == 'disney_v3_spectral'
     # Preserve the RGB renderer's persistent frame loop. Ordinary V3 admits one
     # sharp sample per request, so preflight every absolute address separately.
-    count = 1 if spectral else args.count
+    count = 1 if spectral or studio else args.count
     end = args.start + args.count
     source = args.frames_pin or digest(scene)
     report = dict(scene=str(scene), input_sha256=source, frames_pin=args.frames_pin, cli_sha256=digest(cli),
@@ -94,9 +99,18 @@ def main():
                                    render=dict(integrator_3d=args.mode, start_frame=0 if observations else start,
                                                frame_count=count, width=args.size[0], height=args.size[1]),
                                    output=dict(root=target.name, overwrite=False))
+                    if studio:
+                        payload['render'].update(integrator_3d='direct_light', temporal_frames=args.studio_passes or 1,
+                                                 denoise_enabled=False)
+                        if inspection and 'preset' in inspection:
+                            parser.error('glass_studio owns the inspection preset')
+                        payload['inspection'] = dict(inspection or {}, preset='glass_studio')
+                        if observations:
+                            print(json.dumps(dict(start=start, origin=origin, lighting='native',
+                                                  preset='glass_studio')), file=events, flush=True)
                     if args.workers is not None:
                         payload['resources'] = dict(max_workers=args.workers)
-                    if inspection is not None:
+                    if inspection is not None and not studio:
                         payload['inspection'] = inspection
                     if args.derive_glass:
                         settings, bindings = project(read_strict(scene.read_text()), args.rgb_anchors,
@@ -124,6 +138,8 @@ def main():
                     event['summary'] = summary.name
                     receipt = json.loads(summary.read_text())
                     event['diagnostics'] = receipt.get('diagnostics')
+                    if studio and not result.returncode and not receipt.get('inspection',{}).get('glass_studio'):
+                        raise SystemExit('native CLI did not confirm glass_studio; refusing plain Direct Light')
                     if observations and not result.returncode:
                         check_camera(receipt, inspection)
                 if result.returncode and not event.get('diagnostics'):
@@ -134,7 +150,7 @@ def main():
                 print(json.dumps(event), flush=True)
                 if result.returncode:
                     raise SystemExit(result.returncode)
-                if observations and not summary.is_file():
+                if (observations or studio) and not summary.is_file():
                     raise SystemExit('missing native camera receipt')
                 if op == 'render':
                     for index in range(start, start+count):

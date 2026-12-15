@@ -35,6 +35,8 @@ const char *ray_tracing_agent_render_request_integrator_label(RayTracing3DIntegr
 
 const char *ray_tracing_agent_render_request_inspection_preset_label(int preset) {
     switch (preset) {
+        case RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO:
+            return "glass_studio";
         case RAY_TRACING_AGENT_RENDER_PRESET_GLASS_REVIEW:
             return "glass_review";
         case RAY_TRACING_AGENT_RENDER_PRESET_GLASS_PREVIEW:
