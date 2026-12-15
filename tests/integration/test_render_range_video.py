@@ -1,0 +1,89 @@
+"""Real local range encode, replay and closed failure cases."""
+import argparse
+from fractions import Fraction
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(REPO/'tools'))
+from render_range_receipt import validated_range
+from render_range_video import deliver
+from render_scene_frames import digest
+from spectral_room_testbench import scene_root, plane
+
+
+def refuse(fn):
+    try:
+        fn()
+    except (ValueError, OSError):
+        return
+    raise AssertionError('unexpected range admission')
+
+
+def check(root, cli, encoder):
+    source = root/'source.json'
+    doc = scene_root([plane('floor',(0,0,0),(1,0,0),(0,1,0),(0,0,1),3,3)])
+    source.write_text(json.dumps(doc))
+    folder = root/'ordered'
+    helper = [sys.executable,'-B',REPO/'tools/render_scene_frames.py',source,'--cli',cli,
+              '--mode','direct_light','--size','80','48','--start','2','--count','3','--out']
+    subprocess.run(helper+[root/'only'],capture_output=True,check=True)
+    refuse(lambda:validated_range(root/'only',Fraction(24)))
+    for dst in [folder,root/'other']:
+        subprocess.run(helper+[dst,'--render'],capture_output=True,check=True)
+    seal = folder/'range.json'
+    pin = digest(seal)
+    original = json.loads(seal.read_text())
+    initial = validated_range(folder,Fraction(24),pin)
+    assert [row['frame'] for row in initial['frames']]==[2,3,4]
+    assert len({row['sha256'] for row in initial['frames']})==1
+    assert initial['requests']['2']['origin'] is None
+    for rate in [Fraction(24),Fraction(24000,1001)]:
+        path = root/f'clip-{rate.numerator}.mp4'
+        proof = deliver(folder,path,rate,pin,encoder)
+        assert proof['all_pts_exact'] and proof['decoded'] and Fraction(proof['duration'])==3/rate
+        assert proof==deliver(folder,path,rate,pin,encoder,verify=True)
+        refuse(lambda:deliver(folder,path,rate,pin,encoder))
+        path.write_bytes(path.read_bytes()+b'changed')
+        refuse(lambda:deliver(folder,path,rate,pin,encoder,verify=True))
+    refuse(lambda:validated_range(folder,Fraction(24),'0'*64))
+    refuse(lambda:deliver(folder,root/'zero.mp4',0,pin,encoder))
+    events = folder/'events.jsonl'
+    original_events = events.read_bytes()
+    lines = original_events.decode().splitlines()
+    for bad in [lines[:-1],lines[:2]+[lines[3],lines[2],lines[4]],lines+[lines[-1]],
+                lines[:3]+[lines[2],lines[4]],lines[:1]+(root/'other/events.jsonl').read_text().splitlines()[1:]]:
+        events.write_text('\n'.join(bad)+'\n')
+        # Check structural rejection even if the edited event file is rehashed.
+        seal.write_text(json.dumps(dict(original,events_sha256=digest(events))))
+        refuse(lambda:validated_range(folder,Fraction(24)))
+    events.write_bytes(original_events)
+    seal.write_text(json.dumps(original,indent=2)+'\n')
+    assert digest(seal)==pin
+    frame = folder/initial['frames'][0]['path']
+    extra = frame.with_suffix('.bmp.sequence.json')
+    extra.write_text('{}')
+    refuse(lambda:validated_range(folder,Fraction(24)))
+    extra.unlink()
+    for path in [frame,folder/'render_2.json',folder/'request_2.json',folder/'inputs.json',events,source]:
+        old = path.read_bytes()
+        path.write_bytes(old+b' ')
+        refuse(lambda:validated_range(folder,Fraction(24)))
+        path.write_bytes(old)
+    assert validated_range(folder,Fraction(24),pin)==initial
+    frame.unlink()
+    refuse(lambda:deliver(folder,root/'missing.mp4',24,pin,encoder))
+    assert not (root/'missing.mp4').exists()
+    print('PASS exact 24 and 24000/1001, repeated pixels, tamper, mixed runs, order, missing and duplicate refusal')
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser()
+    p.add_argument('--cli',type=Path,required=True)
+    p.add_argument('--encoder',choices=['mpeg4','libx264'],default='libx264')
+    args=p.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        check(Path(tmp),args.cli.resolve(),args.encoder)

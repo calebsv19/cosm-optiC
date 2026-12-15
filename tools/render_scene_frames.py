@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import secrets
 import subprocess
 import time
 
@@ -15,6 +16,18 @@ def digest(path):
         for block in iter(lambda: stream.read(1 << 20), b''):
             h.update(block)
         return h.hexdigest()
+
+
+def mesh_pins(scene):
+    """Pin the ordinary loader's explicitly referenced runtime mesh files."""
+    files = {}
+    for obj in json.loads(scene.read_text()).get('objects', []):
+        path = obj.get('extensions', {}).get('line_drawing', {}).get('runtime_mesh_path')
+        if path:
+            file = (scene.parent/path).resolve(strict=True)
+            if str(file) not in files:
+                files[str(file)] = digest(file)
+    return files
 
 
 def main():
@@ -80,12 +93,16 @@ def main():
     count = 1 if spectral or studio else args.count
     end = args.start + args.count
     source = args.frames_pin or digest(scene)
-    report = dict(scene=str(scene), input_sha256=source, frames_pin=args.frames_pin, cli_sha256=digest(cli),
+    batch = secrets.token_hex(8)
+    report = dict(range_id=batch, scene=str(scene), input_sha256=source, frames_pin=args.frames_pin, cli_sha256=digest(cli),
                   mode=args.mode, start=args.start, count=args.count,
                   workers=args.workers, size=args.size, derive_glass=args.derive_glass,
                   rgb_anchors=args.rgb_anchors, replace_native_lights=args.replace_native_lights,
                   profile_sha256=hashlib.sha256(profile.encode()).hexdigest() if profile else None)
+    if args.render and not observations:
+        report['mesh_sha256'] = mesh_pins(scene)
     (out/'inputs.json').write_text(json.dumps(report, indent=2))
+    inputs_hash = digest(out/'inputs.json')
     admitted = {}
     with (out/'events.jsonl').open('x') as events:
         for op in (['preflight', 'render'] if args.render else ['preflight']):
@@ -104,7 +121,7 @@ def main():
                 if op == 'preflight':
                     payload = dict(schema_version='ray_tracing_agent_render_request_v2' if spectral
                                    else 'ray_tracing_agent_render_request_v1',
-                                   run_id=f'local_{start}', scene=dict(runtime_scene_path=str(scene)),
+                                   run_id=f'r{batch}_{start}', scene=dict(runtime_scene_path=str(scene)),
                                    render=dict(integrator_3d=args.mode, start_frame=0 if observations else start,
                                                frame_count=count, width=args.size[0], height=args.size[1]),
                                    output=dict(root=target.name, overwrite=False))
@@ -153,6 +170,7 @@ def main():
                              seconds=time.monotonic()-before, log=log_path.name)
                 if summary.is_file():
                     event['summary'] = summary.name
+                    event['summary_sha256'] = digest(summary)
                     receipt = json.loads(summary.read_text())
                     event['diagnostics'] = receipt.get('diagnostics')
                     if studio and not result.returncode:
@@ -180,6 +198,19 @@ def main():
                         frame = target/'frames'/f'frame_{0 if observations else index:04}.bmp'
                         print(json.dumps(dict(frame=index, path=str(frame.relative_to(out)),
                                               sha256=digest(frame))), file=events, flush=True)
+
+    if args.render:
+        if observations:
+            observations.verify()
+        elif digest(scene) != source or mesh_pins(scene) != report['mesh_sha256']:
+            raise SystemExit('scene or mesh changed during render')
+        if digest(cli) != report['cli_sha256'] or digest(out/'inputs.json') != inputs_hash:
+            raise SystemExit('renderer or input report changed during render')
+        completion = dict(schema='optic_render_range_v1', range_id=batch,
+                          inputs_sha256=inputs_hash, events_sha256=digest(out/'events.jsonl'))
+        with (out/'range.json').open('x') as marker:
+            marker.write(json.dumps(completion, indent=2)+'\n')
+        print(json.dumps(dict(range_sha256=digest(out/'range.json'))), flush=True)
 
 
 if __name__ == '__main__':
