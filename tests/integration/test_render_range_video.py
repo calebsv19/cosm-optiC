@@ -11,6 +11,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(REPO/'tools'))
 from render_range_receipt import validated_range
 from render_range_video import deliver
+from render_range_crop import review
 from render_scene_frames import digest
 from spectral_room_testbench import scene_root, plane, v
 
@@ -21,6 +22,27 @@ def refuse(fn):
     except (ValueError, OSError):
         return
     raise AssertionError('unexpected range admission')
+
+
+def check_crop(movie, rate):
+    out = movie.with_suffix('.crop')
+    seal = digest(movie.with_suffix('.mp4.json'))
+    window = [3, 5, 61, 37]
+    pin = review(movie, seal, window, out)
+    assert review(movie, seal, window, out, True) == pin
+    data = json.loads((out/'review.json').read_bytes())
+    frames = data['frames']
+    assert [Fraction(f['pts']) for f in frames] == [i/rate for i in range(3)]
+    assert all(f['seconds'] is None for f in frames)
+    assert frames[1]['sha256'] == frames[2]['sha256']
+    refuse(lambda: review(movie, '0'*64, window, out, True))
+    refuse(lambda: review(movie, seal, window, out))
+    refuse(lambda: review(movie, seal, [0,0,81,1], out.parent/'outside'))
+    refuse(lambda: review(movie, seal, [4,5,61,37], out, True))
+    image = out/frames[2]['path']
+    image.write_bytes(image.read_bytes()+b'changed')
+    refuse(lambda: review(movie, seal, window, out, True))
+    print('PASS lossless odd pixel crop, hold, PTS, changed window, pin, bounds and byte checks')
 
 
 def pairs(root, cli, source, encoder):
@@ -43,6 +65,7 @@ def pairs(root, cli, source, encoder):
     assert all(r['origin']['kind']=='authored_still' and 'seconds' not in r['origin'] for r in requests)
     assert requests[0]['first_camera'] != requests[1]['first_camera'] == requests[2]['first_camera']
     assert [f['pts'] for f in proof['source']['frames']]==['0','1/12','1/6']
+    check_crop(movie, rate)
     for file in (source,a,b):
         raw = file.read_bytes()
         file.write_bytes(raw+b' ')
@@ -81,6 +104,8 @@ def check(root, cli, encoder):
         proof = deliver(folder,path,rate,pin,encoder)
         assert proof['all_pts_exact'] and proof['decoded'] and Fraction(proof['duration'])==3/rate
         assert proof==deliver(folder,path,rate,pin,encoder,verify=True)
+        if rate.denominator != 1:
+            check_crop(path, rate)
         refuse(lambda:deliver(folder,path,rate,pin,encoder))
         path.write_bytes(path.read_bytes()+b'changed')
         refuse(lambda:deliver(folder,path,rate,pin,encoder,verify=True))
