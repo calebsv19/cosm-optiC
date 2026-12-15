@@ -69,6 +69,7 @@ def validated_range(root, rate, pin=None):
                 'changed scene or referenced mesh')
     groups = {}
     frames = []
+    booked_slots = {}
     integrator = 'direct_light' if studio else mode
     common = None
     for op in ('preflight','render'):
@@ -80,7 +81,10 @@ def validated_range(root, rate, pin=None):
                 scene, camera, origin = observations.frame(index, rgb=rgb) if observations else (source,None,None)
                 if observations or inputs['derive_glass']:
                     require(meta['start']==index and meta.get('origin')==origin, f'wrong origin {index}')
-                author = read_strict(scene.read_text()).get('extensions',{}).get('ray_tracing',{}).get('authoring',{})
+                doc = read_strict(scene.read_text())
+                if context and 'slot_filenames_sha256' in context:
+                    booked_slots[index] = contexts.additional_bindings(context, doc)
+                author = doc.get('extensions',{}).get('ray_tracing',{}).get('authoring',{})
                 require('sequence' not in author and 'camera_rig' not in author,
                         'authored clocks and rigs require their own sequence delivery checks')
                 request, sha = checked(f'request_{index}.json')
@@ -146,6 +150,7 @@ def validated_range(root, rate, pin=None):
                     if key in record['inspection']:
                         require(record['inspection'][key]==budget[key],f'unconfirmed {key} at {index}')
             if observations:
+                contexts.confirm_bindings(booked_slots.get(index), summary)
                 check_camera(summary,record['inspection'])
                 if rgb:
                     require(event['diagnostics'] == summary['diagnostics'],

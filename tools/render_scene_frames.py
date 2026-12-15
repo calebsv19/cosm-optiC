@@ -131,6 +131,7 @@ def main():
             for start in range(args.start, end, count):
                 if observations:
                     scene, inspection, origin = observations.frame(start, rgb=rgb)
+                    expected_slots = contexts.additional_bindings(context, read_strict(scene.read_text()))
                 elif digest(scene) != source:
                     raise SystemExit('scene changed after admission')
                 target = out/f'output_{start}'
@@ -201,6 +202,12 @@ def main():
                                 raise SystemExit(f'unconfirmed pinned {kind} settings')
                             if line.encode() in messages:
                                 print(line, file=log)
+                        slot_count = len(context.get('slot_filenames_sha256', {}))
+                        if slot_count and not result.returncode:
+                            line = f'INFO: Loaded {slot_count} pinned material slots'
+                            if messages.count(line.encode()) != 1:
+                                raise SystemExit('native CLI did not confirm additional presets, rebuild the headless CLI')
+                            print(line, file=log)
                         if b'AddressSanitizer' in result.stdout or b'runtime error:' in result.stdout:
                             raise SystemExit('native sanitizer diagnostic in pinned render')
                         print('native exit', result.returncode, file=log)
@@ -239,6 +246,7 @@ def main():
                             if key in requested and budget.get(key) != requested[key]:
                                 raise SystemExit(f'native CLI did not confirm {key}')
                     if observations and not result.returncode:
+                        contexts.confirm_bindings(expected_slots, receipt)
                         check_camera(receipt, inspection)
                         if rgb:
                             check_rgb(receipt, args.mode, inspection, op == 'render', origin['resources'])

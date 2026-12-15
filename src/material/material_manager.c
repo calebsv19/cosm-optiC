@@ -106,6 +106,32 @@ static int MaterialManagerPresetIdForFilename(const char* filename) {
     return -1;
 }
 
+static Material NewAdditionalMaterial(void) {
+    return (Material){
+        .diffuse = 0.8f, .specular = 0.05f, .reflectivity = 0.1f, .roughness = 0.6f,
+        .base_color = vec3(1,1,1), .emissive = vec3(0,0,0), .metallic = 0.0f,
+        .transparency = 0.0f, .ior = 1.0f, .absorption_distance = 1.0f, .thin_walled = false
+    };
+}
+
+// Local headless snapshots stage only the six built-ins in materials/.
+// Preserve explicitly selected legacy indices without relying on readdir.
+bool MaterialManagerAppendPinnedSlots(int count) {
+    if (!gInit || gMatLib.count != MATERIAL_PRESET_TRANSPARENT + 1 ||
+        count <= 0 || count > MAX_MATERIALS - gMatLib.count) return false;
+    MaterialLibrary candidate = gMatLib;
+    for (int i = 0; i < count; ++i) {
+        int slot = candidate.count;
+        char path[64];
+        snprintf(path, sizeof(path), "config/pinned_slots/%d.json", slot);
+        Material material = NewAdditionalMaterial();
+        if (!LoadMaterialFromJsonFile(path, &material) ||
+            MaterialAdd(&candidate, material) != slot) return false;
+    }
+    gMatLib = candidate;
+    return true;
+}
+
 void MaterialManagerLoadDir(const char* dirPath) {
     if (!gInit) MaterialManagerInit();
     if (!dirPath) return;
@@ -124,11 +150,7 @@ void MaterialManagerLoadDir(const char* dirPath) {
         snprintf(path, sizeof(path), "%s/%s", dirPath, ent->d_name);
         preset_id = MaterialManagerPresetIdForFilename(ent->d_name);
 
-        Material m = {
-            .diffuse = 0.8f, .specular = 0.05f, .reflectivity = 0.1f, .roughness = 0.6f,
-            .base_color = vec3(1,1,1), .emissive = vec3(0,0,0), .metallic = 0.0f,
-            .transparency = 0.0f, .ior = 1.0f, .absorption_distance = 1.0f, .thin_walled = false
-        };
+        Material m = NewAdditionalMaterial();
         if (preset_id >= 0 && preset_id < lib.count) {
             m = lib.materials[preset_id];
         }

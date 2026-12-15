@@ -9,6 +9,7 @@ const Material* MaterialManagerGet(int id);
 int  MaterialManagerDefaultId(void);
 int  MaterialManagerCount(void);
 void MaterialManagerResetDefaults(void);
+bool MaterialManagerAppendPinnedSlots(int count);
 void MaterialManagerLoadDir(const char* dirPath);
 
 #endif // MATERIAL_MANAGER_H

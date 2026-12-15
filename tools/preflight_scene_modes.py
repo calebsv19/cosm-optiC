@@ -26,6 +26,8 @@ def probe(args, mode, folder, projected):
             command.extend(['--studio-spheres',args.studio_spheres])
     if args.frames_pin:
         command.extend(['--frames-pin', args.frames_pin, '--context-pin', args.context['digest']])
+        for key, name in args.material_slot or []:
+            command.extend(['--material-slot', key, name])
         if args.defaults_dir:
             command.extend(['--defaults-dir', args.defaults_dir])
     if args.inspection:

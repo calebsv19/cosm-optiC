@@ -25,6 +25,7 @@
 #include "config/config_file_io.h"
 #include "app/animation.h"
 #include "config/config_manager.h"
+#include "material/material_manager.h"
 #include "import/runtime_scene_bridge.h"
 #include "render/integrators/integrator_common.h"
 #include "render/pipeline/ray_tracing2_native3d_overlay.h"
@@ -258,6 +259,19 @@ static int run_preflight(const RayTracingAgentRenderRequest *request,
         return 3;
     }
     LoadAllSettings();
+    const char *slots = getenv("RAY_TRACING_PINNED_MATERIAL_COUNT");
+    if (slots) {
+        char *end = NULL;
+        long count = strtol(slots, &end, 10);
+        if (*end || count < 1 || count > MAX_MATERIALS ||
+            !MaterialManagerAppendPinnedSlots((int)count)) {
+            snprintf(preflight.diagnostics, sizeof(preflight.diagnostics),
+                     "failed to load pinned material slots");
+            *out_preflight = preflight;
+            return 3;
+        }
+        printf("INFO: Loaded %ld pinned material slots\n", count);
+    }
     animSettings.spaceMode = SPACE_MODE_3D;
     animSettings.interactiveMode = false;
     animSettings.integratorMode3D = spectral ? (RayTracingHeadlessSpectral_IsOrdinary(request)?RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL:RAY_TRACING_3D_INTEGRATOR_DIRECT_LIGHT)
