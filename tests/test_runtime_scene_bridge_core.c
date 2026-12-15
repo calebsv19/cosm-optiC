@@ -59,6 +59,23 @@ static int test_runtime_scene_bridge_rejects_malformed_runtime_payload(void) {
     return 0;
 }
 
+static void test_runtime_scene_bridge_declared_version(void) {
+    const char *versions[] = {NULL, "1", "-1", "0", "2", "4294967297", "18446744073709551616",
+                              "null", "true", "1.0", "\"1\""};
+    for (size_t i = 0; i < sizeof(versions) / sizeof(versions[0]); ++i) {
+        char json[384];
+        RuntimeSceneBridgePreflight preflight;
+        snprintf(json, sizeof(json),
+                 "{\"schema_family\":\"codework_scene\",\"schema_variant\":\"scene_runtime_v1\","
+                 "%s%s%s\"scene_id\":\"version_test\",\"unit_system\":\"meters\",\"world_scale\":1,"
+                 "\"objects\":[],\"constraints\":[],\"extensions\":{}}",
+                 versions[i] ? "\"schema_version\":" : "", versions[i] ? versions[i] : "", versions[i] ? "," : "");
+        bool ok = runtime_scene_bridge_preflight_json(json, &preflight);
+        assert_true("runtime_scene_version", ok == (i < 2));
+        if (i >= 2) assert_true("runtime_scene_version_diagnostic", strstr(preflight.diagnostics, "schema_version") != NULL);
+    }
+}
+
 static int test_runtime_scene_bridge_optional_lanes_default_deterministic(void) {
     const char *runtime_json_missing_optional_lanes =
         "{"
@@ -1435,6 +1452,7 @@ int run_test_runtime_scene_bridge_core_tests(void) {
     test_runtime_scene_bridge_preflight_accepts_runtime_contract();
     test_runtime_scene_bridge_rejects_authoring_variant();
     test_runtime_scene_bridge_rejects_malformed_runtime_payload();
+    test_runtime_scene_bridge_declared_version();
     test_runtime_scene_bridge_optional_lanes_default_deterministic();
     test_runtime_scene_bridge_rejects_noncanonical_unit_system();
     test_runtime_scene_bridge_apply_uses_world_scale_mapping();

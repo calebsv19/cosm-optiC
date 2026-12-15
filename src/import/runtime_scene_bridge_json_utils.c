@@ -199,6 +199,7 @@ static bool runtime_scene_bridge_validate_visual_proxies(json_object* root,
 bool runtime_scene_bridge_validate_root(json_object *root, RuntimeSceneBridgePreflight *out_preflight) {
     json_object *schema_family = NULL;
     json_object *schema_variant = NULL;
+    json_object *schema_version = NULL;
     json_object *scene_id = NULL;
     json_object *unit_system = NULL;
     json_object *world_scale = NULL;
@@ -231,6 +232,13 @@ bool runtime_scene_bridge_validate_root(json_object *root, RuntimeSceneBridgePre
     schema_variant_str = json_object_get_string(schema_variant);
     if (!schema_variant_str || strcmp(schema_variant_str, "scene_runtime_v1") != 0) {
         runtime_scene_bridge_preflight_diag(out_preflight, "schema_variant must be scene_runtime_v1");
+        return false;
+    }
+
+    /* Older runtime exports omitted the version. Never coerce a declared one. */
+    if (json_object_object_get_ex(root, "schema_version", &schema_version) &&
+        (!json_object_is_type(schema_version, json_type_int) || json_object_get_int64(schema_version) != 1)) {
+        runtime_scene_bridge_preflight_diag(out_preflight, "schema_version must be integer 1 for scene_runtime_v1");
         return false;
     }
 
