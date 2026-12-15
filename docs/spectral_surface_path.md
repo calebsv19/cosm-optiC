@@ -785,6 +785,27 @@ translation, see [V3 physical shutter](v3_physical_shutter.md).
 
 ## Smooth glass and surface caustics
 
+### Primitive bindings and explicit rows
+
+Ordinary V3 prepares a lookup per evaluated primitive. Parallel bands
+borrow the same lookup until the frame finishes. Geometry can exceed 32
+primitives while the explicit `surface_path_v1.materials` array still has
+a combined limit of 32 rows, including glass. Rows bind by object ID.
+Keep a separate binding for each glass instance, even when sharing a mesh.
+The ordinary native path evaluates repeated opaque surfaces using their
+own hit data and native materials. Omit the material array for all-native
+opaque scenes. In a smooth-glass camera path with zero caustic passes, list
+the glass objects and any explicit overrides and leave other opaque objects
+unlisted. Those receivers use the native RGB basis approximation. Distinct
+spectral reflectance rows are never merged merely because their colors match.
+
+Native sources remain limited to 32 enabled lights. A separate diagnostic
+table holds 32 authored graph dielectric F0 entries. An explicit
+`opaque_dielectric` row overrides that object's graph F0 and uses an
+explicit material slot instead. Scenes exceeding the readback table are
+refused with the first excess ID. Native import limits, work budgets,
+physical shutter admission and calibration routes remain independent.
+
 ### Separate closed glass objects in sharp camera paths
 
 For multiple glass bodies set `caustics.passes` to zero and include one row per

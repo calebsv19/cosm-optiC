@@ -1,6 +1,49 @@
 # RayTracing Headless Agent Render CLI
 
 
+## Check native modes on one scene
+
+Run from the checkout with a freshly built local headless CLI. Use a new
+output directory. The first example compares an editable scene at frame
+zero. The second checks one observation from a sealed sequence with its
+producer-supplied SHA-256 pin and camera.
+
+```sh
+python3 tools/preflight_scene_modes.py scene.json --inspection camera.json \
+  --cli path/to/ray_tracing_render_headless --out new-modes --size 320 180
+python3 tools/preflight_scene_modes.py path/to/observations --frames-pin "$PIN" \
+  --frame 7 --cli path/to/ray_tracing_render_headless --out new-pose-check \
+  --modes direct_light glass_studio disney_v2 disney_v3_spectral \
+  --derive-glass --rgb-anchors
+```
+
+Omit `--inspection` to use the editable scene camera. A supplied inspection
+file can contain only camera position, look-at and zoom. By default the tool
+asks the CLI about the four modes above. Pass `--modes` with specific
+integrator labels or the `glass_studio` inspection preset to narrow or
+extend the comparison. Each probe requests native preflight only. It never
+renders or selects a replacement mode. Admission establishes preparation
+for that address, size and camera. It cannot establish visible transmission,
+sampling quality or suitability for a whole sequence.
+
+`--derive-glass` adds a separate V3 probe alongside unmodified V3.
+`--rgb-anchors` explicitly permits the three-point tint approximation
+described below. The projected probe checks glass IDs in the native receipt
+and lists native opaque receivers. A common result is that V3 needs
+optical entries and the projected probe supplies them. Both results remain
+visible. Explicit spectral light replacement requires a separate render
+helper invocation.
+
+Read stdout or `modes.json` for each requested mode, projection flag,
+admission, stage, reason and available approximations. Each probe directory
+contains its own input and execution records. The helper stage covers input
+and projection errors, the native stage reports CLI decisions and the
+receipt stage checks route and camera agreement. Exit 0 means all probes
+passed, 1 means at least one failed and 2 means the comparison could not
+be completed. Keep external scene dependencies stable during comparison.
+Pinned raw RGB and V3 checks are preflight only. For pinned rendering use
+the studio preset or an explicit V3 projection.
+
 ## Render an authored scene or frame range
 
 From the checkout root, select a freshly built CLI and an unused output directory.
@@ -126,8 +169,8 @@ and the camera must clear a one-micrometer margin. Touching, nesting and
 overlaps are unsupported. Disjoint concave meshes or exhausted searches
 can still fail. Simplify meshes or increase clearance for inspection.
 For opaque framing checks, omit the preset and use plain Direct Light.
-For spectral transport see the V3 workflow below, which has its own
-32-primitive tables and additional material constraints.
+For spectral transport see the V3 workflow below and its separate
+[material and source limits](spectral_surface_path.md#primitive-bindings-and-explicit-rows).
 
 Exclude curves, volumes, emissive geometry, compound ingestion, adaptive
 sampling, denoising, sampling windows, checkpoints and lobe sample overrides.
