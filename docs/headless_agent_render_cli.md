@@ -515,6 +515,57 @@ must agree with the projection. There is no pose interpolation or live
 material evaluation here. A static peer can receive different indirect
 lighting as another surface moves or changes color.
 
+#### Play a sampled camera over moving, keyed surfaces
+
+For a camera derivative marked `origin.composition_shots`, use its own
+`frames.json` pin. Keep `parent.json`, the original requests under
+`parent/`, the sampled camera files under `cameras/` and the placement
+and material inputs together. Preflight and rendering take the sealed
+child film dimensions automatically. A conflicting `--size` is rejected.
+
+For example, to reproduce an 81-frame, 24 fps survey with the source
+Disney V2 lighting, run the following from the checkout. Use fresh output
+paths, the agreed render context and the pin for the camera derivative.
+
+```sh
+python3 -B tools/preflight_scene_modes.py "$SOURCE" --frames-pin "$PIN" \
+  --cli "$CLI" --context-pin "$CONTEXT" --frame 34 --modes disney_v2 --out "$PROBE"
+python3 -B tools/render_scene_frames.py "$SOURCE" --frames-pin "$PIN" \
+  --cli "$CLI" --context-pin "$CONTEXT" --mode disney_v2 --count 81 --render --out "$RANGE"
+```
+
+Use the printed `range_sha256` for `RANGE_PIN`. Set `MOVIE` to a new
+`.mov` path. For other shots supply the actual count and use the rational
+rate in `presentation.rate`, for example `--rate 24000/1001`. Selecting
+another rate explicitly retimes playback. A selected span keeps its original
+presentation frame and shot offset in provenance. The new movie starts
+at PTS zero.
+
+```sh
+python3 -B tools/render_range_video.py --range "$RANGE" --range-pin "$RANGE_PIN" \
+  --rate 24 --encoder png --output "$MOVIE"
+python3 -B tools/render_range_video.py --range "$RANGE" --range-pin "$RANGE_PIN" \
+  --rate 24 --encoder png --output "$MOVIE" --verify
+```
+
+Each child request keeps the parent's observation, resources and lighting.
+The reader rechecks the original placement and graph, the source sample
+digest before conversion, position in metres after translation, forward
+direction, zoom and request identity. The inspection camera uses a 55°
+base vertical FOV with zoom derived from the sample's vertical FOV. Roll
+and vertical views outside the native pitch range are unsupported. Source
+near and far values are metadata. The native primary ray interval still
+applies, including the 0.1 m near plane. Check actual hits and framing.
+
+In the movie receipt, inspect each request's `origin.presentation`.
+The four independent times are `pts_s` for presentation, `camera_s` for
+the sampled camera, `placement_s` for the rigid pose and `simulation_s`
+for the authored material observation. A static camera can span different
+material keys. A camera move can reuse the same placed scene. The parent
+pin is in `origin.composition_shots.source_pin`, the camera file pin in
+`origin.camera_source.pin` and the pre-conversion sample digest in
+`origin.presentation.sample_sha256`.
+
 #### Animate the camera over material history
 
 For a sealed material shot range, use the ordinary pinned RGB commands
