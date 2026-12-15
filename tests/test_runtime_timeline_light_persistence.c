@@ -113,7 +113,15 @@ static bool light_timeline_geometry_fits(const SDL_Rect* panel) {
             geometry.footer_hint.y;
 }
 
-static int test_light_timeline_responsive_geometry(void) {
+/* Keep the large document and scene fixtures in separate stack frames.
+ * At -O3 merging cases leaves too little stack for nested scene evaluation. */
+#if defined(__GNUC__) || defined(__clang__)
+#define LIGHT_CASE_NOINLINE __attribute__((noinline))
+#else
+#define LIGHT_CASE_NOINLINE
+#endif
+
+static LIGHT_CASE_NOINLINE int test_light_timeline_responsive_geometry(void) {
     const SDL_Rect compact_panel = {10, 20, 340, 220};
     const SDL_Rect standard_panel = {10, 20, 760, 300};
     SceneEditorLightTimelinePanelGeometry compact;
@@ -163,7 +171,7 @@ static int test_light_timeline_responsive_geometry(void) {
     return 0;
 }
 
-static int test_light_timeline_roundtrip_and_evaluation(void) {
+static LIGHT_CASE_NOINLINE int test_light_timeline_roundtrip_and_evaluation(void) {
     const int old_space_mode = animSettings.spaceMode;
     RuntimeSceneLightTimelineDocument document;
     RuntimeSceneLightTimelineDocument reopened;
@@ -212,7 +220,7 @@ static int test_light_timeline_roundtrip_and_evaluation(void) {
     return 0;
 }
 
-static int test_light_timeline_legacy_path_and_transactional_refusal(void) {
+static LIGHT_CASE_NOINLINE int test_light_timeline_legacy_path_and_transactional_refusal(void) {
     RuntimeSceneLightTimelineDocument document;
     RuntimeSceneLightTimelineDocument sentinel;
     RuntimeSceneLightTimelineDocument original;
@@ -324,7 +332,7 @@ static bool light_timeline_add_intensity_track(
         TIMELINE_STATUS_OK;
 }
 
-static int test_light_timeline_schema_v2_multitrack_contract(void) {
+static LIGHT_CASE_NOINLINE int test_light_timeline_schema_v2_multitrack_contract(void) {
     RuntimeSceneLightTimelineDocument legacy;
     RuntimeSceneLightTimelineDocument reopened;
     RuntimeSceneLightTimelineDocument invalid;
@@ -455,7 +463,7 @@ static int test_light_timeline_schema_v2_multitrack_contract(void) {
     return 0;
 }
 
-static int test_light_timeline_intensity_evaluated_scene_parity(void) {
+static LIGHT_CASE_NOINLINE int test_light_timeline_intensity_evaluated_scene_parity(void) {
     RuntimeSceneBridgePreflight summary;
     RuntimeSceneLightTimelineDocument document;
     RayEvaluatedSceneServiceResult base;
@@ -621,7 +629,7 @@ static int test_light_timeline_intensity_evaluated_scene_parity(void) {
     return 0;
 }
 
-static int test_light_timeline_runtime_bridge_headless_inspection(void) {
+static LIGHT_CASE_NOINLINE int test_light_timeline_runtime_bridge_headless_inspection(void) {
     RuntimeSceneBridgePreflight summary;
     TimelineLightMotionSample sample;
     json_object* valid = runtime_scene_with_light_timeline("light/key");
@@ -694,7 +702,7 @@ static int test_light_timeline_runtime_bridge_headless_inspection(void) {
     return 0;
 }
 
-static int test_light_timeline_ui_acceptance_roundtrip(void) {
+static LIGHT_CASE_NOINLINE int test_light_timeline_ui_acceptance_roundtrip(void) {
     const char* runtime_path = "/tmp/ray_tracing_light_timeline_ui_acceptance_runtime.json";
     SceneConfig saved_scene = sceneSettings;
     AnimationConfig saved_animation = animSettings;
@@ -1227,7 +1235,7 @@ static int test_light_timeline_ui_acceptance_roundtrip(void) {
     return 0;
 }
 
-static int test_short_default_timeline_expands_for_authoring(void) {
+static LIGHT_CASE_NOINLINE int test_short_default_timeline_expands_for_authoring(void) {
     RuntimeSceneLightTimelineDocument document;
     TimelineTrack track;
     TimelineTrack anchor_track;
@@ -1372,7 +1380,7 @@ static int test_short_default_timeline_expands_for_authoring(void) {
     return 0;
 }
 
-static int test_new_timeline_keys_are_independent_of_path_points(void) {
+static LIGHT_CASE_NOINLINE int test_new_timeline_keys_are_independent_of_path_points(void) {
     SceneConfig saved_scene = sceneSettings;
     AnimationConfig saved_animation = animSettings;
     RuntimeSceneBridgePreflight summary;
@@ -1479,7 +1487,7 @@ static int test_new_timeline_keys_are_independent_of_path_points(void) {
     return 0;
 }
 
-static int test_light_timeline_stable_selection_identity(void) {
+static LIGHT_CASE_NOINLINE int test_light_timeline_stable_selection_identity(void) {
     SceneEditorLightTimelineSelection selection;
     RuntimeLightSource3D lights[2];
     size_t index = SIZE_MAX;
@@ -1520,7 +1528,7 @@ static int test_light_timeline_stable_selection_identity(void) {
     return 0;
 }
 
-static int test_light_timeline_cubic_operability_and_validity(void) {
+static LIGHT_CASE_NOINLINE int test_light_timeline_cubic_operability_and_validity(void) {
     static RuntimeSceneLightTimelineDocument document;
     static RuntimeSceneLightTimelineDocument reopened;
     static TimelineTrack track;
@@ -1730,6 +1738,8 @@ static int test_light_timeline_cubic_operability_and_validity(void) {
     }
     return 0;
 }
+
+#undef LIGHT_CASE_NOINLINE
 
 int run_test_runtime_timeline_light_persistence_tests(void) {
     test_light_timeline_responsive_geometry();
