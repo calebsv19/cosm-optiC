@@ -5,5 +5,5 @@ Vec3 RuntimeStudioPreview_Sky(const RuntimeStudioEnvironment *env,Vec3 direction
 bool RuntimeStudioPreview_Admit(const RuntimeScene3D *scene,char *diag,size_t size);
 Vec3 RuntimeStudioPreview_Shade(const RuntimeScene3D *scene,const RuntimePrimaryHit3DResult *primary,
     const RuntimeMaterialPayload3D *payload,const RuntimeNative3DSamplingContext *sampling,
-    RuntimeNative3DRenderStats *stats);
+    RuntimeNative3DRenderStats *stats,Vec3 local);
 #endif

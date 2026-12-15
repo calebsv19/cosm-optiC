@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import shutil
+import studio_rotation
 
 from scene_workflow_bundle import contained, references
 from shutter_sequence import file_digest, read_json, require
@@ -15,6 +16,7 @@ def studio_inputs(scene, doc, profile):
     profile = profile.absolute()
     digest = file_digest(profile)
     settings = read_json(profile)
+    studio_rotation.validate(settings)
     require(type(settings) is dict and settings.keys() <= CONTROLS,
             "studio profile accepts only glass_studio controls")
     require(file_digest(profile) == digest, "studio profile changed while planning")
@@ -70,7 +72,7 @@ def studio_readback(plan, summary, frame):
             render.get("temporal_frames") == plan["temporal_passes"] and render.get("denoise_enabled") is False and
             not any(inspection.get(f"has_camera_{key}_override") for key in ("position", "look_at", "zoom")),
             f"native studio sampling or camera mismatch at frame {frame}")
-    for key, value in plan["studio"]["settings"].items():
+    for key, value in studio_rotation.evaluate(plan["studio"]["settings"], frame).items():
         actual = budget if key in ("studio_exposure_ev", "studio_card_gain", "studio_pixel_budget") else inspection
         require(key in actual and actual[key] == value, f"native CLI did not confirm {key}")
     audit = summary["object_audit_summary"]
@@ -84,4 +86,4 @@ def studio_readback(plan, summary, frame):
             "hits": [{k: obj[k] for k in ("object_id", "center", "primary_hit_pixels")}
                      for obj in summary["object_audit"]],
             "studio": {key: inspection[key] for key in ("glass_studio", "studio_shadow_model",
-                       "studio_environment_model") if key in inspection}}
+                       "studio_environment_model", "studio_receiver_model", "studio_environment") if key in inspection}}

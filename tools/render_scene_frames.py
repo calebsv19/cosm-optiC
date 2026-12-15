@@ -2,6 +2,7 @@
 """Preflight an authored scene or render an ordered range with the native local CLI."""
 from spectral_scene_inputs import PINNED_RGB, Observations, check_rgb, check_camera, project, read_strict
 import argparse
+import studio_rotation
 from authored_poses import AuthoredPoses
 import pinned_render_context as contexts
 import pinned_exact_reuse as holds
@@ -39,7 +40,7 @@ def projection_arguments(parser):
     parser.add_argument('--studio-passes', type=int, choices=(1,2,3,4))
     parser.add_argument('--studio-shadow-mode', choices=('stable_disk','stable_chord'),
                         help='fixed sphere lamp samples, optional measured glass chords for straight shadows')
-    parser.add_argument('--studio-environment', type=Path, help='glass_studio gradient, receiver and distant card JSON')
+    parser.add_argument('--studio-environment', type=Path, help='glass_studio gradient, receivers, rotation_degrees scalar or source-indexed array and distant cards')
     parser.add_argument('--studio-spheres', type=Path, help='JSON map of exact object IDs to local preview radii')
     parser.add_argument('--studio-exposure-ev', type=float, help='whole image exposure in stops (-6 to 6)')
     parser.add_argument('--studio-card-gain', type=float, help='glass card multiplier (0 to 8)')
@@ -94,6 +95,8 @@ def main(argv=None, *, native_check=None, projection=None, reuse=None):
         studio_options['studio_shadow_mode'] = args.studio_shadow_mode
     if args.studio_environment:
         studio_options['studio_environment'] = read_strict(args.studio_environment.read_text())
+    studio_rotation.validate(studio_options)
+    studio_rotation.evaluate(studio_options, args.start + args.count - 1)
     if args.studio_spheres:
         studio_options['studio_spheres'] = read_strict(args.studio_spheres.read_text())
     if (args.studio_passes or studio_options) and not studio:
@@ -145,6 +148,8 @@ def main(argv=None, *, native_check=None, projection=None, reuse=None):
                   workers=args.workers, size=args.size, derive_glass=args.derive_glass,
                   rgb_anchors=args.rgb_anchors, replace_native_lights=args.replace_native_lights,
                   profile_sha256=hashlib.sha256(profile.encode()).hexdigest() if profile else None)
+    if 'studio_environment' in studio_options:
+        report['studio_environment'] = studio_options['studio_environment']
     if projection is not None:
         report["delivery_projection"] = projection
     if args.macro_parent:
@@ -196,7 +201,7 @@ def main(argv=None, *, native_check=None, projection=None, reuse=None):
                         payload['inspection'] = dict(inspection or {}, preset='glass_studio')
                         if studio_options.keys() & payload['inspection'].keys():
                             parser.error('specify each studio setting once')
-                        payload['inspection'].update(studio_options)
+                        payload['inspection'].update(studio_rotation.evaluate(studio_options, start))
                         if observations:
                             print(json.dumps(dict(start=start, origin=origin, lighting='native',
                                                   preset='glass_studio')), file=events, flush=True)
@@ -277,6 +282,9 @@ def main(argv=None, *, native_check=None, projection=None, reuse=None):
                                 (not receipt['inspection'].get('studio_environment_model') or
                                  receipt['inspection'].get('studio_environment') != requested['studio_environment'])):
                             raise SystemExit('native CLI did not confirm the studio environment')
+                        if (requested.get('studio_environment', {}).get('receivers') and
+                                not receipt['inspection'].get('studio_receiver_model')):
+                            raise SystemExit('native CLI did not confirm receiver reflections')
                         if ('studio_spheres' in requested and
                                 receipt['inspection'].get('studio_spheres') != requested['studio_spheres']):
                             raise SystemExit('native CLI did not confirm analytic preview geometry')

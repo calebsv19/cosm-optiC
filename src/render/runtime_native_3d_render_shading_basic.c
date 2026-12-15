@@ -75,7 +75,7 @@ bool runtime_native_3d_render_shade_direct_light(float* radiance_buffer,
                     !RuntimeMaterialPayload3D_ResolveFromHit(&primary_trace.primary.hitInfo,payload)) return false;
                 primary_trace.payloadResolved=true;
                 if (payload->hasGlassTransportOverride) {
-                    Vec3 color=RuntimeStudioPreview_Shade(scene,&primary_trace.primary,payload,sampling,&stats);
+                    Vec3 color=RuntimeStudioPreview_Shade(scene,&primary_trace.primary,payload,sampling,&stats,vec3(0,0,0));
                     ++stats.hitPixelCount;
                     double peak=fmax(color.x,fmax(color.y,color.z));
                     if (peak>0) ++stats.visiblePixelCount;
@@ -151,6 +151,15 @@ bool runtime_native_3d_render_shade_direct_light(float* radiance_buffer,
                 result.radianceR*=tint.x;
                 result.radianceG*=tint.y;
                 result.radianceB*=tint.z;
+                if (scene->studioEnvironment.receiverCount && primary_trace.primary.hit &&
+                    !(primary_trace.payload.transparency>0)) {
+                    Vec3 local=vec3(result.radianceR,result.radianceG,result.radianceB);
+                    Vec3 c=RuntimeStudioPreview_Shade(scene,&primary_trace.primary,&primary_trace.payload,
+                                                     sampling,&stats,local);
+                    result.radianceR=c.x;
+                    result.radianceG=c.y;
+                    result.radianceB=c.z;
+                }
                 result.radiance=fmax(result.radianceR,fmax(result.radianceG,result.radianceB));
             }
             if (result.radiance > stats.maxRadiance) {

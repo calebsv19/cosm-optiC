@@ -4,6 +4,7 @@
 #include <stdbool.h>
 
 #define RUNTIME_STUDIO_CARD_LIMIT 8
+#define RUNTIME_STUDIO_RECEIVER_LIMIT 16
 
 typedef enum {
     STUDIO_SHADOW_DEFAULT,
@@ -20,7 +21,10 @@ typedef struct {
 typedef struct {
     bool enabled;
     Vec3 lower, upper, receiver;
-    double reflection, transmission;
+    double reflection, transmission, receiverCards;
+    int receiverCount;
+    char ids[RUNTIME_STUDIO_RECEIVER_LIMIT][64];
+    double weights[RUNTIME_STUDIO_RECEIVER_LIMIT];
     int count;
     RuntimeStudioCard cards[RUNTIME_STUDIO_CARD_LIMIT];
 } RuntimeStudioEnvironment;

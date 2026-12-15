@@ -1,4 +1,5 @@
 """Provenance and native checks for opt-in projections of pinned RGB requests."""
+import studio_rotation
 from copy import deepcopy
 from fractions import Fraction
 from pathlib import Path
@@ -43,7 +44,7 @@ def check_source(document, origin, projection):
             'unapproved inspection replacement')
 
 
-def check_request(inputs, q, doc, meta, camera, original):
+def check_request(inputs, q, doc, meta, camera, original, index):
     projection = inputs['delivery_projection']
     source = projection['source']
     options = projection['options']
@@ -59,6 +60,7 @@ def check_request(inputs, q, doc, meta, camera, original):
     require(q.get('resources')==projection['resources']==resources, 'wrong projected CPU budget')
     if inputs['mode']=='glass_studio':
         controls = {k:v for k,v in options.items() if k.startswith('studio_') and k!='studio_passes'}
+        controls = studio_rotation.evaluate(controls, index)
         require(identity(q['inspection'])==identity(dict(camera,preset='glass_studio',**controls))
                 and q['render']['temporal_frames']==options.get('studio_passes',1)
                 and q['render']['denoise_enabled'] is False and 'spectral' not in q
@@ -85,7 +87,9 @@ def confirm_projection(summary,q):
     if 'spectral' not in q:
         inspection = summary['inspection']
         require(summary['render']['temporal_frames']==q['render']['temporal_frames'], 'wrong studio pass count')
-        return {k:inspection[k] for k in ('glass_studio','studio_geometry','studio_environment_model',
+        if q['inspection'].get('studio_environment', {}).get('receivers'):
+            require(inspection.get('studio_receiver_model'), 'missing native receiver model')
+        return {k:inspection[k] for k in ('glass_studio','studio_geometry','studio_environment_model','studio_receiver_model','studio_environment',
                                           'studio_shadow_model') if k in inspection}
     path = q['spectral']['surface_path_v1']
     transport = summary['spectral_transport']

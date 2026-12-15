@@ -1,6 +1,7 @@
 """Validate one completed local still range without synthesizing motion receipts."""
 from fractions import Fraction
 import hashlib
+import studio_rotation
 import pinned_render_context as contexts
 import pinned_exact_reuse as holds
 from pathlib import Path
@@ -72,6 +73,7 @@ def validated_range(root, rate, pin=None):
     source = Path(inputs['scene'])
     mode = inputs['mode']
     studio = mode=='glass_studio'
+    studio_rotation.validate(inputs)
     rgb = (inputs['frames_pin'] is not None or pairs is not None) and mode in PINNED_RGB
     group = 1 if rgb or studio or mode=='disney_v3_spectral' else count
     observations = None
@@ -127,7 +129,7 @@ def validated_range(root, rate, pin=None):
                     require(inputs['frames_pin'] and not rgb and
                             inputs['delivery_projection']['source']['count']==len(observations.report['frames']),
                             'wrong glass delivery source')
-                    check_request(inputs,q,doc,meta,camera,original)
+                    check_request(inputs,q,doc,meta,camera,original,index)
                 settings = q.get('inspection',{})
                 film = q['render']
                 require(film['start_frame']==native and film['frame_count']==group
@@ -144,6 +146,11 @@ def validated_range(root, rate, pin=None):
                             and identity(settings)==identity(camera), f'changed exact reuse provenance at {index}')
                 controls = ({k:v for k,v in settings.items() if not (observations and k.startswith('camera_'))},
                             {k:v for k,v in film.items() if k!='start_frame'}, q.get('resources'))
+                if 'studio_environment' in inputs:
+                    expected = studio_rotation.evaluate(inputs, index)['studio_environment']
+                    require(studio and identity(settings.get('studio_environment')) == identity(expected),
+                            f'wrong authored environment at {index}')
+                    controls[0].pop('studio_environment')
                 require(common is None or common==controls, f'mixed range controls {index}')
                 common = controls
                 if observations:
@@ -196,6 +203,8 @@ def validated_range(root, rate, pin=None):
                         and ('studio_environment' not in record['inspection'] or
                              summary['inspection'].get('studio_environment_model')),
                         f'wrong studio environment at {index}')
+                if record['inspection'].get('studio_environment', {}).get('receivers'):
+                    require(summary['inspection'].get('studio_receiver_model'), 'missing receiver model')
                 budget = summary['inspection']['glass_studio']
                 for key in ('studio_card_gain','studio_exposure_ev','studio_pixel_budget'):
                     if key in record['inspection']:

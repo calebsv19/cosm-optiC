@@ -16,6 +16,7 @@ from animation_preview_review import (
     RETENTION_ACTIONS, SCHEMA as REVIEW_SCHEMA, change, inventory, job_path, manage_retention,
     recover, replace_accepted, review_lock, tree_bytes,
 )
+import studio_rotation
 from animation_preview_studio import MESH, studio_inputs, studio_readback, verify_meshes
 from scene_workflow_bundle import references
 from scene_workflow_delivery import frame_manifest
@@ -138,6 +139,7 @@ def make_plan(scene, first, last, step, pins, width, height, ambient, *, studio_
     if studio_profile is not None:
         require(ambient is None, "studio profiles cannot override ambient fill")
         plan["studio"] = studio_inputs(scene, doc, studio_profile)
+        studio_rotation.evaluate(plan["studio"]["settings"], last)
     require(len(json_bytes(plan)) + 512 * len(frames) < METADATA_BYTES, message)
     return plan
 
@@ -185,7 +187,7 @@ def native_frame(cli, workspace, plan, frame, lock_fd, cancel=None):
     run.mkdir()
     inspection = {"object_audit_enabled": False}
     if "studio" in plan:
-        inspection.update(preset="glass_studio", object_audit_enabled=True, **plan["studio"]["settings"])
+        inspection.update(preset="glass_studio", object_audit_enabled=True, **studio_rotation.evaluate(plan["studio"]["settings"], frame))
     if plan["ambient"] is not None:
         inspection.update(environment_light_mode="ambient", ambient_strength=plan["ambient"])
     request = {

@@ -51,6 +51,22 @@ static bool matches_sphere(const RuntimeScene3D *scene,int index) {
 bool RuntimeStudioPreview_Admit(const RuntimeScene3D *scene,char *diag,size_t size) {
     GlassBound glass[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES];
     int n=0;
+    const RuntimeStudioEnvironment *env=&scene->studioEnvironment;
+    for (int j=0;j<env->receiverCount;++j) {
+        int matches=0;
+        for (int i=0;i<scene->primitiveCount;++i) {
+            const RuntimePrimitive3D *prim=&scene->primitives[i];
+            if (strcmp(prim->source.objectId,env->ids[j])) continue;
+            RuntimeMaterialPayload3D p;
+            if (!RuntimeMaterialPayload3D_ResolveFromSceneObjectIndex(prim->source.sceneObjectIndex,&p) ||
+                !p.valid || p.hasGlassTransportOverride || p.transparency>0) break;
+            ++matches;
+        }
+        if (matches!=1) {
+            snprintf(diag,size,"receivers: %s requires one opaque primitive",env->ids[j]);
+            return false;
+        }
+    }
     if (scene->volume.enabled || scene->curveInstanceCount) {
         snprintf(diag,size,"remove attached volumes and curves for inspection or use ordinary Direct Light");
         return false;
@@ -92,6 +108,7 @@ typedef struct {
     const RuntimeNative3DSamplingContext *sampling;
     RuntimeNative3DRenderStats *stats;
     int remaining;
+    bool bounced;
 } Preview;
 
 static Vec3 product(Vec3 a,Vec3 b) {return vec3(a.x*b.x,a.y*b.y,a.z*b.z);}
@@ -111,10 +128,13 @@ Vec3 RuntimeStudioPreview_Sky(const RuntimeStudioEnvironment *env,Vec3 direction
     return vec3_add(vec3_scale(env->lower,1-t),vec3_scale(env->upper,t));
 }
 
-static Vec3 authored_background(const RuntimeScene3D *scene,Vec3 d,bool reflected) {
+typedef enum { GLASS_EXIT, GLASS_REFLECTION, RECEIVER_REFLECTION } Escape;
+
+static Vec3 authored_background(const RuntimeScene3D *scene,Vec3 d,Escape event) {
     const RuntimeStudioEnvironment *env=&scene->studioEnvironment;
     Vec3 sky=RuntimeStudioPreview_Sky(env,d);
-    double gain=scene->studioCardGain*(reflected?env->reflection:env->transmission);
+    double gain=scene->studioCardGain*(event==GLASS_EXIT?env->transmission:env->reflection);
+    if (event==RECEIVER_REFLECTION) gain*=env->receiverCards;
     if (gain==0) return sky;
     for (int i=0;i<env->count;++i) {
         const RuntimeStudioCard *card=&env->cards[i];
@@ -131,8 +151,8 @@ static Vec3 authored_background(const RuntimeScene3D *scene,Vec3 d,bool reflecte
     return sky;
 }
 
-static Vec3 background(const RuntimeScene3D *scene,Vec3 d,bool reflected) {
-    if (scene->studioEnvironment.enabled) return authored_background(scene,d,reflected);
+static Vec3 background(const RuntimeScene3D *scene,Vec3 d,Escape event) {
+    if (scene->studioEnvironment.enabled) return authored_background(scene,d,event);
     Vec3 c;
     RuntimeEnvironment3D_EvaluateBackgroundRGB(&scene->environment,d,&c.x,&c.y,&c.z);
     double roof=d.z>0 ? soft_card(d.x/(.72*d.z),(d.y/d.z-.42)/.23) : 0;
@@ -145,18 +165,20 @@ static Vec3 background(const RuntimeScene3D *scene,Vec3 d,bool reflected) {
 static Vec3 studio_interface(Preview *,const HitInfo3D *,const RuntimeMaterialPayload3D *,
                       Vec3,RuntimeCameraMedium3D,Vec3,int);
 
+static Vec3 receiver_color(Preview *,const HitInfo3D *,Vec3,RuntimeCameraMedium3D,Vec3,int,Vec3);
+
 static Vec3 follow(Preview *view,const HitInfo3D *hit,Vec3 direction,RuntimeCameraMedium3D medium,
-                   Vec3 beta,int depth,bool reflected) {
+                   Vec3 beta,int depth,Escape event) {
     Vec3 zero=vec3(0,0,0);
     if (!view->remaining || peak(beta)<.002) return zero;
     --view->remaining;
     ++view->stats->secondaryRayCount;
-    RuntimeRenderTraceCostLedger3D_RecordRayAtDepth(reflected ?
+    RuntimeRenderTraceCostLedger3D_RecordRayAtDepth(event!=GLASS_EXIT ?
         RUNTIME_RENDER_TRACE_COST_RAY_REFLECTION_SPECULAR : RUNTIME_RENDER_TRACE_COST_RAY_TRANSMISSION, depth);
     Ray3D ray=RuntimeRay3D_MakeOffset(hit->position,HitInfo3D_OffsetNormal(hit),direction,1e-7);
     RuntimeLightEmitterTrace3DResult trace={0};
     if (!RuntimeLightEmitter3D_ResolveFirstHit(view->scene,&ray,1e-8,RUNTIME_RAY_3D_UNBOUNDED_SCENE_DISTANCE,&trace))
-        return medium.count==1 ? product(beta,background(view->scene,direction,reflected)) : zero;
+        return medium.count==1 ? product(beta,background(view->scene,direction,event)) : zero;
     ++view->stats->secondaryHitCount;
     HitInfo3D *next=&trace.geometryHitInfo;
     Vec3 attenuation;
@@ -174,7 +196,31 @@ static Vec3 follow(Preview *view,const HitInfo3D *hit,Vec3 direction,RuntimeCame
                                                        &r.radianceB,&r.radiance,&r.visible);
     Vec3 receiver=vec3(r.radianceR,r.radianceG,r.radianceB);
     if (view->scene->studioEnvironment.enabled) receiver=product(receiver,view->scene->studioEnvironment.receiver);
-    return product(beta,receiver);
+    if (p.transparency>0) return product(beta,receiver);
+    return receiver_color(view,next,direction,medium,beta,depth,receiver);
+}
+
+/* Restore path-local eligibility across glass siblings. All branches share the ray budget. */
+static Vec3 receiver_color(Preview *view,const HitInfo3D *hit,Vec3 incoming,
+        RuntimeCameraMedium3D medium,Vec3 beta,int depth,Vec3 local) {
+    Vec3 base=product(beta,local);
+    const RuntimeStudioEnvironment *env=&view->scene->studioEnvironment;
+    if (view->bounced || !env->receiverCount || depth>=8 || hit->primitiveIndex<0 ||
+        hit->primitiveIndex>=view->scene->primitiveCount) return base;
+    const char *id=view->scene->primitives[hit->primitiveIndex].source.objectId;
+    double weight=0;
+    for (int i=0;i<env->receiverCount;++i)
+        if (!strcmp(id,env->ids[i])) weight=env->weights[i];
+    if (!weight) return base;
+    Vec3 normal=HitInfo3D_ShadingNormalForReflection(hit,vec3_scale(incoming,-1));
+    Vec3 out=vec3_normalize(vec3_sub(incoming,vec3_scale(normal,2*vec3_dot(incoming,normal))));
+    Vec3 ng=HitInfo3D_OffsetNormal(hit);
+    if (vec3_dot(out,ng)*vec3_dot(incoming,ng)>=0)
+        out=vec3_normalize(vec3_sub(incoming,vec3_scale(ng,2*vec3_dot(incoming,ng))));
+    view->bounced=true;
+    Vec3 reflection=follow(view,hit,out,medium,vec3_scale(beta,weight),depth+1,RECEIVER_REFLECTION);
+    view->bounced=false;
+    return vec3_add(vec3_scale(base,1-weight),reflection);
 }
 
 static Vec3 studio_interface(Preview *view,const HitInfo3D *hit,const RuntimeMaterialPayload3D *p,
@@ -191,17 +237,19 @@ static Vec3 studio_interface(Preview *view,const HitInfo3D *hit,const RuntimeMat
             Vec3 weight=vec3_scale(beta,(1-f)*RuntimeCameraDielectric3D_RadianceScale(p,&event));
             if (p->hasGlassInterfaceTintOverride)
                 weight=product(weight,vec3(p->glassInterfaceTintR,p->glassInterfaceTintG,p->glassInterfaceTintB));
-            total=follow(view,hit,event.refractionDir,next,weight,depth+1,false);
+            total=follow(view,hit,event.refractionDir,next,weight,depth+1,GLASS_EXIT);
         }
     }
-    return vec3_add(total,follow(view,hit,event.reflectionDir,medium,vec3_scale(beta,f),depth+1,true));
+    return vec3_add(total,follow(view,hit,event.reflectionDir,medium,vec3_scale(beta,f),depth+1,GLASS_REFLECTION));
 }
 
 Vec3 RuntimeStudioPreview_Shade(const RuntimeScene3D *scene,const RuntimePrimaryHit3DResult *primary,
     const RuntimeMaterialPayload3D *payload,const RuntimeNative3DSamplingContext *sampling,
-    RuntimeNative3DRenderStats *stats) {
-    Preview view={scene,sampling,stats,20};
+    RuntimeNative3DRenderStats *stats,Vec3 local) {
+    Preview view={scene,sampling,stats,20,false};
     RuntimeCameraMedium3D medium;
     RuntimeCameraMedium3D_Init(&medium);
+    if (!payload->hasGlassTransportOverride)
+        return receiver_color(&view,&primary->hitInfo,primary->primaryRay.direction,medium,vec3(1,1,1),0,local);
     return studio_interface(&view,&primary->hitInfo,payload,primary->primaryRay.direction,medium,vec3(1,1,1),0);
 }

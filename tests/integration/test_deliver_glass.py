@@ -52,6 +52,19 @@ def check(tmp,cli):
     run(*studio,'--replace-inspection','--derive-glass',fail='requires disney_v3_spectral')
     out,proof = run(*studio,'--replace-inspection','--render')
     assert proof['native_projection']['1']['glass_studio']['camera_samples']==80*48*2
+    profile = tmp/'cards.json'
+    env = json.loads((REPO/'tests/fixtures/studio_environment/cove.json').read_bytes())
+    write(profile,dict(env,receivers={'paper':.32},rotation_degrees=[-12,17]))
+    moved,_ = run(*studio,'--replace-inspection','--studio-environment',profile,'--render')
+    for index,angle in enumerate([-12,17]):
+        receipt = json.loads((moved/'range'/f'render_{index}.json').read_bytes())['inspection']
+        assert receipt['studio_environment']['rotation_degrees']==angle and receipt['studio_receiver_model']
+    folder = moved/'range'
+    source = validated_range(folder,Fraction(24000,1001))
+    source['inputs']['studio_environment']['rotation_degrees'][1] = 18
+    source['marker']['inputs_sha256'] = write(folder/'inputs.json',source['inputs'])
+    altered = write(folder/'range.json',source['marker'])
+    refuse(lambda:validated_range(folder,Fraction(24000,1001),altered),'wrong authored environment')
     out,proof = run(*v3,*flags,'--start','1','--workers','2','--size','64','36','--render')
     assert proof['count']==1 and proof['resources']==dict(max_workers=2)
     assert proof['native_projection']['1']['glass_ids']==['violet','honey']

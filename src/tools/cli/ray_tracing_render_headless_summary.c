@@ -284,10 +284,12 @@ void ray_tracing_render_headless_write_summary(
                      chord?"stable_chord":"stable_disk",request->temporal_frames>1?4:8,
                      chord?"measured solid chords for all lights":"legacy one metre absorption floor");
     }
+    if (request->studio_environment.receiverCount)
+        fprintf(file,"    \"studio_receiver_model\": \"linear mix, one ideal opaque reflection per path, depth 8, 20 secondary rays per sample\",\n");
     if (request->studio_environment.enabled)
         fprintf(file,"    \"studio_environment\": %s,\n"
                      "    \"studio_environment_model\": \"World gradient on camera and glass misses, "
-                     "additive distant cards only on glass misses by last interface, opaque RGB multiplier, "
+                     "additive distant cards on secondary misses by last event, opaque RGB multiplier, "
                      "no card illumination or shadow sampling\",\n",request->studio_environment_json);
     if (request->studio_spheres_json[0])
         fprintf(file,"    \"studio_spheres\": %s,\n"

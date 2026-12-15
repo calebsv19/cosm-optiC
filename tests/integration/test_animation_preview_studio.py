@@ -42,7 +42,9 @@ def check(cli, root):
         dict(object_id="aqua", material_id=5, alpha=.2, object_color=0x44ccff,
              glass_transport_override=True, glass_transmission=1, glass_ior=1.5,
              glass_thin_walled=False, glass_absorption_distance=.5, roughness=0)]
-    controls = json_bytes({"studio_card_gain": 1.5, "studio_exposure_ev": 1})
+    env = read_json(REPO/"tests/fixtures/studio_environment/cove.json")
+    env.update(receivers={"surface": .35}, rotation_degrees=[-3*i for i in range(23)])
+    controls = json_bytes({"studio_environment": env, "studio_card_gain": 1.5, "studio_exposure_ev": 1})
     profile.write_bytes(controls)
     args = scene, 10, 22, 3, [11, 14], 96, 54, None
 
@@ -85,6 +87,8 @@ def check(cli, root):
         assert abs(row["camera"]["fov_y"] - fov) < 1e-12, (f, row["camera"])
         assert {hit["object_id"] for hit in row["hits"] if hit["primary_hit_pixels"]} == {"surface", "aqua"}
         assert row["studio"]["glass_studio"]["camera_samples"] == 96 * 54 * 2
+        assert row["studio"]["studio_environment"]["rotation_degrees"] == -3*f
+        assert row["studio"]["studio_receiver_model"]
         print(f, x, fov, row["sha256"])
     job = result["job_id"]
     for resource in (mesh, profile):

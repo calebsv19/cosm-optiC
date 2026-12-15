@@ -124,6 +124,46 @@ def check(root, cli):
             at=offset+4*(192*y+x)
             assert all(sky[at:at+3]), (x,y,sky[at:at+4])
     cove=lit('cove',env)
+    assert cove==lit('zero',dict(env,receivers={'base':0},rotation_degrees=0))
+    for i,bad in enumerate([{'amber':.5},{'unknown':1},{'base':False},{'base':1.01},{'base':-.1},{}]):
+        lit('receiver_bad'+str(i),dict(env,receivers=bad),valid=False)
+    for i,bad in enumerate([True,[],None,-360001,'20']):
+        lit('angle_bad'+str(i),dict(env,rotation_degrees=bad),valid=False)
+
+    def tilted(doc,rows):
+        doc['objects'][0]=plane('base',(.12,.05,-.08),(1,0,0),(0,.96,.28),(0,-.28,.96),3,3)
+        doc['objects'].append(plane('matte',(.7,.3,.4),(1,0,0),(0,0,1),(0,-1,0),.5,.8))
+        rows.append(dict(rows[0],object_id='matte'))
+    mirror=dict(env,receivers={'base':.55})
+    a=lit('tilted',mirror,change=tilted)
+    b=lit('tilted_matte',env,change=tilted)
+    assert a!=b and a==lit('turn',dict(mirror,rotation_degrees=360),change=tilted)
+    assert lit('visible_cards',dict(mirror,receiver_cards=1),change=tilted)!=a
+    lit('excess',dict(mirror,receiver_cards=1.1),valid=False)
+    lit('orphan',dict(env,receiver_cards=.1),valid=False)
+    angle=23
+    spun=lit('spun',dict(mirror,rotation_degrees=angle),change=tilted)
+    assert a!=spun and spun==lit('manual',dict(mirror,cards=[
+        dict(card,azimuth=card['azimuth']+angle) for card in env['cards']]),change=tilted)
+    assert a==lit('seek',mirror,change=tilted)
+    # Glass silhouettes from an independent receiver-free view. A black receiver
+    # isolates the reflected contribution from changes in direct lighting.
+    dark=dict(env,receiver=[0,0,0])
+    plain=lit('matte_black',dark)
+    bounce=lit('mirror_black',dict(dark,receivers={'base':1}))
+    clear=lit('mask',dict(env,lower=[0,0,0],upper=[0,0,0]),change=floating)
+    offset=struct.unpack_from('<I',plain,10)[0]
+    def pixel(data,x,y):
+        k=offset+4*(96*y+x)
+        return data[k:k+3]
+    through=direct=0
+    for y in range(64):
+        for x in range(96):
+            if pixel(plain,x,y)==pixel(bounce,x,y): continue
+            if pixel(clear,x,y)!=pixel(clear,0,y): through+=1
+            else: direct+=1
+    assert through>10 and direct>100,(through,direct)
+    print('PASS receiver changes through glass and directly',through,direct)
     assert cove!=image and cove==lit('replay',env)
     assert cove!=lit('no_reflections',dict(env,reflection=0))
     assert cove!=lit('no_transmissions',dict(env,transmission=0))
