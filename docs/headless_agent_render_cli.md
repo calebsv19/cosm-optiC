@@ -1,6 +1,48 @@
 # RayTracing Headless Agent Render CLI
 
 
+## Deliver a pinned RGB sequence
+
+From the optiC checkout, set `CLI` to the local headless executable and
+`BAKE` to a trusted local `scene_sequence_bake/v1` directory. Use a fresh
+external output directory per command. The first invocation preflights
+every native frame and the encoders. The second renders and verifies both
+movies. Skip the first invocation when you are ready to render directly.
+
+```sh
+python3 -B tools/deliver_scene_frames.py "$BAKE/receipt.json" --cli "$CLI" --out check --mp4
+python3 -B tools/deliver_scene_frames.py "$BAKE/receipt.json" --cli "$CLI" --out delivery --render --mp4
+```
+
+Selecting a receipt trusts its hashes for sibling `plan.json` and
+`range/frames.json`. Supply `--receipt-pin`, `--plan-pin` or `--frames-pin`
+to require independent agreement. For a direct directory or `frames.json`
+use the producer's independent frame pin instead.
+
+```sh
+python3 -B tools/deliver_scene_frames.py "$SOURCE/frames.json" --frames-pin "$PIN" \
+  --cli "$CLI" --out delivery-direct --render
+```
+
+The command uses the source dimensions, full frame count, lighting, resources
+and declared presentation rate. Without that rate, add `--rate 24` or an
+exact fraction such as `--rate 24000/1001`. Observation times can repeat or
+reverse. The first selected presentation frame plays at zero. Conflicting
+rates fail. Select defaults with the existing pinned context options.
+
+Inspect `preflight.json` for the confirmed trace routes, context pin,
+pixel count and raw BMP pixel bytes. Allow extra disk space for summaries,
+movie data and receipts. This path accepts sharp `scene_runtime_v1` stills
+with uniform native `direct_light` or `disney_v2` settings and positive even
+dimensions. Use the separate mode tools below for explicit projections.
+
+`--render` writes lossless RGB `movie.mov`. Add `--mp4` for a lossy viewing
+copy. Keep the source and output directory together with their original
+paths. `delivery.json` records the verified range and movie hashes after
+all requested checks pass. If a later step fails, keep `native.log`, the
+`range/` directory and any completed receipts for diagnosis. Choose a new
+output for a retry.
+
 ## Check native modes on one scene
 
 Run from the checkout with a freshly built local headless CLI. Use a new
