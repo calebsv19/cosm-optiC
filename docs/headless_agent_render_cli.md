@@ -473,6 +473,48 @@ size still determine render cost. The movie verifier accepts up to
 1,000,000 addresses and requires even dimensions. Check a small span with
 `--start` and `--count` before a long render.
 
+#### Move a placement while editing its surface
+
+Use a sealed `placement_material/v1` composition as the input directory.
+The ordinary pinned workflow reads both parents from that directory.
+Keep `material.json`, the relocated requests under `material/`, `graph_keys.json`,
+the original and placed scenes, `poses/` and `composition.json` together.
+
+For example, to inspect the first two observations of a 384 × 216 Disney V2
+composition and make a lossless two-frame review, run these commands from
+the checkout. Supply the producer's frame pin, the local CLI and the agreed
+defaults digest. Choose new output paths outside the source.
+
+```sh
+python3 -B tools/render_scene_frames.py "$SOURCE" --frames-pin "$PIN" \
+  --size 384 216 --mode disney_v2 --cli "$CLI" --context-pin "$CONTEXT" \
+  --count 2 --render --out "$RANGE"
+python3 -B tools/render_range_video.py --range "$RANGE" --range-pin "$RANGE_PIN" \
+  --rate 2 --encoder png --output "$MOVIE"
+```
+
+Set `RANGE_PIN` to the first command's `range_sha256` before running the second.
+Use a `.mov` path and repeat the second command with `--verify` to recheck
+each decoded RGB frame. For shade hits use the original-request replay
+command with `--probe-pixel` at the projected positions of a known point.
+Compare local triangle and barycentric coordinates. A moving point can
+cross pixel centers, so exact agreement requires matched sampling locations.
+
+In a movie receipt, `source.requests["0"].origin.seconds` is the material
+observation time. Its sibling `composition` contains the two parent pins,
+`material_index`, exact `placement_s`, the original material runtime hash
+and each placement's sample index, tick and payload hash. Playback rate
+is independent of both clocks. Repeated and reverse selections are valid.
+
+The reader verifies the static v2 parent before recomputing each distinct
+material and placement pair. Rigid tracks require contiguous little-endian
+`world_pose_xyz` samples in metres and XYZ degrees at exact recorded ticks.
+Scale stays fixed. Each moving placement needs a material track, complete
+catalog membership and matching support. Native bounds and editable transforms
+must agree with the projection. There is no pose interpolation or live
+material evaluation here. A static peer can receive different indirect
+lighting as another surface moves or changes color.
+
 #### Animate the camera over material history
 
 For a sealed material shot range, use the ordinary pinned RGB commands
