@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include "render/runtime_surface_graph.h"
 #include "render/runtime_opaque_response_3d.h"
 #include "render/runtime_material_payload_3d.h"
@@ -392,8 +393,9 @@ static void runtime_material_payload_3d_apply_texture(
         }
         bool has_face_override =
             SceneEditorMaterialFacePlacementHasOverride(hit->sceneObjectIndex, face_group_index);
-        seed_key = ((hit->sceneObjectIndex + 1) * 19349663) ^
-                   ((face_group_index + 1) * 83492791);
+        /* Mix modulo 2^32 before passing the existing signed seed bits on. */
+        seed_key = (int)((((uint32_t)hit->sceneObjectIndex + 1u) * 19349663u) ^
+                         (((uint32_t)face_group_index + 1u) * 83492791u));
         if (seed_key == 0) seed_key = hit->triangleIndex + 1;
         SceneEditorMaterialFacePlacementResolveIslandUV(local_triangle_index,
                                                         hit->baryU,
