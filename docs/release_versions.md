@@ -1,6 +1,32 @@
 # optiC version status
 
-Release and selected runtime verified October 31, 2026.
+## December 15 candidate for desktop 0.24.0 and worker 0.20.0
+
+These are preparation targets. Publication, local installation and worker
+activation each require separate verification.
+
+- The editor adds viewport framing controls and opt-in Capture events.
+  See [agent controls](AGENT_CONTROL.md).
+- Desktop and headless rendering share native studio support for multiple
+  glass bodies, weighted reflections on named opaque receivers and animated
+  environment cards. Rotation follows the source frame index, including
+  seeks and holds. [Receiver and card controls](headless_agent_render_cli.md#reflect-objects-and-turn-the-studio-cards)
+  describe the sharp RGB approximation. It does not model rough reflections,
+  spectral transport or solved caustics.
+- [Scene delivery](headless_agent_render_cli.md) verifies runtime scene inputs
+  and baked placement samples. An editable bake preserves supported samples
+  without re-running physics. Exact hold reuse is opt-in for eligible pinned
+  Disney V2 ranges. Keep the original scene, assets and receipts together.
+- Worker 0.20.0 targets the headless changes. Check worker compatibility
+  before queuing these inputs. Local tests do not establish Linux parity.
+
+The strict spectral camera-cache fixture reaches its 16-pass limit at
+1,024 photons per source. Cached and uncached images match, but local
+error is 3.9427 against a 2.5 limit. Increasing the photon budget to
+65,536 yielded 1.0167 in a separate local run. The original fixture still
+fails its convergence assertion.
+
+## Historical release and selected runtime verified October 31, 2026
 
 | Surface | Verified version | Meaning |
 | --- | --- | --- |
