@@ -404,6 +404,45 @@ changes. The timeline registry includes a material roughness descriptor,
 but the current runtime has no enabled material track consumer or keyed
 resource selector.
 
+#### Inspect a keyed named graph on one draw
+
+A producer can seal a `named_history/v1` range with `graph_keys.json`,
+`scenes/source.json`, evaluated scene files and referenced assets. Use the
+ordinary pinned RGB commands. This profile needs neither an exposure ledger
+nor a fixed macro derivative. For a six-request, 384×216 example, choose
+fresh output paths and set `SOURCE`, `PIN` and `CLI` as above.
+
+```sh
+python3 -B tools/render_scene_frames.py "$SOURCE" --frames-pin "$PIN" --cli "$CLI" \
+  --mode disney_v2 --size 384 216 --count 6 --render --out fields
+python3 -B tools/render_range_video.py --range fields --range-pin "$RANGE_PIN" \
+  --rate 2 --encoder png --output fields.mov
+```
+
+Use the renderer's returned `range_sha256` as `RANGE_PIN`. The example shows
+each observation for half a second. The observed millisecond times may
+repeat or run backward. In the movie receipt look under
+`source.requests["0"].origin.surface_history.named_control`. Each entry
+identifies the source and key plan, placement, part, draw, graph, control,
+parameter path, observation tick, selected key index, absolute value, graph
+digests, support and sampled resource hashes. Use the original-request
+[replay command](#replay-original-rgb-requests-for-a-producer) to probe both
+the edited surface and a separate peer.
+
+The supported edit selects the last key at or before the observation.
+The original named graph must be assigned directly to one draw and expose
+the selected numeric history field. The reader reconstructs the control and
+node change and checks the corresponding scene against the sealed source.
+The geometry, surface mapping, compiled material rows, other draws and
+peer field bindings stay fixed. Unchanged channel bytes keep the authored
+file address. Two draws may already share an address in the source.
+
+The producer evaluates the graph and supplies the compiled fields. optiC
+checks their bindings and bytes against the independent seal. It does not
+recompute the producer's graph-to-texture conversion. Different key values
+can legitimately produce identical images. Retain every requested time
+and use the lossless RGB movie or native BMPs to compare small changes.
+
 #### Animate the camera over material history
 
 For a sealed material shot range, use the ordinary pinned RGB commands
