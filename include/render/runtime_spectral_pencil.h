@@ -247,6 +247,7 @@ typedef struct {
     bool lens_focus_locked; /* Explicit one-render lens override. */
     bool observer_sampling;
     bool paired_sampling, area_continuation;
+    int dielectric_interface_reserve; /* Additional area-MIS glass events, zero by default. */
     char sample_grid[257]; /* 16 x 16 independent pilot allocation, row major */
     int film_worker_limit; /* per-job Desktop budget, zero preserves serial execution */
     bool camera_qmc; /* Explicit candidate; defaults remain hashed until qualified. */

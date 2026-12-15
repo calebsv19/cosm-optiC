@@ -24,7 +24,7 @@ static SpectralFinish effective_finish(const PathMaterial *m) {
 }
 
 bool spectral_path_material(const RuntimeSpectralSurfacePath *context,
-    HitInfo3D *hit, double nm, PathMaterial *out) {
+    HitInfo3D *hit, double nm, PathMaterial *out, SpectralPrimary *primary) {
     const RuntimeSpectralSurfacePathConfig *p=&context->profile->surface_path;
     PathMaterial m={0};
     m.ggx=RuntimePrincipledBSDF3D_Default();
@@ -34,9 +34,21 @@ bool spectral_path_material(const RuntimeSpectralSurfacePath *context,
     if (!material || material->opaque_dielectric) {
         RuntimeMaterialPayload3D payload;
         RuntimeOpaqueResponse3D response;
-        if (!RuntimeMaterialPayload3D_ResolveFromHit(hit, &payload) ||
-            !RuntimeOpaqueResponse3D_Resolve(&payload, material ? &material->dielectric_f0 : NULL, &response))
-            return false;
+        /* Only the exact paired camera hit shares its graph and finish.
+         * Each wavelength still applies its own normal and spectral response. */
+        if (primary && primary->resolved) {
+            payload = primary->payload;
+            response = primary->response;
+        } else {
+            if (!RuntimeMaterialPayload3D_ResolveFromHit(hit, &payload) ||
+                !RuntimeOpaqueResponse3D_Resolve(&payload, material ? &material->dielectric_f0 : NULL, &response))
+                return false;
+            if (primary) {
+                primary->payload = payload;
+                primary->response = response;
+                primary->resolved = true;
+            }
+        }
         if (payload.hasMicrodetailNormal &&
             !RuntimeMaterialPayload3D_ApplyShadingNormal(&payload, hit)) return false;
         if (p->trace_enabled || p->output_component >= VIEW_BASE_COLOR) {

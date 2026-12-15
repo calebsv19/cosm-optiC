@@ -1,6 +1,7 @@
 /* Included by the spectral parser to share its strict typed field helpers. */
 #include "render/runtime_principled_bsdf_3d.h"
 #include "render/runtime_surface_views.h"
+#include "render/runtime_spectral_surface_path_budget.h"
 
 static bool surface_opaque_dielectric_parse(json_object *row, RuntimeSpectralPathMaterial *mat) {
     json_object *ior = NULL, *f0 = NULL;
@@ -112,10 +113,12 @@ static bool surface_caustics_parse(json_object *q, RuntimeSpectralPencil *out) {
     p->caustic_seed = 19;
     p->caustic_bands = 48;
     if (!has_options) return true;
-    if (!ONLY(options, "passes", "photons_per_pass", "seed", "bins", "radius_m", "photon_launch", "camera_fresnel", "continuation") ||
+    if (!ONLY(options, "passes", "photons_per_pass", "seed", "bins", "radius_m", "photon_launch", "camera_fresnel", "continuation", "dielectric_interface_reserve") ||
         !surface_sampling_choice(options,"continuation","bsdf","area_mis",&p->area_continuation) ||
         !surface_sampling_choice(options,"photon_launch","cosine","glass_guided",&p->caustic_guided) ||
         !surface_fresnel_choice(options,p) ||
+        (json_object_object_get_ex(options, "dielectric_interface_reserve", NULL) &&
+         !integer(options, "dielectric_interface_reserve", 0, 4, &p->dielectric_interface_reserve)) ||
         (json_object_object_get_ex(options, "passes", NULL) && !integer(options, "passes", 0, 64, &p->caustic_passes)) ||
         (json_object_object_get_ex(options, "photons_per_pass", NULL) &&
          !integer(options, "photons_per_pass", 256, 262144, &p->caustic_photons_per_pass)) ||
@@ -336,6 +339,7 @@ static bool surface_path_parse(json_object *s, const char *dir, int width, int h
         (p->output_component == 6 && !p->medium)) return false;
     if (!surface_thermal_parse(q, p, out->glass_id[0] != 0) ||
         !thermal_volume_parse(q, dir, p, out->glass_id[0] != 0)) return false;
+    if (!spectral_glass_budget_valid(out)) return false;
     p->enabled = true;
     return true;
 }

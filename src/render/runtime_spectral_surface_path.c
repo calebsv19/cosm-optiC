@@ -1,4 +1,5 @@
 #include "runtime_spectral_surface_path_internal.h"
+#include "runtime_spectral_surface_path_budget.h"
 #include "render/runtime_spectral_observer.h"
 #include "render/runtime_spectral_volume.h"
 #include "app/ray_tracing_sha256.h"
@@ -228,7 +229,9 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
     const RuntimeScene3D *scene,int width,int height,char *diag,size_t size) {
     const RuntimeSpectralSurfacePathConfig *p=&profile->surface_path;
     if(width<1 || height<1 || width>4096 || height>4096 || p->samples<1 || p->samples>8192 ||
-       p->max_depth<1 || p->max_depth>12 || (int64_t)width*height*p->samples*p->max_depth*spectral_path_max_branches(p)>INT64_C(1200000000)) {
+       p->max_depth<1 || p->max_depth>12 || !spectral_glass_budget_valid(profile) ||
+       (int64_t)width*height*p->samples*(p->max_depth+spectral_glass_reserve(profile))*
+           spectral_path_max_branches(p)>INT64_C(1200000000)) {
         snprintf(diag,size,"surface_path_v1: invalid film or work budget (film samples, depth and branch budget exceed1200000000)");return NULL;
     }
     for(int i=0;i<p->probe_count;++i)if(p->probes[i].x>=width || p->probes[i].y>=height) {

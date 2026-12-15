@@ -1,4 +1,5 @@
 #include "runtime_spectral_surface_path_internal.h"
+#include "runtime_spectral_surface_path_budget.h"
 #include "render/runtime_spectral_transport.h"
 #include "runtime_spectral_json.h"
 #include <json-c/json.h>
@@ -29,7 +30,7 @@ void RuntimeSpectralSurfacePath_Write(FILE *f, const RuntimeSpectralPencil *p,
     fprintf(f, "  \"spectral_surface_path\":{\"samples\":%d,\"max_surface_depth\":%d,\"paths\":%llu,"
         "\"surface_events\":%llu,\"volume_events\":%llu,\"absorbed_paths\":%llu,"
         "\"escaped_paths\":%llu,\"depth_limited_paths\":%llu,\"probes\":[",
-        p->surface_path.samples, p->surface_path.max_depth, s->paths, s->surface_events, s->volume_events,
+        p->surface_path.samples, p->surface_path.max_depth+spectral_glass_reserve(p), s->paths, s->surface_events, s->volume_events,
         s->absorbed, s->escaped, s->limited);
     for (int i = 0; i < p->surface_path.probe_count; ++i) {
         const RuntimeSpectralPathProbeConfig *q = &p->surface_path.probes[i];
@@ -139,7 +140,12 @@ static json_object *quality_json(const RuntimeSpectralPencil *profile) {
         I(o,"maximum_samples_per_pixel",p->samples);
         I(o,"minimum_samples_per_pixel",(p->samples+1)/2);
     } else I(o,"samples_per_pixel",p->samples);
-    I(o,"max_surface_interactions",p->max_depth);
+    int reserve=spectral_glass_reserve(profile);
+    I(o,"max_surface_interactions",p->max_depth+reserve);
+    if (reserve) {
+        I(o,"ordinary_surface_budget",p->max_depth);
+        I(o,"dielectric_interface_reserve",reserve);
+    }
     I(o,"max_path_events",32);I(o,"seed",p->seed);N(o,"exposure",profile->exposure);
     S(o,"display_transform",profile->soft_display?"spectral_soft_v1":"legacy_clip");S(o,"pixel_sampler",p->camera_qmc?"owen_sobol_2d_v1":"jittered_v1");
     S(o,"volume_direction_sampling",p->volume_rectangle_mis?"rectangle_mis":p->volume_light_only?"light_only":p->volume_light_mis?"light_mis":"phase");

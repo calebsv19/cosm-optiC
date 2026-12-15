@@ -112,6 +112,24 @@ def qualify(root, cli, *, package_config=None):
     run('invalid_mapped_guide', lambda _,p: p.update(
         caustics={'passes':1, 'continuation':'area_mis'}),valid=False)
     print('PASS glass window continuation MIS energy and map exclusion')
+    def reserved(name, extra, depth=2, continuation='area_mis', valid=True):
+        return run(name, lambda _,p: p.update(
+            samples=15, max_depth=depth, wavelength_sampler='paired_observer_v1',
+            caustics={'passes':0, 'continuation':continuation,
+                      'dielectric_interface_reserve':extra}), valid=valid)
+    limited = reserved('ordinary_limit', 0)
+    extended = reserved('glass_credit', 4)
+    q = extended['quality']
+    assert q['ordinary_surface_budget'] == 2 and q['max_surface_interactions'] == 6
+    assert q['dielectric_interface_reserve'] == 4
+    assert 'dielectric_interface_reserve' not in limited['quality']
+    assert extended['film_components_xyz']['total'][1] > limited['film_components_xyz']['total'][1]
+    for index, bad in enumerate((-1, 5, True, 1.5, '2')):
+        reserved(f'invalid_credit_{index}', bad, valid=False)
+    reserved('invalid_depth_sum', 4, depth=9, valid=False)
+    reserved('invalid_primary_only', 1, depth=1, valid=False)
+    reserved('invalid_unguided', 1, continuation='bsdf', valid=False)
+    print('PASS dielectric interface credit, paired odd count and rejection bounds')
     black = run('black_receiver', lambda _,p: p['materials'][0].update(reflectance=[[380,0],[780,0]]))
     assert black['smooth_glass']['map_key'] == g['map_key']
     assert black['film_components_xyz']['caustic_bounce'][1] < .1*f['caustic_bounce'][1]

@@ -4,11 +4,15 @@
 #include "render/runtime_specular_bsdf_3d.h"
 #include <math.h>
 #include "render/runtime_material_payload_3d.h"
+#include "render/runtime_opaque_response_3d.h"
 #include "render/runtime_surface_views.h"
 
 typedef struct {
     bool found;
     HitInfo3D hit;
+    bool resolved;
+    RuntimeMaterialPayload3D payload;
+    RuntimeOpaqueResponse3D response;
 } SpectralPrimary;
 
 typedef struct {
@@ -158,7 +162,7 @@ Vec3 spectral_path_direction(Vec3, double, double);
 double spectral_path_source_intersection(const RuntimeSpectralSurfacePath *, Ray3D);
 double spectral_path_source_pdf(const RuntimeSpectralSurfacePath *, Ray3D, double);
 SourceSample spectral_path_sample_source(const RuntimeSpectralSurfacePath *, Vec3, double, PathRandom *);
-bool spectral_path_material(const RuntimeSpectralSurfacePath *, HitInfo3D *, double, PathMaterial *);
+bool spectral_path_material(const RuntimeSpectralSurfacePath *, HitInfo3D *, double, PathMaterial *, SpectralPrimary *);
 double spectral_path_material_eval(const PathMaterial *, const HitInfo3D *, Vec3, Vec3, double *);
 bool spectral_path_material_sample(const PathMaterial *, const HitInfo3D *, Vec3, PathRandom *, Vec3 *, double *, double *);
 RuntimeSpectralPathEvent *spectral_path_event(RuntimeSpectralSurfacePathReadout *, const char *, const char *, const char *,

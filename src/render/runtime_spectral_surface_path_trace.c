@@ -1,4 +1,5 @@
 #include "runtime_spectral_surface_path_internal.h"
+#include "runtime_spectral_surface_path_budget.h"
 #include "render/runtime_spectral_observer.h"
 #include "render/runtime_spectral_volume.h"
 #include "app/ray_tracing_sha256.h"
@@ -225,6 +226,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
     double beta=initial_beta,previous_pdf=state.previous_pdf;
     int depth=state.depth,previous_depth=state.previous_depth,volume_events=state.volume_events;
     bool inside_glass=state.inside_glass,delta_tail=state.delta_tail,after_diffuse=state.after_diffuse,last_nondelta_volume=state.last_nondelta_volume;
+    const int reserve=spectral_glass_reserve(context->profile);
     int gr=state.glass_reflections,gt=state.glass_transmissions;
     double sigma_a=p->medium ? RuntimeSpectralCurve_Value(&p->sigma_a,nm) : 0;
     double sigma_s=p->medium ? RuntimeSpectralCurve_Value(&p->sigma_s,nm) : 0;
@@ -251,6 +253,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
         } else {
             found=RuntimeRay3D_TraceSceneFirstHit(scene,&ray,minimum,RUNTIME_RAY_3D_UNBOUNDED_SCENE_DISTANCE,&hit);
             if (primary) {
+                primary->resolved=false;
                 primary->found=found;
                 if (found) primary->hit=hit;
             }
@@ -384,7 +387,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
         }
         if (!scatter && found && !light_first && hit.primitiveIndex==context->glass_primitive) {
             ++stats->surface_events;
-            if (depth+1>=p->max_depth) {
+            if (!spectral_can_continue(p->max_depth,reserve,depth,gr+gt+1)) {
                 ++stats->limited;++stats->depth_limited;
                 spectral_path_event(trace,"terminated",context->profile->glass_id,"surface_depth_limit",
                                     hit.position,ray.direction,nm,beta,0,depth,volume_events);
@@ -520,7 +523,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             ++stats->escaped;return signal;
         } else {
             PathMaterial material;
-            if(!spectral_path_material(context,&hit,nm,&material)) {
+            if(!spectral_path_material(context,&hit,nm,&material,primary)) {
                 signal.failure_object=scene->primitives[hit.primitiveIndex].source.objectId;
                 signal.failure_reason="unsupported opaque material";
                 signal.failed=true;
@@ -562,8 +565,11 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             hit.geometricNormal=normal;
             hit.normal=HitInfo3D_ShadingNormalForDirection(&hit,view);
             ++stats->surface_events;
+            /* Direct MIS and continuation must agree on whether a competing
+             * sample can still be drawn at this non-glass surface. */
+            bool can_continue=spectral_can_continue(p->max_depth,reserve,depth,gr+gt);
             if (material.mirror) {
-                if (depth+1>=p->max_depth) {
+                if (!can_continue) {
                     ++stats->limited;++stats->depth_limited;
                     spectral_path_event(trace,"terminated",id,"surface_depth_limit",hit.position,
                                         ray.direction,nm,beta,0,depth,volume_events);
@@ -606,7 +612,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
              * after earlier fog collisions. Its BSDF-hit MIS uses that same PDF. */
             /* Choose before light sampling, independent of shadow visibility. */
             double guide=0;
-            if (p->area_continuation && event==0 && depth+1<p->max_depth &&
+            if (p->area_continuation && event==0 && can_continue &&
                 vec3_dot(p->normal,vec3_sub(position,p->origin))>1e-7) {
                 Vec3 delta=vec3_sub(p->origin,position);
                 double a,b;
@@ -645,7 +651,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
                 double pdf=0,fcos=spectral_path_material_eval(&material,&hit,view,light.direction,&pdf);
                 double tr=transmission(context,RuntimeRay3D_Make(position,light.direction),light.distance,sigma_t);
                 if (guide) pdf=(1-guide)*pdf+guide*light.pdf;
-                double weight=depth+1==p->max_depth || light.delta ? 1 : mis_weight(light.pdf,pdf);
+                double weight=!can_continue || light.delta ? 1 : mis_weight(light.pdf,pdf);
                 double radiance=1;
                 if (context->area_spectrum)
                     radiance=light.thermal ? (measure!=SPECTRAL_LINE) : RuntimeSpectral_Value(context->area_spectrum,nm,measure);
@@ -671,7 +677,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
                 spectral_nonscattered_add(&signal,value,depth,volume_events,true,gr,gt);
                 add_signal(&signal,value,depth,volume_events);
             }
-            if(depth+1>=p->max_depth) {
+            if(!can_continue) {
                 ++stats->limited;++stats->depth_limited;
                 spectral_path_event(trace,"terminated",id,"surface_depth_limit",hit.position,ray.direction,nm,beta,0,depth,volume_events);
                 return signal;

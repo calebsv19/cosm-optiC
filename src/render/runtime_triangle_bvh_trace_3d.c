@@ -134,8 +134,9 @@ static inline unsigned intersect_siblings(const Ray3D *ray,const double inv[3],
         }
         float64x2_t x=vmulq_n_f64(vsubq_f64(lo[k],o),inv[k]);
         float64x2_t y=vmulq_n_f64(vsubq_f64(hi[k],o),inv[k]);
-        enter=vmaxq_f64(enter,vminq_f64(x,y));
-        exit=vminq_f64(exit,vmaxq_f64(x,y));
+        /* The two lanes share a direction sign. */
+        enter=vmaxq_f64(enter,inv[k]<0 ? y:x);
+        exit=vminq_f64(exit,inv[k]<0 ? x:y);
     }
     valid=vandq_u64(valid,vcleq_f64(enter,exit));
     *left=vgetq_lane_f64(enter,0);
@@ -215,7 +216,7 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_Candidate(
     double t_max,
     BVHCandidate* out_hit, BVHAcceptHit accept, void *context) {
     int stack[RUNTIME_TRIANGLE_BVH_MAX_STACK];
-    double tested_limit[RUNTIME_TRIANGLE_BVH_MAX_STACK];
+    double tested_enter[RUNTIME_TRIANGLE_BVH_MAX_STACK];
     int stack_count = 0;
     int stack_limit = runtime_triangle_bvh_traversal_stack_limit();
     BVHCandidate best_hit;
@@ -229,19 +230,23 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_Candidate(
                                slab_inverse(ray->direction.y),
                                slab_inverse(ray->direction.z)};
 
-    tested_limit[stack_count] = NAN; /* Root has no parent test. */
+    tested_enter[stack_count] = NAN; /* Root has no parent test. */
     stack[stack_count++] = 0;
     runtime_triangle_bvh_counter_max(&g_max_stack_depth, (uint64_t)stack_count);
     while (stack_count > 0) {
         int node_index = stack[--stack_count];
-        double cached_limit = tested_limit[stack_count];
+        double entry = tested_enter[stack_count];
         double current_limit = found ? fmin(t_max, best_hit.t + 1e-9) : t_max;
         const RuntimeTriangleBVH3DNode* node = NULL;
         double node_enter = 0.0;
         if (node_index < 0 || node_index >= mesh->bvh->nodeCount) continue;
         node = &mesh->bvh->nodes[node_index];
         runtime_triangle_bvh_counter_add(&g_node_visits, 1u);
-        if (cached_limit != current_limit && !runtime_triangle_bvh_intersect_aabb(ray, inverse,
+        /* Sibling tests already bounded all three slabs. A smaller upper
+         * limit can only remove candidates. Keep the conservative margin
+         * and tie policy. Only the root lacks a parent entry. */
+        if (entry > current_limit + 1e-9*fmax(1.0,fmax(fabs(t_min),fabs(current_limit)))) continue;
+        if (node_index == 0 && !runtime_triangle_bvh_intersect_aabb(ray, inverse,
                                                  node->min,
                                                  node->max,
                                                  t_min,
@@ -309,9 +314,9 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_Candidate(
 
                     return RUNTIME_TRIANGLE_BVH_3D_TRACE_OVERFLOW;
                 }
-                tested_limit[stack_count] = current_limit;
+                tested_enter[stack_count] = left_enter <= right_enter ? right_enter : left_enter;
                 stack[stack_count++] = far_node;
-                tested_limit[stack_count] = current_limit;
+                tested_enter[stack_count] = left_enter <= right_enter ? left_enter : right_enter;
                 stack[stack_count++] = near_node;
                 runtime_triangle_bvh_counter_max(&g_max_stack_depth, (uint64_t)stack_count);
             } else if (hit_left) {
@@ -320,7 +325,7 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_Candidate(
 
                     return RUNTIME_TRIANGLE_BVH_3D_TRACE_OVERFLOW;
                 }
-                tested_limit[stack_count] = current_limit;
+                tested_enter[stack_count] = left_enter;
                 stack[stack_count++] = node->left;
                 runtime_triangle_bvh_counter_max(&g_max_stack_depth, (uint64_t)stack_count);
             } else if (hit_right) {
@@ -329,7 +334,7 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_Candidate(
 
                     return RUNTIME_TRIANGLE_BVH_3D_TRACE_OVERFLOW;
                 }
-                tested_limit[stack_count] = current_limit;
+                tested_enter[stack_count] = right_enter;
                 stack[stack_count++] = node->right;
                 runtime_triangle_bvh_counter_max(&g_max_stack_depth, (uint64_t)stack_count);
             }

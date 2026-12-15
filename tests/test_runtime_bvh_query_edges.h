@@ -1,7 +1,7 @@
 /* Compare the real accelerated scene route with its independent flat route.
  * The cases exercise signed/near-zero components and changing distance limits. */
 static void test_bvh_query_edges(void) {
-    enum { count = 256 };
+    enum { count = 768 };
     RuntimeScene3D scene;
     Ray3D rays[count];
     HitInfo3D *flat = calloc(count, sizeof(*flat));
@@ -13,8 +13,9 @@ static void test_bvh_query_edges(void) {
     const double component[] = {0.0, -0.0, 1e-13, -1e-13, 1e-12, -1e-12, 1.001e-12, -1.001e-12};
     const double far_limit[] = {4.0, 5.0, 6.0, 7.0, 100.0, DBL_MAX, HUGE_VAL, 6.0 + 1e-9};
     for (int i = 0; i < count; ++i) {
-        rays[i] = RuntimeRay3D_Make(vec3(-3.5 + (i % 8), 0.0, 1.0),
-                                   vec3(component[(i / 8) % 8], 1.0, component[i % 8]));
+        rays[i] = RuntimeRay3D_Make(vec3(-3.5 + (i % 8), i < 256 ? 0.0 : 12.0, 1.0),
+                                   vec3(i < 512 ? component[(i / 8) % 8] : (i % 7 - 3) * .1,
+                                        i < 256 ? 1.0 : -1.0, component[i % 8]));
         found[i] = RuntimeRay3D_TraceSceneFirstHit(&scene, &rays[i],
                          i % 3 ? 0.0 : 5.5, far_limit[(i / 32) % 8], &flat[i]);
     }
