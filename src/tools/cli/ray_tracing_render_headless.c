@@ -18,14 +18,6 @@
 
 #include "app/agent_render_request_internal.h"
 
-static bool studio_preview(RuntimeScene3D *scene,void *data,char *diag,size_t size) {
-    if (data) {
-        snprintf(diag,size,"glass_studio does not support compound ingestion");
-        return false;
-    }
-    scene->studioGlassPreview=true;
-    return true;
-}
 #include "app/evaluated_scene_service.h"
 #include "app/scene_atmosphere_runtime.h"
 #include "app/ray_tracing_sha256.h"
@@ -51,6 +43,18 @@ static bool studio_preview(RuntimeScene3D *scene,void *data,char *diag,size_t si
 #include "render/runtime_volume_3d_scatter.h"
 #include "tools/ray_tracing_render_headless_internal.h"
 #include "tools/ray_tracing_render_headless_photon_capture.h"
+
+static bool studio_preview(RuntimeScene3D *scene,void *data,char *diag,size_t size) {
+    const RayTracingAgentRenderRequest *request=data;
+    if (!request || request->has_compound_scene_ingestion_path) {
+        snprintf(diag,size,"glass_studio requires a single native scene");
+        return false;
+    }
+    scene->studioGlassPreview=true;
+    scene->studioExposureEV=request->studio_exposure_ev;
+    scene->studioCardGain=request->studio_card_gain;
+    return true;
+}
 
 static void ray_tracing_headless_note_registered_lights(
     RayTracingHeadlessPreflight *preflight,
@@ -575,7 +579,8 @@ static int run_preflight(const RayTracingAgentRenderRequest *request,
                 request->inspection_preset==RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO
                     ? studio_preview : compound_ingestion.active
                     ? ray_tracing_headless_compound_ingestion_mutate : NULL,
-                compound_ingestion.active ? &compound_ingestion : NULL);
+                request->inspection_preset==RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO
+                    ? (void *)request : compound_ingestion.active ? &compound_ingestion : NULL);
         }
     }
     if (preflight.prepared_frame && spectral && frame.spectralFrame) {
@@ -1030,7 +1035,8 @@ static int run_render(const RayTracingAgentRenderRequest *request,
                 request->inspection_preset==RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO
                     ? studio_preview : compound_ingestion.active
                     ? ray_tracing_headless_compound_ingestion_mutate : NULL,
-                compound_ingestion.active ? &compound_ingestion : NULL,
+                request->inspection_preset==RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO
+                    ? (void *)request : compound_ingestion.active ? &compound_ingestion : NULL,
                 &stats);
         if (!frame_ok) {
             frame_status = ray_tracing_headless_note_render_frame_failed(request,

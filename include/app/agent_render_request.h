@@ -73,6 +73,8 @@ typedef struct RayTracingAgentRenderRequest {
     double camera_look_at_z;
     bool has_environment_brightness_override;
     double environment_brightness_override;
+    double studio_exposure_ev, studio_card_gain;
+    int studio_pixel_budget;
     bool has_ambient_strength_override;
     double ambient_strength_override;
     bool has_environment_light_mode_override;

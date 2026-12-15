@@ -221,6 +221,7 @@ typedef struct RuntimeScene3D {
     RuntimeVolumeAttachment3D volume;
     RuntimeEnvironment3D environment;
     RuntimeLight3D light;
+    double studioExposureEV, studioCardGain;
     bool studioGlassPreview; /* Request-local RGB inspection only. */
     bool hasLight;
     RuntimeLightSet3D lightSet;

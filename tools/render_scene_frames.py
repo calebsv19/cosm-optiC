@@ -29,6 +29,9 @@ def main():
     parser.add_argument('--inspection', type=Path, help='JSON inspection object, passed unchanged')
     parser.add_argument('--render', action='store_true', help='render only after successful preflight')
     parser.add_argument('--studio-passes', type=int, choices=(1,2,3,4))
+    parser.add_argument('--studio-exposure-ev', type=float, help='whole image exposure in stops (-6 to 6)')
+    parser.add_argument('--studio-card-gain', type=float, help='glass card multiplier (0 to 8)')
+    parser.add_argument('--studio-pixel-budget', type=int, help='explicit film limit, up to 8294400 pixels')
     parser.add_argument('--workers', type=int, help='V3 worker limit, 1 through 64')
     parser.add_argument('--derive-glass', action='store_true')
     parser.add_argument('--rgb-anchors', action='store_true')
@@ -39,8 +42,14 @@ def main():
     if args.frames_pin is not None and not args.frames_pin:
         parser.error('an independent frames.json digest is required')
     studio = args.mode == 'glass_studio'
-    if args.studio_passes and not studio:
-        parser.error('--studio-passes requires --mode glass_studio')
+    studio_options = {k: value for k, value in vars(args).items()
+                      if k in ('studio_exposure_ev', 'studio_card_gain', 'studio_pixel_budget') and value is not None}
+    if (args.studio_passes or studio_options) and not studio:
+        parser.error('studio options require --mode glass_studio')
+    for key, (low, high) in dict(studio_exposure_ev=(-6, 6), studio_card_gain=(0, 8),
+                                 studio_pixel_budget=(1, 8294400)).items():
+        if key in studio_options and not low <= studio_options[key] <= high:
+            parser.error(f'{key} must be in [{low}, {high}]')
     if (args.profile or args.rgb_anchors or args.replace_native_lights or
             (args.frames_pin and not studio)) and not args.derive_glass:
         parser.error('glass projection options require --derive-glass')
@@ -105,6 +114,9 @@ def main():
                         if inspection and 'preset' in inspection:
                             parser.error('glass_studio owns the inspection preset')
                         payload['inspection'] = dict(inspection or {}, preset='glass_studio')
+                        if studio_options.keys() & payload['inspection'].keys():
+                            parser.error('specify each studio setting once')
+                        payload['inspection'].update(studio_options)
                         if observations:
                             print(json.dumps(dict(start=start, origin=origin, lighting='native',
                                                   preset='glass_studio')), file=events, flush=True)
@@ -138,8 +150,14 @@ def main():
                     event['summary'] = summary.name
                     receipt = json.loads(summary.read_text())
                     event['diagnostics'] = receipt.get('diagnostics')
-                    if studio and not result.returncode and not receipt.get('inspection',{}).get('glass_studio'):
-                        raise SystemExit('native CLI did not confirm glass_studio; refusing plain Direct Light')
+                    if studio and not result.returncode:
+                        budget = receipt.get('inspection', {}).get('glass_studio')
+                        if not budget:
+                            raise SystemExit('native CLI did not confirm glass_studio; refusing plain Direct Light')
+                        requested = json.loads(request.read_text())['inspection']
+                        for key in ('studio_exposure_ev', 'studio_card_gain', 'studio_pixel_budget'):
+                            if key in requested and budget.get(key) != requested[key]:
+                                raise SystemExit(f'native CLI did not confirm {key}')
                     if observations and not result.returncode:
                         check_camera(receipt, inspection)
                 if result.returncode and not event.get('diagnostics'):

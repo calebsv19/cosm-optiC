@@ -8,6 +8,8 @@ void ray_tracing_agent_render_request_defaults(RayTracingAgentRenderRequest *req
              "%s",
              RAY_TRACING_AGENT_RENDER_REQUEST_SCHEMA);
     snprintf(request->run_id, sizeof(request->run_id), "ray_tracing_agent_run");
+    request->studio_card_gain = 1;
+    request->studio_pixel_budget = 2073600;
     request->volume_enabled = false;
     request->volume_source_kind = VOLUME_SOURCE_NONE;
     request->volume_visible = true;

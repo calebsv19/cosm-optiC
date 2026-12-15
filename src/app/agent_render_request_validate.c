@@ -17,10 +17,20 @@ bool agent_render_request_finalize_loaded(RayTracingAgentRenderRequest* request,
             request->checkpoint_enabled || (request->has_adaptive_sampling_override && request->adaptive_sampling_enabled_override) ||
             (request->has_denoise_enabled_override && request->denoise_enabled_override) ||
             request->has_transmission_samples_3d_override || request->has_secondary_diffuse_samples_3d_override ||
-            (int64_t)request->width*request->height>2073600) {
+            request->has_compound_scene_ingestion_path) {
             json_object_put(root);
             agent_render_request_set_diagf(out_diagnostics,out_diagnostics_size,
-                "glass_studio requires direct_light, one frame up to 2073600 pixels, 1-4 fixed passes, no denoise, checkpoint, window or lobe overrides");
+                "glass_studio requires direct_light, one non-compound frame, 1-4 fixed passes, no denoise, checkpoint, window or lobe overrides");
+            return false;
+        }
+        int64_t pixels=(int64_t)request->width*request->height;
+        if (request->width>0 && request->height>0 && request->temporal_frames>0 &&
+            (pixels>request->studio_pixel_budget || pixels>8294400/request->temporal_frames)) {
+            agent_render_request_set_diagf(out_diagnostics,out_diagnostics_size,
+                "glass_studio cost: %lld pixels x %d passes, budget %d pixels and 8294400 camera samples. "
+                "Reduce size or passes, or explicitly set inspection.studio_pixel_budget within the sample limit",
+                (long long)pixels,request->temporal_frames,request->studio_pixel_budget);
+            json_object_put(root);
             return false;
         }
         request->has_adaptive_sampling_override=true;

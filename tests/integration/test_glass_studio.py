@@ -31,7 +31,7 @@ def check(root, cli):
     rows=[dict(object_id='base',material_id=0,object_color=0x888888,alpha=1),
           dict(glass,object_id='amber',object_color=0xffaa44),dict(glass,object_id='blue',object_color=0x2299ff)]
     scene['extensions']=dict(ray_tracing=dict(authoring=dict(object_materials=rows)))
-    def run(case,*,preset=True,valid=True,render=None,change=None):
+    def run(case,*,preset=True,valid=True,render=None,change=None,settings=None,preflight=False):
         doc=copy.deepcopy(scene)
         if change: change(doc,doc['extensions']['ray_tracing']['authoring']['object_materials'])
         (root/'scene.json').write_text(json.dumps(doc))
@@ -40,20 +40,32 @@ def check(root, cli):
                inspection=dict(camera_position=v(0,-1.35,.81),camera_look_at=v(0,0,.2),camera_zoom=1.5),
                output=dict(root=case,overwrite=False))
         if preset:q['inspection']['preset']='glass_studio'
+        q['inspection'].update(settings or {})
         q['render'].update(render or {})
         req=root/'request.json'
         req.write_text(json.dumps(q))
-        for op in (['preflight','render'] if valid else ['preflight']):
+        for op in (['preflight','render'] if valid and not preflight else ['preflight']):
             summary=root/f'{case}-{op}.json'
             proc=subprocess.run([cli,'--request',req,'--'+op,'--summary',summary,'--summary-file-only'],
                                 cwd=root,capture_output=True,timeout=60)
             assert (proc.returncode==0)==valid and proc.returncode>=0, (case,proc.stderr)
+            assert b'runtime error:' not in proc.stderr and b'AddressSanitizer' not in proc.stderr, proc.stderr
             if not valid:
+                if case in ('touch','too_close','intersect','inside'):
+                    reason=proc.stderr.decode()+(summary.read_text() if summary.exists() else '')
+                    assert 'amber' in reason and ('blue' in reason or case=='inside'),reason
                 assert not list((root/case).rglob('*.bmp'))
                 return
             j=json.loads(summary.read_text())
             assert ('glass_studio' in j['inspection'])==preset
+        if preflight:
+            return j
         if preset:
+            if case=='many':
+                assert len(j['object_audit'])==39
+                assert all(obj['primary_hit_pixels'] for obj in j['object_audit'][-2:])
+            for key,value in (settings or {}).items():
+                assert j['inspection']['glass_studio'][key]==value
             assert 0<j['render_stats']['secondary_rays']<=96*64*20
         return (root/case/'frames/frame_0000.bmp').read_bytes()
     image=run('first')
@@ -66,6 +78,48 @@ def check(root, cli):
     for i,bad in enumerate([dict(temporal_frames=5),dict(integrator_3d='disney_v2'),
                             dict(frame_count=2),dict(denoise_enabled=True),dict(width=3000,height=2000)]):
         run('bad'+str(i),valid=False,render=bad)
+    assert run('defaults',settings=dict(studio_exposure_ev=0,studio_card_gain=1))==image
+    assert run('bright',settings=dict(studio_exposure_ev=2))!=image
+    assert run('no_cards',settings=dict(studio_card_gain=0))!=image
+    for i,bad in enumerate([dict(studio_exposure_ev=7),dict(studio_card_gain=-1),
+                            dict(studio_pixel_budget=2.5),dict(studio_card_gain='1')]):
+        run('invalid'+str(i),valid=False,settings=bad)
+    run('wrong_mode',valid=False,preset=False,settings=dict(studio_exposure_ev=1))
+    hd=dict(width=2560,height=1440)
+    run('cost',valid=False,render=hd)
+    budget=dict(studio_pixel_budget=3686400)
+    j=run('larger',preflight=True,render=hd,settings=budget)
+    assert j['inspection']['glass_studio']['secondary_ray_ceiling']==73728000
+    run('work',valid=False,render=dict(hd,temporal_frames=3),settings=budget)
+    def pair(doc,rows):
+        # Anisotropic ellipsoids. Boxes and center-line projections overlap.
+        for obj,sign in zip(doc['objects'][1:],(-1,1)):
+            obj['transform'].update(scale=v(.4,.08,.21),position=v(.235*sign,.07*sign,.22))
+    run('offset',change=pair)
+    # Eye inside the AABB corner but clear of the mesh, then at its center.
+    run('corner',settings=dict(camera_position=v(-.07,-.15,.22)),preflight=True)
+    run('inside',valid=False,settings=dict(camera_position=v(-.22,0,.22)))
+    for case,x in [('touch',.14),('too_close',.1400005),('intersect',.139)]:
+        run(case,valid=False,change=lambda d,r:d['objects'][2]['transform']['position'].update(x=x))
+    run('gap',change=lambda d,r:d['objects'][2]['transform']['position'].update(x=.140002))
+    def striped(doc,rows):
+        for i in range(36):
+            key=f'strip{i}'
+            doc['objects'].insert(1,plane(key,((i-18)*.04,0,.001),(1,0,0),(0,1,0),(0,0,1),.039,2))
+            rows.append(dict(rows[0],object_id=key,object_color=0x222222 if i%2 else 0xdddddd))
+    assert run('many',change=striped)!=image
+    camera=root/'camera.json'
+    camera.write_text(json.dumps(dict(camera_position=v(0,-1.35,.81),camera_look_at=v(0,0,.2),camera_zoom=1.5)))
+    helper=[sys.executable,'-B',REPO/'tools/render_scene_frames.py',root/'scene.json','--cli',cli,
+            '--size','96','64','--inspection',camera,'--studio-exposure-ev','1.5','--studio-card-gain','0',
+            '--studio-pixel-budget','6144','--mode','glass_studio','--render','--out']
+    subprocess.run(helper+[root/'helper'],capture_output=True,check=True,timeout=60)
+    proof=json.loads((root/'helper/render_0.json').read_text())['inspection']['glass_studio']
+    assert proof['studio_exposure_ev']==1.5 and proof['studio_card_gain']==0 and proof['studio_pixel_budget']==6144
+    camera.write_text('{"studio_card_gain":1}')
+    assert subprocess.run(helper+[root/'conflict'],capture_output=True,timeout=60).returncode>0
+    assert not list((root/'conflict').rglob('*.bmp'))
+    print('PASS 39 objects, offsets, contact margin, explicit film budget, exposure and cards')
     print('PASS glass_studio replay, bounded rays, tint, four passes, overlap and unsupported request refusal')
 
 

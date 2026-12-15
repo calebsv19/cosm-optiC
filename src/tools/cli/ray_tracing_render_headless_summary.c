@@ -278,7 +278,12 @@ void ray_tracing_render_headless_write_summary(
     fprintf(file, "  \"inspection\": {\n");
     if (request->inspection_preset==RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO)
         fprintf(file,"    \"glass_studio\": {\"approximation\":\"sharp RGB direct receivers, environment reflection cards, no indirect or caustics\","
-                     "\"max_interface_depth\":8,\"max_secondary_rays_per_sample\":20,\"throughput_cutoff\":0.002},\n");
+                     "\"max_interface_depth\":8,\"max_secondary_rays_per_sample\":20,\"throughput_cutoff\":0.002,"
+                     "\"studio_exposure_ev\":%.17g,\"studio_card_gain\":%.17g,\"studio_pixel_budget\":%d,"
+                     "\"camera_samples\":%lld,\"secondary_ray_ceiling\":%lld},\n",
+                     request->studio_exposure_ev,request->studio_card_gain,request->studio_pixel_budget,
+                     (long long)request->width*request->height*request->temporal_frames,
+                     20LL*request->width*request->height*request->temporal_frames);
     fprintf(file, "    \"preset\": ");
     RayTracingJsonWriteString(file,
                       ray_tracing_agent_render_request_inspection_preset_label(

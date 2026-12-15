@@ -152,6 +152,18 @@ bool runtime_native_3d_render_shade_direct_light(float* radiance_buffer,
         }
     }
 
+    /* Apply one camera gain to the whole tile, including misses and emitters.
+     * The fourth channel carries the display background floor. */
+    if (scene->studioGlassPreview && scene->studioExposureEV!=0) {
+        double gain=exp2(scene->studioExposureEV);
+        for (int y=0;y<end_y-start_y;++y) {
+            for (int x=0;x<end_x-start_x;++x) {
+                size_t base=((size_t)y*radiance_stride+x)*RUNTIME_NATIVE_3D_RADIANCE_CHANNELS;
+                for (int c=0;c<3;++c) radiance_buffer[base+c]*=gain;
+            }
+        }
+        stats.maxRadiance*=gain;
+    }
     if (out_stats) {
         *out_stats = stats;
     }

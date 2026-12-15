@@ -135,6 +135,22 @@ void RuntimeSpectralSurfacePath_Defaults(RuntimeSpectralPencil *p) {
 
 #include "runtime_glass_bounds.h"
 
+static double glass_bounds(const RuntimeScene3D *scene,int glass,Vec3 *lo,Vec3 *hi) {
+    RuntimeSceneAcceleration3DInstanceBounds *bounds=NULL;
+    int count=0;double radius=0;
+    if (!RuntimeSceneAcceleration3D_CaptureInstanceBounds(scene,&bounds,&count,NULL)) return 0;
+    for (int i=0;i<count;++i) if (bounds[i].primitiveIndex==glass) {
+        if (lo) *lo=bounds[i].min;
+        if (hi) *hi=bounds[i].max;
+        Vec3 extents=vec3_sub(bounds[i].max,bounds[i].min);
+        radius=.03*fmax(extents.x,fmax(extents.y,extents.z));
+        break;
+    }
+    RuntimeSceneAcceleration3D_FreeInstanceIdentityMaps(bounds,count);
+    free(bounds);
+    return radius;
+}
+
 static bool setup_caustics(RuntimeSpectralSurfacePath *state,char *diag,size_t size) {
     const RuntimeSpectralPencil *profile=state->profile;
     const RuntimeSpectralSurfacePathConfig *p=&profile->surface_path;
@@ -255,10 +271,11 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
     state->profile=profile;state->scene=scene;
     if(!supported(profile,scene,state,diag,size)) {free(state);return NULL;}
     if (profile->glass_count>1 || profile->glasses[0].tinted) {
-        const char *ids[SPECTRAL_PATH_MATERIALS]={0};
+        GlassBound glass[SPECTRAL_PATH_MATERIALS];
+        int n=0;
         for (int i=0;i<scene->primitiveCount;++i)
-            if (state->optics[i]) ids[i]=state->optics[i]->id;
-        if (!glass_separation(scene,ids,p->lens_aperture_diameter_m,diag,size)) {
+            if (state->optics[i]) glass[n++]=(GlassBound){.primitive=i,.id=state->optics[i]->id};
+        if (!glass_separation(scene,glass,n,p->lens_aperture_diameter_m,diag,size)) {
             free(state);return NULL;
         }
     }

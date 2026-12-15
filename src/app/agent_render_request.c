@@ -525,6 +525,24 @@ bool ray_tracing_agent_render_request_load_file(const char *request_path,
         if (RayTracingJsonGetString(inspection, "preset", &value)) {
             request.inspection_preset = agent_render_request_parse_inspection_preset(value);
         }
+        const char *keys[]={"studio_exposure_ev","studio_card_gain","studio_pixel_budget"};
+        const double low[]={-6,0,1}, high[]={6,8,8294400};
+        for (int i=0;i<3;++i) {
+            json_object *field=NULL;
+            if (!json_object_object_get_ex(inspection,keys[i],&field)) continue;
+            if (request.inspection_preset!=RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO ||
+                !RayTracingJsonGetDouble(inspection,keys[i],&double_value) || !isfinite(double_value) ||
+                double_value<low[i] || double_value>high[i] || (i==2 && trunc(double_value)!=double_value)) {
+                agent_render_request_set_diagf(out_diagnostics,out_diagnostics_size,
+                    "inspection.%s needs glass_studio and a %s in [%g, %.0f]",keys[i],
+                    i==2?"whole pixel count":"finite number",low[i],high[i]);
+                json_object_put(root);
+                return false;
+            }
+            if (i==0) request.studio_exposure_ev=double_value;
+            else if (i==1) request.studio_card_gain=double_value;
+            else request.studio_pixel_budget=(int)double_value;
+        }
         if (RayTracingJsonGetDouble(inspection, "camera_zoom", &double_value)) {
             request.has_camera_zoom_override = true;
             request.camera_zoom_override = double_value;

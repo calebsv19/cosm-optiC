@@ -1,14 +1,16 @@
 /* Bounded deterministic continuations for the native Direct Light inspection pass. */
 #include "runtime_studio_preview.h"
 #include "runtime_glass_bounds.h"
+#include "import/runtime_mesh_asset_loader.h"
 #include "render/runtime_camera_dielectric_3d.h"
 #include "render/runtime_spectral_film.h"
 #include "render/runtime_render_trace_cost_ledger_3d.h"
 
 bool RuntimeStudioPreview_Admit(const RuntimeScene3D *scene,char *diag,size_t size) {
-    const char *ids[SPECTRAL_PATH_MATERIALS]={0};
-    if (scene->primitiveCount>SPECTRAL_PATH_MATERIALS || scene->volume.enabled || scene->curveInstanceCount) {
-        snprintf(diag,size,"requires at most 32 primitives without attached volume or curves");
+    GlassBound glass[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES];
+    int n=0;
+    if (scene->volume.enabled || scene->curveInstanceCount) {
+        snprintf(diag,size,"remove attached volumes and curves for inspection or use ordinary Direct Light");
         return false;
     }
     for (int i=0;i<scene->primitiveCount;++i) {
@@ -16,7 +18,7 @@ bool RuntimeStudioPreview_Admit(const RuntimeScene3D *scene,char *diag,size_t si
         RuntimeMaterialPayload3D p;
         if (!RuntimeMaterialPayload3D_ResolveFromSceneObjectIndex(prim->source.sceneObjectIndex,&p) ||
             !p.valid || p.emissive>0) {
-            snprintf(diag,size,"unsupported material or emissive geometry on %s",prim->source.objectId);
+            snprintf(diag,size,"unsupported material or emissive geometry on %s, use opaque material and a scene light",prim->source.objectId);
             return false;
         }
         if (!p.hasGlassTransportOverride && !(p.transparency>0)) continue;
@@ -27,9 +29,13 @@ bool RuntimeStudioPreview_Admit(const RuntimeScene3D *scene,char *diag,size_t si
                      prim->source.objectId);
             return false;
         }
-        ids[i]=prim->source.objectId;
+        if (n>=RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES) {
+            snprintf(diag,size,"glass %s exceeds native mesh instance capacity, split the scene",prim->source.objectId);
+            return false;
+        }
+        glass[n++]=(GlassBound){.primitive=i,.id=prim->source.objectId};
     }
-    return glass_separation(scene,ids,0,diag,size);
+    return glass_separation(scene,glass,n,0,diag,size);
 }
 
 typedef struct {
@@ -57,7 +63,7 @@ static Vec3 background(const RuntimeScene3D *scene,Vec3 d) {
     double roof=d.z>0 ? soft_card(d.x/(.72*d.z),(d.y/d.z-.42)/.23) : 0;
     double side=fabs(d.x);
     double strip=side>0 ? soft_card((d.y/side+.25)/.10,(d.z/side-.28)/.68) : 0;
-    double gain=(roof*3+strip*2)*fmin(1,fmax(0,scene->light.intensity));
+    double gain=scene->studioCardGain*(roof*3+strip*2)*fmin(1,fmax(0,scene->light.intensity));
     return vec3_add(c,vec3(gain,gain,gain));
 }
 
