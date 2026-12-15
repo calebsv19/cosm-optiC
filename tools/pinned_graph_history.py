@@ -125,8 +125,9 @@ def validate_plan(report, plan, source):
               f'changed named history response at {i}')
 
 
-def graph_history(obs, read):
-    report = obs.report
+def graph_history(obs, read, report=None):
+    if report is None:
+        report = obs.report
     named = (report.get('origin') or {}).get('profile') in PROFILES
     tagged = any(c.get('profile') in PROFILES for item in report['observations'].values()
                  for c in item.get('channels',[]))

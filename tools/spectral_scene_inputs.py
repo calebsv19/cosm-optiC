@@ -2,6 +2,7 @@
 from fractions import Fraction
 from pathlib import Path
 from pinned_macro import validate_macro
+from pinned_placement_material import composition
 from pinned_graph_history import graph_history, verify_edit
 from pinned_material_shots import material_shots
 import hashlib
@@ -220,7 +221,8 @@ class Observations:
             directory, parent_pin = macro_parent
             self.parent = Observations(Path(directory).resolve(strict=True), parent_pin, digest)
         self.verify()
-        self.graph_history = graph_history(self, read_strict)
+        self.composition = composition(self, read_strict)
+        self.graph_history = None if self.composition else graph_history(self, read_strict)
         if has_macro:
             self.macro = validate_macro(self, self.parent, read_strict)
 
@@ -293,12 +295,16 @@ class Observations:
                 require(self.report['recording'] == self.report['files']['exposure.json'], 'wrong exposure recording')
                 exposure_origin(self.report, record)
         edit = verify_edit(scene, observation, index, row, self.graph_history, template) if self.graph_history else None
+        if self.composition:
+            edit, placement = self.composition[index]
         history = check_history(scene, observation, record, plan, edit)
         if edit:
             history['named_control' if edit['profile']=='named_history/v1' else 'named_tracks'] = edit
         origin = dict(index=index, seconds=observation['seconds'], camera=row['camera'],
                       request=row['request_sha256'], runtime=observation['runtime'],
                       replaced_inspection=sorted(set(template['inspection'])-set(camera)))
+        if self.composition:
+            origin['composition'] = placement
         if self.macro:
             origin['macro'] = self.macro
         if history:
