@@ -33,6 +33,11 @@ ATTACHMENT_SCHEMA={
 }
 
 METHODS={
+    'viewport_read':('viewport.read','Read editor orbit, target, zoom and moving state. Independent of render camera.',{}),
+    'viewport_frame':('viewport.frame','Compose the Scene viewport around stable object IDs or [] for all. Zero ms cuts. Poll viewport_read for motion. Does not edit the scene.',{
+        'object_ids':{'type':'array','items':{'type':'string'},'maxItems':32},
+        'yaw_degrees':number(-180,180),'pitch_degrees':number(-85,85),
+        'fill':number(.25,.95),'transition_ms':{'type':'integer','minimum':0,'maximum':5000}}),
     'scene_connect':('scene.connect','Connect to an existing live optiC document by its absolute scene path. Refuses closed documents; does not open or overwrite files.',{'scene_path':{'type':'string'}}),
     'scene_open':('scene.open','Open a validated saved scene through the shared File command. Refuses a dirty document; read state then Save first.',{'scene_path':{'type':'string'}}),
     'scene_create':('scene.create','Create and open a new empty native 3D scene at a new absolute path; never overwrite. Refuses a dirty current document.',{'scene_path':{'type':'string'}}),
@@ -245,7 +250,7 @@ def tool_list():
     result=[]
     for name,(method,description,fields) in METHODS.items():
         properties=dict(fields)
-        if method not in ('preview.status','sequence.event_planner_read','sequence.event_pick','sequence.event_candidates','sequence.read','sequence.read_section','mesh.read','mesh.import_status','motion_plan.read','follower_orientation.read','path.list','path.read','animation.read','animation.track_read','scene.read','scene.connect','material.solid_graph_read','material.solid_catalog','material.list','material.read','material.response_read','object.list','object.read','camera.read','lighting.read','render.read','render.profile_read','render.shutter_read','render.status','render.results'):properties['expected_revision']={'type':'integer','minimum':0}
+        if method not in ('viewport.read','preview.status','sequence.event_planner_read','sequence.event_pick','sequence.event_candidates','sequence.read','sequence.read_section','mesh.read','mesh.import_status','motion_plan.read','follower_orientation.read','path.list','path.read','animation.read','animation.track_read','scene.read','scene.connect','material.solid_graph_read','material.solid_catalog','material.list','material.read','material.response_read','object.list','object.read','camera.read','lighting.read','render.read','render.profile_read','render.shutter_read','render.status','render.results'):properties['expected_revision']={'type':'integer','minimum':0}
         result.append({'name':name,'description':description,'inputSchema':{
             'type':'object','properties':properties,'required':list(properties),'additionalProperties':False}})
     return result

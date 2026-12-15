@@ -1,3 +1,5 @@
+#include "scene_editor_agent_viewport.h"
+#include "scene_editor_capture.h"
 #include "editor/scene_editor_agent_mesh.h"
 #include "editor/scene_editor_scene_commands.h"
 #include "editor/scene_editor_command_guard.h"
@@ -112,6 +114,7 @@ json_object* SceneEditorAgentControlDispatch(json_object* request) {
     if(owner && (!json_object_is_type(owner,json_type_string) ||
                  strlen(json_object_get_string(owner)) != (size_t)json_object_get_string_len(owner) ||
                  strcmp(json_object_get_string(owner),SceneEditorDocumentPath()))) {snprintf(message,sizeof(message),"Editor changed scenes; read current state before editing.");goto done;}
+    if(!strcmp(name,"viewport.read")) {SceneEditorAgentViewRead(response);ok=true;goto done;}
     if(SceneEditorCommandInteractionActive()) {
         snprintf(message,sizeof(message),"Finish or cancel the active editor operation before agent edits.");goto done;
     }
@@ -120,7 +123,9 @@ json_object* SceneEditorAgentControlDispatch(json_object* request) {
        json_object_get_int64(expected)<0 || (unsigned long long)json_object_get_int64(expected)!=revision) {
         snprintf(message,sizeof(message),"Scene changed; read current state and supply expected_revision.");goto done;
     }
-    if(!strcmp(name,"scene.open") || !strcmp(name,"scene.create") || !strcmp(name,"scene.save_as")) {
+    if(!strcmp(name,"viewport.frame")) {
+        ok=SceneEditorAgentFrame(params,response,message,sizeof(message));
+    } else if(!strcmp(name,"scene.open") || !strcmp(name,"scene.create") || !strcmp(name,"scene.save_as")) {
         json_object* path=get(params,"scene_path");
         if(json_object_is_type(path,json_type_string) && strlen(json_object_get_string(path))==(size_t)json_object_get_string_len(path)) ok=SceneEditorSceneCommand(name+6,json_object_get_string(path),revision,message,sizeof(message));
         else snprintf(message,sizeof(message),"Scene lifecycle requires an absolute scene_path.");
@@ -188,7 +193,8 @@ done:
         json_object_object_add(response,"evaluated_cache",cache);
     } else json_object_object_add(response,"evaluated_cache",NULL);
     const char *feedback_method=json_object_get_string(method);
-    if(feedback_method && strcmp(feedback_method,"preview.status") && strcmp(feedback_method,"scene.read") && !SceneEditorAgentMaterialReadOnly(feedback_method) && !SceneEditorAgentObjectReadOnly(feedback_method) && !SceneEditorAgentCameraReadOnly(feedback_method) && !SceneEditorAgentLightingReadOnly(feedback_method) && !SceneEditorAgentRenderReadOnly(feedback_method) && !SceneEditorAgentAnimationReadOnly(feedback_method) && !SceneEditorAgentPathsReadOnly(feedback_method) && !SceneEditorAgentMotionReadOnly(feedback_method))
+    if(feedback_method && strncmp(feedback_method,"viewport.",9) && strcmp(feedback_method,"preview.status") && strcmp(feedback_method,"scene.read") && !SceneEditorAgentMaterialReadOnly(feedback_method) && !SceneEditorAgentObjectReadOnly(feedback_method) && !SceneEditorAgentCameraReadOnly(feedback_method) && !SceneEditorAgentLightingReadOnly(feedback_method) && !SceneEditorAgentRenderReadOnly(feedback_method) && !SceneEditorAgentAnimationReadOnly(feedback_method) && !SceneEditorAgentPathsReadOnly(feedback_method) && !SceneEditorAgentMotionReadOnly(feedback_method))
         SceneEditorChromeShellSetActionFeedback(ok?((!strcmp(feedback_method,"scene.open") || !strcmp(feedback_method,"scene.create") || !strcmp(feedback_method,"scene.save_as"))?message:!strcmp(feedback_method,"motion_plan.preview")?"Movement preview ready; scene unchanged.":(!strcmp(feedback_method,"render.shutter_set") || !strcmp(feedback_method,"render.profile_set"))?"Render settings updated. Save scene to persist.":!strncmp(feedback_method,"render.",7)?"Render command accepted.":"Agent scene command applied; shared Undo available."):message,6000);
+    if (ok) capture_observe(feedback_method,SceneEditorDocumentRevision(),NULL,params,response);
     return response;
 }

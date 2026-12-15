@@ -35,6 +35,15 @@ with subprocess.Popen([sys.executable,'-B',str(ROOT/'tools/scene_editor_mcp.py')
     assert scene.read_bytes()==disk_before and state()['revision']==revision
     catalog=call('editor_catalog');assert len(catalog['tools'])==len(tools)-2 and catalog['scene_path']==str(scene)
     wrapped=call('editor_command',dict(catalog_id=catalog['catalog_id'],tool='object_read',arguments=dict(object_id='surface')));assert wrapped['object']==original
+    assert 'expected_revision' not in next(t for t in tools if t['name']=='viewport_read')['inputSchema']['required']
+    view_args=dict(object_ids=['surface'],yaw_degrees=145,pitch_degrees=48,fill=.7,transition_ms=0)
+    call('viewport_frame',dict(view_args,expected_revision=revision+1),False)
+    framed=call('editor_command',dict(catalog_id=catalog['catalog_id'],tool='viewport_frame',
+                                      arguments=dict(view_args,expected_revision=revision)))
+    assert framed['subject_count']==1 and not framed['viewport']['moving']
+    assert call('viewport_read')['viewport']==framed['viewport']
+    mutate('viewport_frame',False,**dict(view_args,object_ids=['surface','surface']))
+    assert scene.read_bytes()==disk_before and state()['revision']==revision and all_objects()==objects
     def unchanged():assert all_objects()==objects and state()['attachment']==attachment
     for kind in ('box','plane'):
         created=mutate('object_create',kind=kind);id=created['object_id'];assert id not in {o['object_id'] for o in objects}

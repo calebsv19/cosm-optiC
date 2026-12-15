@@ -78,6 +78,7 @@ static bool scene_editor_viewport_nav_resolve_fit_zoom(SceneEditorDigestOverlayN
                                                        bool use_selected_object,
                                                        bool material_focus,
                                                        int selected_object_index,
+                                                       const int* subjects, size_t count,
                                                        double* out_fit_zoom,
                                                        SceneEditorViewportNavVec3* out_target,
                                                        bool* out_target_valid) {
@@ -113,7 +114,15 @@ static bool scene_editor_viewport_nav_resolve_fit_zoom(SceneEditorDigestOverlayN
         nav_state->orbit_yaw_deg = SCENE_EDITOR_DIGEST_OVERLAY_DEFAULT_YAW_DEG;
         nav_state->orbit_pitch_deg = SCENE_EDITOR_DIGEST_OVERLAY_DEFAULT_PITCH_DEG;
     }
-    if (!scene_editor_viewport_nav_resolve_target_extents(&digest,
+    if (count) {
+        for (size_t n=0;n<count;++n) {
+            double x,y,z,X,Y,Z;
+            if (!SceneEditorDigestOverlayResolveObjectExtents(&digest,subjects[n],
+                    &x,&y,&z,&X,&Y,&Z,&span_max)) return false;
+            min_x=n?fmin(min_x,x):x; min_y=n?fmin(min_y,y):y; min_z=n?fmin(min_z,z):z;
+            max_x=n?fmax(max_x,X):X; max_y=n?fmax(max_y,Y):Y; max_z=n?fmax(max_z,Z):Z;
+        }
+    } else if (!scene_editor_viewport_nav_resolve_target_extents(&digest,
                                                           use_selected_object,
                                                           selected_object_index,
                                                           &min_x,
@@ -228,6 +237,30 @@ static void scene_editor_viewport_nav_set_zoom_limits(
                                    isfinite(nav_state->zoom_max);
 }
 
+bool SceneEditorViewportNavCompose(SceneEditorDigestOverlayNavState* view, const SDL_Rect* rect,
+                                   const int* subjects, size_t count, double fill)
+{
+    double scale=1;
+    SceneEditorViewportNavVec3 center={0};
+    bool valid=false;
+    if (!view || !rect || rect->w<=0 || rect->h<=0 || (count && !subjects) ||
+        !isfinite(fill) || fill<0.25 || fill>0.95) return false;
+    SceneEditorDigestOverlayNavState candidate=*view;
+    if (!scene_editor_viewport_nav_resolve_fit_zoom(&candidate,rect,false,false,false,-1,
+            subjects,count,&scale,&center,&valid) || !valid) return false;
+    scale *= fill/SCENE_EDITOR_DIGEST_OVERLAY_FRAME_FIT_FACTOR;
+    if (!isfinite(scale) || scale<SCENE_EDITOR_DIGEST_OVERLAY_MIN_ZOOM ||
+        scale>SCENE_EDITOR_DIGEST_OVERLAY_MAX_ZOOM) return false;
+    candidate.target_x=center.x;
+    candidate.target_y=center.y;
+    candidate.target_z=center.z;
+    candidate.target_valid=true;
+    candidate.overlay_zoom=scale;
+    scene_editor_viewport_nav_set_zoom_limits(&candidate,scale,false);
+    *view=candidate;
+    return true;
+}
+
 bool SceneEditorViewportNavFitDigestOverlayForTarget(SceneEditorDigestOverlayNavState* nav_state,
                                                      const SDL_Rect* viewport_rect,
                                                      bool reset_angles,
@@ -255,7 +288,7 @@ bool SceneEditorViewportNavFitDigestOverlayForTarget(SceneEditorDigestOverlayNav
                                                    selected_object_index >= 0,
                                                    material_focus,
                                                    selected_object_index,
-                                                   &fit_zoom,
+                                                   NULL, 0, &fit_zoom,
                                                    &target,
                                                    &target_valid)) {
         return false;
@@ -463,7 +496,7 @@ bool SceneEditorViewportNavApplyDigestWheelZoom(SceneEditorDigestOverlayNavState
                                                    material_focus,
                                                    material_focus,
                                                    selected_object_index,
-                                                   &fit_zoom,
+                                                   NULL, 0, &fit_zoom,
                                                    NULL,
                                                    NULL)) {
         scene_editor_viewport_nav_set_zoom_limits(&candidate, fit_zoom, material_focus);

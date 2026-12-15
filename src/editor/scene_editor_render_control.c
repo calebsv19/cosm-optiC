@@ -1,3 +1,4 @@
+#include "scene_editor_capture.h"
 #include "import/particle_recording.h"
 #include "scene_editor_cloud_view.h"
 #include "render/runtime_spectral_transport.h"
@@ -389,6 +390,7 @@ static bool start_frame(const char* id,const SceneEditorRenderOptions* o,unsigne
         }
         bool accepted = start_shutter(request,helper,message,size);
         json_object_put(request);
+        if (accepted) capture_observe("render.started",revision,id,NULL,NULL);
         return accepted;
     }
     char source[4096];snprintf(source,sizeof(source),"%s/source_snapshot.json",root);json_object* scene=document_authoring_root();const char* bytes=json_object_to_json_string_ext(scene,JSON_C_TO_STRING_PRETTY);
@@ -431,7 +433,9 @@ static bool start_frame(const char* id,const SceneEditorRenderOptions* o,unsigne
             (spectral->profile.surface_path.medium || spectral->profile.surface_path.thermal_volume.id[0]):
             spectral->profile.volume.kind!=SPECTRAL_VOLUME_NONE;
     }
-    render.active=true;render.total_subpasses=render.unit.temporalFrames;strcpy(render.state,"rendering");if(!persist()) {RuntimeNative3DAsyncRenderJob_ShutdownCancelFirst(render.job);release();strcpy(render.state,"failed");return refuse(message,size,render.diagnostic);}return true;
+    render.active=true;render.total_subpasses=render.unit.temporalFrames;strcpy(render.state,"rendering");if(!persist()) {RuntimeNative3DAsyncRenderJob_ShutdownCancelFirst(render.job);release();strcpy(render.state,"failed");return refuse(message,size,render.diagnostic);}
+    capture_observe("render.started",revision,id,NULL,NULL);
+    return true;
 }
 bool SceneEditorRenderStart(const char* id,const SceneEditorRenderOptions* o,unsigned long long revision,char* message,size_t size) {
     return start_frame(id,o,revision,NULL,message,size);
@@ -453,6 +457,11 @@ bool SceneEditorRenderCancel(const char* id,char* message,size_t size) {
     else RuntimeNative3DAsyncRenderJob_RequestCancel(render.job);
     persist();return true;
 }
+static void capture_terminal(void) {
+    capture_observe(render.verified ? "render.verified" :
+                    !strcmp(render.state,"canceled") ? "render.canceled" : "render.failed",
+                    render.scene_revision,render.id,NULL,NULL);
+}
 void SceneEditorRenderPoll(void) {
     if(!render.active){if(render.receipt_pending)(void)persist();return;}
     if (render.shutter_child > 0) {
@@ -469,6 +478,7 @@ void SceneEditorRenderPoll(void) {
         if (!render.verified)
             strcpy(render.diagnostic,render.cancel_requested ? "Shutter canceled; no result accepted." :
                 "Shutter render failed verification. See renderer.log in the job directory.");
+        capture_terminal();
         (void)persist();
         return;
     }
@@ -480,6 +490,7 @@ void SceneEditorRenderPoll(void) {
     if(!RayTracingDeepRenderListener_Poll(&render.listener,&render.session,render.unit.progress,render.job,NULL,NULL,&poll)) {
         strcpy(render.diagnostic,"Native progress listener failed.");strcpy(render.state,"failed");RuntimeNative3DAsyncRenderJob_ShutdownCancelFirst(render.job);
         (void)RuntimeSpectralTransport_Capture(&render.session.frameRequest.preparedFrame,true,&render.transport);
+        capture_terminal();
         release();persist();return;
     }
     if(!poll.terminalObserved) return;
@@ -503,6 +514,7 @@ void SceneEditorRenderPoll(void) {
         render.focus_depths = NULL;
     }
     if(render.sampling.enabled) render.total_subpasses=render.completed_subpasses=render.sampling.passes;
+    capture_terminal();
     release();(void)persist(); /* A receipt failure does not roll back committed image bytes. */
 }
 void SceneEditorRenderShutdown(void) {
@@ -515,11 +527,12 @@ void SceneEditorRenderShutdown(void) {
         render.active = false;
         strcpy(render.state,"canceled");
         strcpy(render.diagnostic,"Editor session closed; shutter canceled.");
+        capture_terminal();
         (void)persist();
     }
     if(render.active) {RuntimeNative3DAsyncRenderJob_ShutdownCancelFirst(render.job);
         (void)RuntimeSpectralTransport_Capture(&render.session.frameRequest.preparedFrame,true,&render.transport);
-        render.cancel_requested=true;strcpy(render.state,"canceled");strcpy(render.diagnostic,"Editor session closed; render canceled.");release();persist();}
+        render.cancel_requested=true;strcpy(render.state,"canceled");strcpy(render.diagnostic,"Editor session closed; render canceled.");capture_terminal();release();persist();}
     else release();
     if (render.recording) json_object_put(render.recording);render.recording=NULL;
     free(render.focus_depths);

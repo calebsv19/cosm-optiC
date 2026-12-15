@@ -1,5 +1,6 @@
 #define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#include "scene_editor_agent_viewport.h"
 #include "editor/scene_editor_agent_control.h"
 #include "editor/scene_editor_document.h"
 #include <errno.h>
@@ -53,6 +54,7 @@ static bool reclaim_stale_descriptor(const char* path,const char* scene) {
     return valid && unlink(path)==0;
 }
 void SceneEditorAgentControlClose(void) {
+    SceneEditorAgentViewCancel();
     if(control.listener<0) return;
     close(control.listener);
     for(int i=0;i<CLIENTS;++i) if(control.clients[i].fd>=0) close(control.clients[i].fd);
@@ -144,7 +146,7 @@ bool SceneEditorAgentControlPoll(void) {
     if(!SceneEditorDocumentIsOpen()) {SceneEditorAgentControlClose();return false;}
     /* Lifecycle commands reserve an alias before switching; keep live replies. */
     if(control.listener<0 && !begin()) return false;
-    bool changed=false;
+    bool changed=SceneEditorAgentViewTick();
     for(int i=0;i<CLIENTS;++i) {
         if(control.clients[i].fd>=0 && now()-control.clients[i].activity>5) {
             close(control.clients[i].fd);control.clients[i].fd=-1;

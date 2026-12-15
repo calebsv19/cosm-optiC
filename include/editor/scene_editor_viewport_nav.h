@@ -20,6 +20,8 @@ typedef struct SceneEditorViewportNavCommand {
     int selected_object_index;
 } SceneEditorViewportNavCommand;
 
+bool SceneEditorViewportNavCompose(SceneEditorDigestOverlayNavState* view, const SDL_Rect* rect,
+                                   const int* subjects, size_t count, double fill);
 void SceneEditorViewportNavResetDigestOverlayNavigation(SceneEditorDigestOverlayNavState* nav_state);
 bool SceneEditorViewportNavFitDigestOverlay(SceneEditorDigestOverlayNavState* nav_state,
                                             const SDL_Rect* viewport_rect,

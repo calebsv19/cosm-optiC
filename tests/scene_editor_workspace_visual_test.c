@@ -504,6 +504,7 @@ static void verify_viewport_gestures(SceneEditor *editor) {verify_viewport_gestu
 #include "scene_editor_l3_process_acceptance.h"
 #include "scene_editor_l3_render_acceptance.h"
 #include "scene_editor_v3_transport_case.h"
+#include "scene_editor_viewport_framing.h"
 
 int main(int argc, char** argv) {
     SceneEditor editor;
@@ -956,6 +957,10 @@ int main(int argc, char** argv) {
         solid_graph_focus(&editor);
         SceneEditorLoop(&editor);
         active_editor=NULL;TTF_Quit();SDL_Quit();return 0;
+    }
+    if (argc==4 && !strcmp(argv[3],"--viewport-framing")) {
+        viewport_framing_test(&editor);
+        DestroySceneEditor(&editor);TTF_Quit();SDL_Quit();return 0;
     }
     if (review_only) {
         SDL_SetWindowTitle(editor.window, "optiC E0/E1 review — isolated scene copy");
