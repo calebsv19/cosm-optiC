@@ -33,7 +33,7 @@ def mesh_pins(scene):
     return files
 
 
-def main():
+def main(argv=None, *, rgb_check=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('scene', type=Path, nargs='?')
     parser.add_argument('--pose', nargs=2, action='append', type=Path, metavar=('SCENE','CAMERA'),
@@ -63,7 +63,7 @@ def main():
     parser.add_argument('--macro-parent', nargs=2, metavar=('DIRECTORY', 'PIN'),
                         help='sealed original range and its independent frames.json SHA-256 for a camera derivative')
     contexts.arguments(parser)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.macro_parent and not args.frames_pin:
         parser.error('--macro-parent requires --frames-pin')
     if args.size is None and not args.frames_pin:
@@ -268,6 +268,8 @@ def main():
                             if (receipt['run_id'] != f'r{batch}_{start}' or receipt['runtime_scene_path'] != str(scene)
                                     or [film['width'], film['height']] != args.size):
                                 raise SystemExit(f'wrong native RGB receipt at {start}')
+                            if rgb_check is not None:
+                                rgb_check(receipt, op, start)
                 if result.returncode and not event.get('diagnostics'):
                     with log_path.open('rb') as log:
                         log.seek(max(0, log_path.stat().st_size-1024))
@@ -298,7 +300,9 @@ def main():
             completion.update(schema='optic_render_range_v2', context_sha256=context['digest'])
         with (out/'range.json').open('x') as marker:
             marker.write(json.dumps(completion, indent=2)+'\n')
-        print(json.dumps(dict(range_sha256=digest(out/'range.json'))), flush=True)
+        pin = digest(out/'range.json')
+        print(json.dumps(dict(range_sha256=pin)), flush=True)
+        return pin
 
 
 if __name__ == '__main__':
