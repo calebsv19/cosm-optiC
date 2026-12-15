@@ -41,8 +41,10 @@ and projection errors, the native stage reports CLI decisions and the
 receipt stage checks route and camera agreement. Exit 0 means all probes
 passed, 1 means at least one failed and 2 means the comparison could not
 be completed. Keep external scene dependencies stable during comparison.
-Pinned raw RGB and V3 checks are preflight only. For pinned rendering use
-the studio preset or an explicit V3 projection.
+For pinned renders use [ordinary Direct Light or Disney V2 poses](#render-ordinary-pinned-rgb-poses),
+the studio preset or an explicit V3 projection. Other raw probes, including
+unprojected V3, are preflight only. Successful preflight of one pose does
+not admit an entire range.
 
 ## Render an authored scene or frame range
 
@@ -135,6 +137,35 @@ For a persistent multi-frame RGB request the CLI reports the first and last
 evaluated cameras only. Intermediate camera poses and solver times are not
 inferred.
 
+### Select reproducible defaults for pinned poses
+
+With `--frames-pin`, both discovery and rendering default to the checkout
+`config/` beside the tools. The working directory and its runtime settings
+are ignored. Each native invocation runs in a fresh private directory with a
+temporary copy of the selected scene, animation and material defaults.
+Unpinned launches keep normal native lookup.
+
+- Use `--defaults-dir /absolute/path/to/config` on both commands to select
+  your own `animation_config.json`, `scene_config.json` and `materials/`.
+  Supply the six named presets from the checkout. Additional JSON presets
+  have directory-order-dependent slot IDs and are refused.
+- Alternatively set an absolute `RAY_TRACING_PROGRAM_ROOT` to use its
+  `config/` and prefer each corresponding file in `data/runtime/` when
+  present. Combining this with `--defaults-dir` is refused. Use a clean
+  local environment. Absolute mesh cache roots and mesh pack cache policy
+  are supported. Other optiC environment switches require a separate launch.
+- Read `render_context.digest` from the probe's `modes.json`. Pass it as
+  `--context-pin` to require the same defaults bytes on a later run. Use
+  the same renderer and request arguments too. A producer pin covers its
+  source files. The context pin covers the selected settings. The printed
+  range pin binds those inputs and the actual native results.
+- Keep the defaults at their recorded location through verification.
+  New pinned ranges use `optic_render_range_v2`. The movie receipt includes
+  the path, selected runtime filenames and hashes under
+  `source.inputs.render_context`. No configuration documents are embedded.
+  Verification checks current files and the context on every native event.
+  Earlier v1 receipts remain verifiable with their original evidence only.
+
 ### Render ordinary pinned RGB poses
 
 Use a producer-sealed flat observation directory and an independently supplied
@@ -144,8 +175,9 @@ directory for each invocation. Set RANGE_PIN to the printed range_sha256.
 ```sh
 python3 tools/preflight_scene_modes.py observations --frames-pin "$PIN" --frame 0 \
   --modes direct_light disney_v2 --size 224 126 --cli "$CLI" --out rgb-check
+CONTEXT=$(python3 -c 'import json; print(json.load(open("rgb-check/modes.json"))["render_context"]["digest"])')
 python3 tools/render_scene_frames.py observations --frames-pin "$PIN" \
-  --mode disney_v2 --size 224 126 --start 0 --count 5 --cli "$CLI" --out poses --render
+  --context-pin "$CONTEXT" --mode disney_v2 --size 224 126 --start 0 --count 5 --cli "$CLI" --out poses --render
 python3 tools/render_range_video.py --range poses --range-pin "$RANGE_PIN" \
   --rate 24000/1001 --output poses.mp4
 python3 tools/render_range_video.py --range poses --range-pin "$RANGE_PIN" \
@@ -159,12 +191,12 @@ preflight before rendering. Every pose uses native frame zero with one sharp
 sample, normalized time zero and denoising off. The invocation chooses the
 size. The producer supplies the camera, resource budget and supported RGB
 inspection controls (ambient, background brightness, environment mode and
-preset, light intensity and radius, fill and secondary sample counts).
+preset, light intensity, radius, forward decay, fill and secondary sample counts).
 Keep non-camera controls and resources constant. The helper checks the
 native route, camera including zoom, requested overrides and each receipt.
-It refuses unsupported source settings. Use the same working directory,
-executable and startup settings for pixel comparisons. The source pin
-does not freeze local optiC defaults.
+It refuses unsupported source settings. See [pinned defaults](#select-reproducible-defaults-for-pinned-poses)
+for the separate startup context. An explicit supported RGB inspection
+setting takes precedence over the selected defaults.
 
 Supported dependencies include explicit mesh paths, native curves, surface
 field sources, texture channels and strand payloads under the sealed root.
