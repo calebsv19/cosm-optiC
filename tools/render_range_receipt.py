@@ -97,10 +97,13 @@ def validated_range(root, rate, pin=None):
             native = 0 if observations else index
             if not rendering:
                 meta = take() if observations or inputs['derive_glass'] else {}
-                scene, camera, origin = observations.frame(index, rgb=rgb) if observations else (source,None,None)
+                if observations:
+                    scene,camera,origin,doc,original = observations.frame_data(index,rgb=rgb)
+                else:
+                    scene,camera,origin = source,None,None
+                    doc = read_strict(scene.read_text())
                 if observations or inputs['derive_glass']:
                     require(meta['start']==index and meta.get('origin')==origin, f'wrong origin {index}')
-                doc = read_strict(scene.read_text())
                 if inputs.get('score_readback'):
                     scored[index] = score_passes(doc)
                 if context and 'slot_filenames_sha256' in context:
@@ -118,8 +121,7 @@ def validated_range(root, rate, pin=None):
                     require(inputs['frames_pin'] and not rgb and
                             inputs['delivery_projection']['source']['count']==len(observations.report['frames']),
                             'wrong glass delivery source')
-                    original = observations.report['frames'][index]['request']
-                    check_request(inputs,q,doc,meta,camera,read_strict(observations.path(original).read_bytes()))
+                    check_request(inputs,q,doc,meta,camera,original)
                 settings = q.get('inspection',{})
                 film = q['render']
                 require(film['start_frame']==native and film['frame_count']==group

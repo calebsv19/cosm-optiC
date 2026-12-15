@@ -16,10 +16,12 @@ from pinned_surface_history import check_history, exposure_origin, identity, sch
 
 def read_strict(text):
     def fields(pairs):
-        result = {}
-        for name, value in pairs:
-            require(name not in result, f'duplicate JSON field {name}')
-            result[name] = value
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            seen = set()
+            for name, _ in pairs:
+                require(name not in seen, f'duplicate JSON field {name}')
+                seen.add(name)
         return result
     return json.loads(text, object_pairs_hook=fields)
 
@@ -254,32 +256,40 @@ class Observations:
 
     def dependencies(self, path, scene, observation):
         def sealed(asset, expected=None):
-            name = (path.parent/asset).resolve(strict=True).relative_to(self.root).as_posix()
-            actual = self.digest(self.path(name))
+            resolved = (path.parent/asset).resolve(strict=True)
+            name = resolved.relative_to(self.root).as_posix()
+            require(name in self.report['files'], f'unsealed frame dependency {name}')
+            actual = self.digest(resolved)
             require(actual == self.report['files'][name] and (expected is None or actual == expected),
                     f'stale pose asset {name}')
 
         pose_dependencies(scene, sealed, observation)
 
     def frame(self, index, rgb=False):
+        return self.frame_data(index,rgb)[:3]
+
+    def frame_data(self, index, rgb=False):
+        """Use one fresh byte snapshot per request and scene for hashing and decoding."""
         row = self.report['frames'][index]
         observation = self.report['observations'][row['observation']]
-        request = self.path(row['request'])
-        require(row['index'] == index and self.digest(request) == row['request_sha256'],
+        request = self.path(row['request']).read_bytes()
+        require(row['index'] == index and hashlib.sha256(request).hexdigest() == row['request_sha256'],
                 f'wrong request binding at {index}')
-        template = read_strict(request.read_text())
+        template = read_strict(request.decode())
         require(template['render'].get('start_frame', 0) == 0 and template['render'].get('frame_count', 1) == 1
                 and not template.get('volume', {}).get('enabled') and not template.get('spectral'),
                 'only static flat observations without attached volumes or request optics are supported')
         require(set(template['scene']) == {'runtime_scene_path'}, 'unsupported pinned scene overrides')
         path = self.path(template['scene']['runtime_scene_path'])
-        require(self.digest(path) == observation['runtime'], f'wrong pose binding at {index}')
+        data = path.read_bytes()
+        require(hashlib.sha256(data).hexdigest() == observation['runtime'], f'wrong pose binding at {index}')
         camera = {k:v for k,v in template['inspection'].items() if k.startswith('camera_')}
         require(set(camera) == {'camera_position','camera_zoom','camera_look_at'}, 'incomplete camera')
         canonical = json.dumps(camera, sort_keys=True, separators=(',', ':'), allow_nan=False)
         require(hashlib.sha256(canonical.encode()).hexdigest() == row['camera'],
                 f'wrong camera binding at {index}')
-        scene = read_strict(path.read_text())
+        scene = read_strict(data.decode())
+        del data
         self.dependencies(path, scene, observation)
         record = plan = ages = None
         files = self.report['files']
@@ -335,12 +345,13 @@ class Observations:
                           revisions={key: obj['revision'] for key,obj in observation['objects'].items()})
         if rgb:
             film = template['render']
+            mode = film['integrator_3d']
+            require(mode in PINNED_RGB, f'unsupported source mode {mode} at {index}, expected direct_light or disney_v2')
             require(template.get('schema_version') == 'ray_tracing_agent_render_request_v1'
                     and set(template) <= {'schema_version','run_id','scene','render','output','inspection',
                                           'resources','volume','progress'}
                     and set(film) <= {'integrator_3d','width','height','normalized_t','temporal_frames',
-                                      'start_frame','frame_count','denoise_enabled'}
-                    and film['integrator_3d'] in PINNED_RGB, 'unsupported pinned RGB request')
+                                      'start_frame','frame_count','denoise_enabled'}, 'unsupported pinned RGB request')
             require(film.get('normalized_t', 0) == 0 and film.get('temporal_frames', 1) == 1
                     and film.get('denoise_enabled', False) is False, 'expected one sharp RGB pose')
             require(set(origin['replaced_inspection']) <= {
@@ -349,8 +360,8 @@ class Observations:
                 'top_fill_strength','forward_decay','trace_route'}, 'unsupported pinned RGB inspection')
             origin.update(replaced_inspection=[], source_integrator=film['integrator_3d'],
                           resources=template.get('resources'))
-            return path, template['inspection'], origin
-        return path, camera, origin
+            return path, template['inspection'], origin, scene, template
+        return path, camera, origin, scene, template
 
 
 PINNED_RGB = {'direct_light', 'disney_v2'}

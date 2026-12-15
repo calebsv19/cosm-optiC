@@ -16,7 +16,7 @@ from render_range_video import RANGE_PROFILES, deliver
 from render_scene_frames import digest, main as run_range, projection_arguments
 from pinned_glass_delivery import plan_projection, confirm_projection
 from sequence_encoder import probe_encoder
-from spectral_scene_inputs import Observations, PINNED_RGB, read_strict, require
+from spectral_scene_inputs import Observations, read_strict, require
 
 
 def arguments():
@@ -118,15 +118,12 @@ def settings(obs, rate):
         require(type(row['index']) is int and row['index']==i and row['request'] not in addresses,
                 f'wrong ordered request address at {i}')
         addresses.add(row['request'])
-        request = read_strict(obs.path(row['request']).read_bytes())
+        _,view,origin,scene,request = obs.frame_data(i,rgb=True)
         film = request['render']
         mode = film['integrator_3d']
-        require(mode in PINNED_RGB, f'unsupported source mode {mode} at {i}, expected direct_light or disney_v2')
         require({'width','height'} <= film.keys(), 'source film dimensions required, use render_scene_frames.py for overrides')
         size = [film['width'],film['height']]
         require(all(type(n) is int and n>0 and n%2==0 for n in size), 'need positive even range dimensions')
-        path,view,origin = obs.frame(i, rgb=True)
-        scene = read_strict(path.read_bytes())
         require(scene.get('schema_family')=='codework_scene' and scene.get('schema_variant')=='scene_runtime_v1'
                 and type(scene.get('schema_version')) is int and scene['schema_version']==1,
                 f'expected scene_runtime_v1 with schema version 1 at {i}')

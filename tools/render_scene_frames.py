@@ -168,8 +168,7 @@ def main(argv=None, *, native_check=None, projection=None):
                 observations.verify()
             for start in range(args.start, end, count):
                 if observations:
-                    scene, inspection, origin = observations.frame(start, rgb=rgb)
-                    document = read_strict(scene.read_text())
+                    scene, inspection, origin, document, _ = observations.frame_data(start,rgb=rgb)
                     expected_slots = contexts.additional_bindings(context, document)
                     if rgb:
                         expected_scores = score_passes(document)
@@ -218,7 +217,8 @@ def main(argv=None, *, native_check=None, projection=None):
                     if inspection is not None and not studio:
                         payload['inspection'] = inspection
                     if args.derive_glass:
-                        settings, bindings = project(read_strict(scene.read_text()), args.rgb_anchors,
+                        settings, bindings = project(document if observations else read_strict(scene.read_text()),
+                                                     args.rgb_anchors,
                                                      read_strict(profile) if profile is not None else None,
                                                      args.replace_native_lights)
                         payload['spectral'] = settings
