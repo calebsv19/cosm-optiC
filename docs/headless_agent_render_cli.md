@@ -339,6 +339,48 @@ This confirms preparation only. Check hit probes for visibility. New pinned
 RGB range inputs set `score_readback` so movie verification repeats the
 check. Older receipts without the marker retain their original guarantees.
 
+A producer may also seal absolute age keys in `ages.json`. Keep the original
+`parent.json`, projected `plan.json`, exposure table, selected face tables,
+scenes and field assets in the range. The recording pin now identifies the
+age keys. Each address selects the last key at or before the requested
+millisecond. Before the first key, `origin.surface_history.age_sample.age`
+is null. Repeated values can share a response even when elapsed time changes.
+The reader verifies the keyed placement, graph control, event order, selected
+response, source face support and image bindings. It does not infer or
+accumulate an age, regenerate the fields, or compute the producer's ledger.
+
+Use the producer project to edit material history and regenerate a new
+sealed range. Native object motion baking does not carry graph or image
+changes. The timeline registry includes a material roughness descriptor,
+but the current runtime has no enabled material track consumer or keyed
+resource selector.
+
+#### Inspect a fixed region without movie compression
+
+For small changes use the native RGB pixels. Keep the full movie and its
+adjacent receipt, range, defaults and observations. Set `RECEIPT_PIN` to the
+trusted SHA-256 of the **.mp4.json** file. The region uses top-left source
+pixel coordinates in X, Y, width, height order. Choose a fresh directory
+outside the range and sealed inputs. This example requires a film at least
+153 pixels wide and 340 pixels high.
+
+```sh
+python3 -B tools/render_range_crop.py --movie poses.mp4 --receipt-pin "$RECEIPT_PIN" \
+  --crop 105 300 48 40 --out detail
+python3 -B tools/render_range_crop.py --movie poses.mp4 --receipt-pin "$RECEIPT_PIN" \
+  --crop 105 300 48 40 --out detail --verify
+```
+
+The tool verifies the movie and source chain, crops each original BMP to
+an unscaled RGB24 PNG using FFmpeg, and checks the decoded crop byte for
+byte against the corresponding source rows. It records the original frame,
+request index, exact PTS, observation seconds when present and source, PNG
+and RGB hashes in `review.json`. It prints the SHA-256 of that manifest.
+A repeated image still gets its own playback address. A fixed pixel window
+does not track a moving object. Import the full movie into Capture and use
+the PNGs for inspection. A directory without a completed, verified manifest
+is incomplete.
+
 ### Project native glass and pinned observations
 
 Use a V3 request overlay to leave the editable scene untouched.
