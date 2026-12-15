@@ -33,6 +33,47 @@ of view. For a single mesh primitive the object audit projects the midpoint
 of the evaluated world bounds. A center inside the film can still be occluded.
 Inspect primary hit counts and the rendered pixels as well.
 
+### Project native glass and pinned observations
+
+Use a V3 request overlay to leave the editable scene untouched.
+
+```sh
+python3 tools/render_scene_frames.py path/to/scene.json --mode disney_v3_spectral \
+  --cli path/to/ray_tracing_render_headless --derive-glass --rgb-anchors \
+  --workers 2 --out new-glass --render
+python3 tools/render_scene_frames.py path/to/observations --frames-pin "$PIN" \
+  --mode disney_v3_spectral --cli path/to/ray_tracing_render_headless \
+  --derive-glass --profile optics.json --replace-native-lights \
+  --start 0 --count 3 --workers 4 --out new-observations --render
+```
+
+Supply either a saved spectral_transport_v1 object or its contents in
+`--profile`. Explicit rows win by exact ID. The helper fills missing rows
+from transparent preset 5 with an explicit override, zero roughness, full
+transmission, solid walls, IOR 1.0001–2.5, absorption distance 0.25–8 m
+and packed color. Explicit native glass overrides legacy alpha and reflectivity.
+Glass absorption color wins over object color. Unresolved bindings, extra glass
+fields, partial transmission and rough glass require explicit optical decisions.
+
+For gray use scalar extinction. For color, `--rgb-anchors` explicitly approximates
+the spectral curve by treating B, G and R bytes divided by 255 as transmittance
+at 450, 550 and 650 nm. Extinction is the negative natural logarithm of each
+value floored at 1e-12, divided by absorption distance. This is an authoring
+convention. Supply measured spectral coefficients directly when available.
+Missing settings default to 32 samples, depth 10, seed 19 and zero photon passes.
+Scene lights remain active unless an explicit profile light replaces them.
+That replacement requires `--replace-native-lights` when scene lights exist.
+
+For a pinned flat frames.json directory of mesh and plane observations, obtain
+the independent SHA-256 pin from the producer. Start and count select consecutive
+observation indices. Each pose uses native frame zero inside its own output
+folder. Follow the ordered events.jsonl entries for image paths, solver times,
+bindings and source hashes. Presentation cadence belongs to the edit.
+The helper verifies declared inputs, carries over the inspection camera, checks
+evaluated position, orientation and zoom, and records displaced RGB inspection
+fields. Size, resources and spectral settings come from the new invocation.
+Use a separate output directory. Keep sealed inputs unchanged throughout.
+
 ## Selecting a qualified renderer
 
 For opt-in, single-image physical exposure using an authored continuous timeline, see
