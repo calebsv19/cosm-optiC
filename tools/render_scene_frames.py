@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Preflight an authored scene or render an ordered range with the native local CLI."""
+from spectral_scene_inputs import Observations, check_camera, project, read_strict
 import argparse
 import hashlib
 import json
@@ -27,7 +28,23 @@ def main():
     parser.add_argument('--count', type=int, default=1)
     parser.add_argument('--inspection', type=Path, help='JSON inspection object, passed unchanged')
     parser.add_argument('--render', action='store_true', help='render only after successful preflight')
+    parser.add_argument('--workers', type=int, help='V3 worker limit, 1 through 64')
+    parser.add_argument('--derive-glass', action='store_true')
+    parser.add_argument('--rgb-anchors', action='store_true')
+    parser.add_argument('--replace-native-lights', action='store_true')
+    parser.add_argument('--profile', type=Path, help='explicit surface_path_v1 profile JSON')
+    parser.add_argument('--frames-pin', help='SHA-256 of frames.json in the input directory')
     args = parser.parse_args()
+    if args.frames_pin is not None and not args.frames_pin:
+        parser.error('an independent frames.json digest is required')
+    if (args.profile or args.rgb_anchors or args.replace_native_lights or args.frames_pin) and not args.derive_glass:
+        parser.error('glass projection options require --derive-glass')
+    if args.workers is not None and (args.mode != 'disney_v3_spectral' or not 1 <= args.workers <= 64):
+        parser.error('--workers requires V3 and a value from 1 through 64')
+    if args.derive_glass and args.mode != 'disney_v3_spectral':
+        parser.error('--derive-glass requires disney_v3_spectral')
+    if args.frames_pin and args.inspection:
+        parser.error('pinned observations own their camera')
     if args.start < 0 or args.count < 1 or args.start + args.count > 2147483647:
         parser.error('expected a positive count and a nonnegative 32-bit frame range')
     scene = args.scene.resolve(strict=True)
@@ -36,21 +53,36 @@ def main():
     if args.inspection and not isinstance(inspection, dict):
         parser.error('--inspection must contain a JSON object')
     out = args.out.resolve()
+    observations = Observations(scene, args.frames_pin, digest) if args.frames_pin else None
+    if observations and (out.is_relative_to(scene) or args.start + args.count > len(observations.report['frames'])):
+        parser.error('use an external output directory and an existing observation range')
+    profile = args.profile.read_text() if args.profile else None
+    if profile is not None and not isinstance(read_strict(profile), dict):
+        parser.error('--profile must contain an object')
     out.mkdir(parents=True)
     spectral = args.mode == 'disney_v3_spectral'
     # Preserve the RGB renderer's persistent frame loop. Ordinary V3 admits one
     # sharp sample per request, so preflight every absolute address separately.
     count = 1 if spectral else args.count
     end = args.start + args.count
-    source = digest(scene)
-    report = dict(scene=str(scene), scene_sha256=source, cli_sha256=digest(cli),
-                  mode=args.mode, start=args.start, count=args.count)
+    source = args.frames_pin or digest(scene)
+    report = dict(scene=str(scene), input_sha256=source, frames_pin=args.frames_pin, cli_sha256=digest(cli),
+                  mode=args.mode, start=args.start, count=args.count,
+                  workers=args.workers, size=args.size, derive_glass=args.derive_glass,
+                  rgb_anchors=args.rgb_anchors, replace_native_lights=args.replace_native_lights,
+                  profile_sha256=hashlib.sha256(profile.encode()).hexdigest() if profile else None)
     (out/'inputs.json').write_text(json.dumps(report, indent=2))
     admitted = {}
     with (out/'events.jsonl').open('x') as events:
         for op in (['preflight', 'render'] if args.render else ['preflight']):
+            if digest(cli) != report['cli_sha256']:
+                raise SystemExit('native executable changed after admission')
+            if observations and op == 'render':
+                observations.verify()
             for start in range(args.start, end, count):
-                if digest(scene) != source:
+                if observations:
+                    scene, inspection, origin = observations.frame(start)
+                elif digest(scene) != source:
                     raise SystemExit('scene changed after admission')
                 target = out/f'output_{start}'
                 request = out/f'request_{start}.json'
@@ -59,11 +91,22 @@ def main():
                     payload = dict(schema_version='ray_tracing_agent_render_request_v2' if spectral
                                    else 'ray_tracing_agent_render_request_v1',
                                    run_id=f'local_{start}', scene=dict(runtime_scene_path=str(scene)),
-                                   render=dict(integrator_3d=args.mode, start_frame=start,
+                                   render=dict(integrator_3d=args.mode, start_frame=0 if observations else start,
                                                frame_count=count, width=args.size[0], height=args.size[1]),
                                    output=dict(root=target.name, overwrite=False))
+                    if args.workers is not None:
+                        payload['resources'] = dict(max_workers=args.workers)
                     if inspection is not None:
                         payload['inspection'] = inspection
+                    if args.derive_glass:
+                        settings, bindings = project(read_strict(scene.read_text()), args.rgb_anchors,
+                                                     read_strict(profile) if profile is not None else None,
+                                                     args.replace_native_lights)
+                        payload['spectral'] = settings
+                        print(json.dumps(dict(start=start, bindings=bindings,
+                                              origin=origin if observations else None,
+                                              lighting='explicit' if 'light' in settings['surface_path_v1'] else 'native')),
+                              file=events, flush=True)
                     request.write_text(json.dumps(payload, indent=2, allow_nan=False))
                     admitted[start] = digest(request)
                 if digest(request) != admitted[start]:
@@ -75,10 +118,14 @@ def main():
                                              '--summary', summary, '--summary-file-only'],
                                             stdout=log, stderr=subprocess.STDOUT)
                 event = dict(operation=op, start=start, count=count, exit=result.returncode,
+                             request_sha256=admitted[start],
                              seconds=time.monotonic()-before, log=log_path.name)
                 if summary.is_file():
                     event['summary'] = summary.name
-                    event['diagnostics'] = json.loads(summary.read_text()).get('diagnostics')
+                    receipt = json.loads(summary.read_text())
+                    event['diagnostics'] = receipt.get('diagnostics')
+                    if observations and not result.returncode:
+                        check_camera(receipt, inspection)
                 if result.returncode and not event.get('diagnostics'):
                     with log_path.open('rb') as log:
                         log.seek(max(0, log_path.stat().st_size-1024))
@@ -87,12 +134,17 @@ def main():
                 print(json.dumps(event), flush=True)
                 if result.returncode:
                     raise SystemExit(result.returncode)
+                if observations and not summary.is_file():
+                    raise SystemExit('missing native camera receipt')
                 if op == 'render':
                     for index in range(start, start+count):
-                        frame = target/'frames'/f'frame_{index:04}.bmp'
+                        frame = target/'frames'/f'frame_{0 if observations else index:04}.bmp'
                         print(json.dumps(dict(frame=index, path=str(frame.relative_to(out)),
                                               sha256=digest(frame))), file=events, flush=True)
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except (ValueError, KeyError, OSError, TypeError, AttributeError) as exc:
+        raise SystemExit(f'input refused: {exc}') from exc
