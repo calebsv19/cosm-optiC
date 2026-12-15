@@ -355,11 +355,54 @@ changes. The timeline registry includes a material roughness descriptor,
 but the current runtime has no enabled material track consumer or keyed
 resource selector.
 
+#### Reframe a sealed target and deliver lossless RGB
+
+Use a producer-generated fixed inspection view with its original sealed
+parent. Keep both independent frames.json hashes and both directories.
+This example reads ten requests at their sealed resolution and shows each
+for half a second. Use fresh output paths outside both inputs.
+
+```sh
+python3 -B tools/preflight_scene_modes.py "$VIEW" --frames-pin "$VIEW_PIN" \
+  --macro-parent "$PARENT" "$PARENT_PIN" --cli "$CLI" --frame 0 \
+  --modes direct_light disney_v2 --out checks
+python3 -B tools/render_scene_frames.py "$VIEW" --frames-pin "$VIEW_PIN" \
+  --macro-parent "$PARENT" "$PARENT_PIN" --cli "$CLI" --mode disney_v2 \
+  --count 10 --out inspection --render
+# Keep the range_sha256 returned by the renderer as RANGE_PIN.
+python3 -B tools/render_range_video.py --range inspection --range-pin "$RANGE_PIN" \
+  --rate 2 --encoder png --output inspection.mov
+python3 -B tools/render_range_video.py --range inspection --range-pin "$RANGE_PIN" \
+  --rate 2 --encoder png --output inspection.mov --verify
+```
+
+The reader reconstructs the inspection requests from their parent, including
+the fixed draw binding, camera offsets in metres, vertical FOV, resolution
+and request IDs. Producer script digests remain declarations under the view
+pin. Non-request file hashes, observation order, materials and timing must
+match the parent. An explicit size must equal the sealed dimensions.
+
+A macro aim at or inside the 0.1 m native near plane is refused. Regenerate
+the view from a greater distance with a narrower field of view to retain
+framing. At fixed aspect, keep distance times tan(vertical FOV / 2) constant.
+The aim can still be occluded. Check a native shade probe at the desired
+pixel and compare its placement ID to the intended draw. The probe reports
+both scene-wide triangle and mesh-local triangle indices. Neither alone
+identifies the placement.
+
+For any verified still range, the optional PNG MOV profile checks every
+decoded RGB24 frame against the corresponding decoded native BMP and stores
+ordered SHA-256 values in the adjacent .mov.json receipt. Verification repeats
+the comparison and checks presentation timestamps, including holds and seeks.
+The existing even-size range requirement applies. The default H.264 MP4
+is lossy and can obscure small changes or introduce differences on holds.
+The MOV preserves the 8-bit display image, without linear film or alpha.
+
 #### Inspect a fixed region without movie compression
 
 For small changes use the native RGB pixels. Keep the full movie and its
 adjacent receipt, range, defaults and observations. Set `RECEIPT_PIN` to the
-trusted SHA-256 of the **.mp4.json** file. The region uses top-left source
+trusted SHA-256 of the **.mp4.json** or **.mov.json** file. The region uses top-left source
 pixel coordinates in X, Y, width, height order. Choose a fresh directory
 outside the range and sealed inputs. This example requires a film at least
 153 pixels wide and 340 pixels high.
@@ -2327,10 +2370,11 @@ When the target surface is the live visualizer site rather than local docs:
 
 The headless summary now also emits `object_audit`, which inventories the live
 runtime `sceneSettings` slots plus built primitive/triangle counts and a
-camera-ray first-hit pixel count per object. Use it when a runtime-scene object
-seems missing: if an object is absent from `object_audit`, it never reached the
-live render object lane; if it is present with `primitive_count > 0` but
-`primary_hit_pixels == 0`, the camera does not actually see it.
+sampled estimate of geometric first hits within the camera ray interval.
+Older CLI builds counted geometry in front of the near plane. A zero
+`primary_hit_pixels` count can miss small features between samples.
+A positive count does not establish visible shading or a hit at the aim.
+Check the audit limits, sample stride and resolved shade probes.
 
 The summary also emits diagnostic `timing_breakdown` fields for headless
 capacity proofs. Top-level fields separate runtime-scene application, duplicate
