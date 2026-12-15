@@ -16,6 +16,7 @@ from animation_preview_review import (
     RETENTION_ACTIONS, SCHEMA as REVIEW_SCHEMA, change, inventory, job_path, manage_retention,
     recover, replace_accepted, review_lock, tree_bytes,
 )
+from animation_preview_studio import MESH, studio_inputs, studio_readback, verify_meshes
 from scene_workflow_bundle import references
 from scene_workflow_delivery import frame_manifest
 from sequence_encoder import encoding_args, preflight_encoder
@@ -50,7 +51,7 @@ def authored_rate(value):
     return Fraction(num, den)
 
 
-def authored_clock(doc):
+def authored_clock(doc, *, studio=False):
     require(doc.get("schema_family") == "codework_scene" and
             doc.get("schema_variant") == "scene_runtime_v1",
             "preview needs a saved codework_scene / scene_runtime_v1")
@@ -59,12 +60,13 @@ def authored_clock(doc):
     author = object_value(ray.get("authoring"), "authoring")
     timeline = object_value(author.get("scene_timeline"), "scene_timeline")
     objects = doc.get("objects")
-    require(type(objects) is list and all(type(o) is dict and o.get("object_type") in INLINE_OBJECTS
+    allowed = INLINE_OBJECTS | {MESH} if studio else INLINE_OBJECTS
+    require(type(objects) is list and all(type(o) is dict and o.get("object_type") in allowed
             and not o.get("curve_asset_ref") and not o.get("procedural_solid_material_ref")
             for o in objects), "preview needs inline scene geometry")
     require(not extensions.get("rigid_scene") and not ray.get("rigid_result") and
             not any(author.get(key) for key in ("sequence", "shutter_volume", "sequence_volume")) and
-            not any(references(doc)), "preview needs a self-contained authored scene")
+            (studio or not any(references(doc))), "preview needs a self-contained authored scene")
     rate = authored_rate(timeline.get("rate"))
     span = object_value(timeline.get("range"), "timeline range")
     start, count = span.get("start_frame"), span.get("frame_count")
@@ -91,7 +93,7 @@ def authored_clock(doc):
     return rate, start, start + count - 1, cuts
 
 
-def make_plan(scene, first, last, step, pins, width, height, ambient):
+def make_plan(scene, first, last, step, pins, width, height, ambient, *, studio_profile=None, studio_passes=1):
     require(all(type(n) is int for n in (first, last, step, width, height)) and
             0 <= first <= last <= MAX_FRAME and step > 0, "invalid preview range or sample step")
     require(16 <= width <= 2048 and 16 <= height <= 2048 and
@@ -102,7 +104,10 @@ def make_plan(scene, first, last, step, pins, width, height, ambient):
             0 <= ambient <= 1), "ambient fill must be in [0, 1]")
     scene = scene.resolve(strict=True)
     digest = file_digest(scene)
-    rate, start, end, cuts = authored_clock(object_value(read_json(scene), "scene"))
+    require(type(studio_passes) is int and 1 <= studio_passes <= 4 and
+            (studio_profile is not None or studio_passes == 1), "use 1–4 passes with --studio-profile")
+    doc = object_value(read_json(scene), "scene")
+    rate, start, end, cuts = authored_clock(doc, studio=studio_profile is not None)
     require(file_digest(scene) == digest, "scene changed while planning")
     require(start <= first <= last <= end, f"preview range must be inside authored frames {start}–{end}")
     effective_pins = set(pins) | {last}
@@ -125,19 +130,25 @@ def make_plan(scene, first, last, step, pins, width, height, ambient):
         "first": first, "last": last, "step": step, "pins": sorted(set(pins)),
         "rate": rational(rate), "frame_count": count, "duration_s": rational(Fraction(count) / rate),
         "width": width, "height": height, "ambient": ambient,
-        "integrator": "direct_light", "temporal_passes": 1,
+        "integrator": "direct_light", "temporal_passes": studio_passes,
         "camera_selection": "authored_shot_edit",
         "render_count": len(frames), "frame_map": frame_map,
         "estimated_frame_bytes": len(frames) * (width * height * 4 + 128),
     }
+    if studio_profile is not None:
+        require(ambient is None, "studio profiles cannot override ambient fill")
+        plan["studio"] = studio_inputs(scene, doc, studio_profile)
     require(len(json_bytes(plan)) + 512 * len(frames) < METADATA_BYTES, message)
     return plan
 
 
-def current_plan(plan):
+def current_plan(plan, *, allow_studio=False):
     require(type(plan) is dict and plan.get("schema") == PLAN, "expected animation preview plan")
+    require(allow_studio or "studio" not in plan, "studio plans are for authored motion preview only")
+    profile = Path(plan["studio"]["profile"]) if "studio" in plan else None
     expected = make_plan(Path(plan["scene"]), plan["first"], plan["last"], plan["step"],
-                         plan["pins"], plan["width"], plan["height"], plan["ambient"])
+                         plan["pins"], plan["width"], plan["height"], plan["ambient"],
+                         studio_profile=profile, studio_passes=plan["temporal_passes"])
     require(json_bytes(plan) == json_bytes(expected), "preview plan changed or scene is stale; plan again")
     return expected
 
@@ -173,6 +184,8 @@ def native_frame(cli, workspace, plan, frame, lock_fd, cancel=None):
     run = workspace / f"frame-{frame}"
     run.mkdir()
     inspection = {"object_audit_enabled": False}
+    if "studio" in plan:
+        inspection.update(preset="glass_studio", object_audit_enabled=True, **plan["studio"]["settings"])
     if plan["ambient"] is not None:
         inspection.update(environment_light_mode="ambient", ambient_strength=plan["ambient"])
     request = {
@@ -181,22 +194,35 @@ def native_frame(cli, workspace, plan, frame, lock_fd, cancel=None):
         "volume": {"enabled": False},
         "render": {"start_frame": frame, "frame_count": 1, "width": plan["width"],
                    "height": plan["height"], "integrator_3d": plan["integrator"],
-                   "temporal_frames": 1, "denoise_enabled": False},
+                   "temporal_frames": plan["temporal_passes"], "denoise_enabled": False},
         "output": {"root": "output", "overwrite": False},
         "inspection": inspection,
     }
     write_new(run / "request.json", request)
     env = {"PATH": os.environ.get("PATH", os.defpath), "LC_ALL": "C",
            "RAY_TRACING_PROGRAM_ROOT": str(workspace), "TMPDIR": str(workspace / "tmp")}
-    result = render_process([
-        str(cli), "--request", str(run / "request.json"), "--render",
-        "--summary", str(run / "summary.json"), "--summary-file-only",
-    ], lock_fd, cancel=cancel, cwd=workspace, env=env, text=True, errors="replace")
-    summary_path = run / "summary.json"
-    summary = read_json(summary_path) if summary_path.is_file() else {}
-    if result.returncode:
-        detail = summary.get("diagnostics") or result.stderr.strip() or result.stdout.strip()
-        raise ValueError(f"frame {frame} render failed: {detail[-1000:]}")
+
+    def invoke(operation):
+        path = run / ("summary.json" if operation == "render" else "preflight.json")
+        result = render_process([
+            str(cli), "--request", str(run / "request.json"), "--" + operation,
+            "--summary", str(path), "--summary-file-only",
+        ], lock_fd, cancel=cancel, cwd=workspace, env=env, text=True, errors="replace")
+        summary = read_json(path) if path.is_file() else {}
+        if result.returncode:
+            detail = summary.get("diagnostics") or result.stderr.strip() or result.stdout.strip()
+            raise ValueError(f"frame {frame} {operation} failed: {detail[-1000:]}")
+        return summary
+
+    details = {}
+    if "studio" in plan:
+        preflight = invoke("preflight")
+        details = studio_readback(plan, preflight, frame)
+    summary = invoke("render")
+    if details:
+        require(details == studio_readback(plan, summary, frame) and
+                preflight["evaluated_camera"] == summary["evaluated_camera"],
+                f"studio evaluation changed after preflight at frame {frame}")
     require(summary.get("schema_version") == "ray_tracing_headless_summary_v1" and
             summary.get("integrator_3d") == "direct_light" and
             summary.get("frames_rendered") == 1 and summary.get("route_native_3d") is True and
@@ -207,7 +233,7 @@ def native_frame(cli, workspace, plan, frame, lock_fd, cancel=None):
     directory = run / "output" / "frames"
     entry, = frame_manifest(directory, frame, 1, plan["width"], plan["height"])
     return directory / entry["path"], {"frame": frame, "sha256": entry["sha256"],
-                                       "camera": summary["evaluated_camera"]}
+                                       "camera": summary["evaluated_camera"], **details}
 
 
 def encode_preview_slots(stage, movie, rate, count, dimensions, encoder, len_frames,
@@ -239,18 +265,23 @@ def build_clip(root, plan, cli, encoder, lock_fd, progress, cancel):
     scene = workspace / "scene.json"
     shutil.copyfile(plan["scene"], scene)
     require(file_digest(scene) == plan["scene_sha256"], "scene changed during preview snapshot")
+    if "studio" in plan:
+        verify_meshes(plan, workspace, snapshot=True)
     copy_config(CONFIG, workspace / "config")
     configs = config_inventory(workspace)
     renderer_digest = file_digest(cli)
     stage = workspace / "slots"
     stage.mkdir()
     receipts = []
+    receipt_bytes = len(json_bytes(plan))
     slot = 0
     for row in plan["frame_map"]:
         cancel()
         progress("rendering", len(receipts), plan["render_count"])
         source, receipt = native_frame(cli, workspace, plan, row["frame"], lock_fd, cancel)
         receipts.append(receipt)
+        receipt_bytes += len(json_bytes(receipt))
+        require(receipt_bytes <= METADATA_BYTES, "preview receipt too large; select fewer frames")
         for i in range(slot, slot + row["hold_frames"]):
             # Link playback slots only inside disposable work. Native frame
             # files retain their absolute authored addresses.
@@ -262,7 +293,9 @@ def build_clip(root, plan, cli, encoder, lock_fd, progress, cancel):
                                   lock_fd, progress, cancel, extension="bmp")
     require(file_digest(scene) == plan["scene_sha256"] and file_digest(cli) == renderer_digest and
             config_inventory(workspace) == configs, "preview render inputs changed")
-    current_plan(plan)
+    if "studio" in plan:
+        verify_meshes(plan, workspace)
+    current_plan(plan, allow_studio=True)
     cancel()
     with movie.open("rb") as stream_file:
         os.fsync(stream_file.fileno())
@@ -274,6 +307,7 @@ def build_clip(root, plan, cli, encoder, lock_fd, progress, cancel):
         "video_sha256": file_digest(movie), "video_bytes": movie.stat().st_size,
         "frames": receipts, "working_bytes_retired": working_bytes,
     }
+    require(len(json_bytes(receipt)) <= METADATA_BYTES, "preview receipt too large; select fewer frames")
     write_new(root / "preview.json", receipt)
     shutil.rmtree(workspace)
     sync_dir(root)
@@ -293,8 +327,10 @@ def retained_result(root, job, *, fresh=False):
             "preview result or media changed")
     plan = receipt["plan"]
     if fresh:
-        current_plan(plan)
+        current_plan(plan, allow_studio=True)
     try:
+        if not fresh and "studio" in plan:
+            current_plan(plan, allow_studio=True)
         stale = file_digest(Path(plan["scene"])) != plan["scene_sha256"]
     except (OSError, ValueError):
         stale = True
@@ -304,8 +340,14 @@ def retained_result(root, job, *, fresh=False):
 
 
 def render(root, plan, cli, encoder_name, *, progress=lambda *_: None, cancel=lambda: None):
-    current_plan(plan)
-    require(not Path(plan["scene"]).is_relative_to(root), "save the scene outside the preview review")
+    current_plan(plan, allow_studio=True)
+    scene = Path(plan["scene"])
+    require(not scene.is_relative_to(root), "save the scene outside the preview review")
+    if "studio" in plan:
+        studio = plan["studio"]
+        require(not Path(studio["profile"]).resolve().is_relative_to(root) and
+                all(not (scene.parent / name).is_relative_to(root) for name in studio["meshes"]),
+                "keep studio inputs outside the preview review")
     cli = cli.resolve(strict=True)
     require(cli.is_file() and os.access(cli, os.X_OK), "native renderer is not executable")
     progress("checking encoder", 0, plan["render_count"])
@@ -381,6 +423,8 @@ def main():
     plan.add_argument("--width", type=int, default=256)
     plan.add_argument("--height", type=int, default=144)
     plan.add_argument("--ambient", type=float, help="optional RGB preview ambient fill in [0, 1]")
+    plan.add_argument("--studio-profile", type=Path, help="glass_studio inspection controls JSON")
+    plan.add_argument("--studio-passes", type=int, default=1, choices=range(1, 5))
     start = actions.add_parser("render", help="render and verify a candidate from saved plan JSON")
     start.add_argument("--plan", type=Path, required=True)
     start.add_argument("--cli", type=Path, required=True)
@@ -393,7 +437,8 @@ def main():
     a = parser.parse_args()
     try:
         if a.action == "plan":
-            result = make_plan(a.scene, a.first, a.last, a.step, a.pin, a.width, a.height, a.ambient)
+            result = make_plan(a.scene, a.first, a.last, a.step, a.pin, a.width, a.height, a.ambient,
+                               studio_profile=a.studio_profile, studio_passes=a.studio_passes)
         else:
             require(not a.review.is_symlink(), "preview review root is a symlink")
             root = a.review.resolve()
