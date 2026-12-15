@@ -13,6 +13,7 @@ import tempfile
 
 from animation_preview import authored_clock, MAX_FRAME, PLAN, RESULT
 from placement_bake import read_poses, vector
+from placement_rotation import check_rotation
 from scene_workflow_bundle import contained, references
 from sequence_temporal_review import verify_video
 from spectral_scene_inputs import check_camera
@@ -81,6 +82,10 @@ def author(scene, poses, rate, fov):
         for axis, key in enumerate("xyz"):
             track("object/" + name, "object/transform/position_" + key, "world_distance", 0,
                   [p["positions"][name][axis] for p in poses])
+    for name in poses[0].get("rotation_degrees", {}):
+        for axis, key in enumerate("xyz"):
+            track("object/" + name, "object/transform/euler_" + key, "degrees", 0,
+                  [p["rotation_degrees"][name][axis] for p in poses])
     require(len(tracks) <= 64 and len(cameras) <= 16, "exceeds native 64 tracks or 16 cameras")
     settings = scene["extensions"]["ray_tracing"]["authoring"]
     settings["scene_timeline"] = dict(version=1, rate=rational(rate), range=span, tracks=tracks)
@@ -89,8 +94,8 @@ def author(scene, poses, rate, fov):
     authored_clock(scene, studio=True)
 
 
-def derive(root, pin, rate, fov):
-    source, fps, scene, assets, inspection, poses = read_poses(root, pin, rate)
+def derive(root, pin, rate, fov, euler):
+    source, fps, scene, assets, inspection, poses = read_poses(root, pin, rate, euler)
     # The producer index describes a single frozen pose. Preserve it separately
     # so an edited timeline never claims those bounds are its evaluated bounds.
     index = scene["extensions"].pop("shared_objects")
@@ -112,6 +117,9 @@ def derive(root, pin, rate, fov):
                   interpolation="linear sampled XYZ and unwrapped yaw/pitch, step object keys before cuts",
                   source_inspection_not_applied=inspection,
                   source={k: v for k, v in report.items() if k not in ("files", "observations", "frames")})
+    if "rotation_degrees" in poses[0] or "states" in report["origin"]:
+        record["euler_xyz"] = True
+        record["interpolation"] += ", absolute signed Euler degrees X then Y then Z, no wrapping"
     return source, scene, assets, record
 
 
@@ -142,8 +150,9 @@ def verify_preview(path, pin, record):
         check_camera({"evaluated_camera": sample["camera"]}, row["view"])
         require(sample["camera"]["fov_y"] == record["fov_y_degrees"] and not sample["orientation"]["enabled"],
                 f"frame {f}: camera projection changed")
+        check_rotation(sample["objects"], row.get("rotation_degrees", {}), f)
         positions = {o["object_id"]: o["position"] for o in sample["objects"]
-                     if o["source"] == 3 and not o["has_rotation"]}
+                     if o["source"] == 3}
         require(positions == row["positions"] and len(positions) == len(sample["objects"]),
                 f"frame {f}: native placement mismatch")
     movie = path.resolve().with_name("preview.mp4")
@@ -154,7 +163,7 @@ def verify_preview(path, pin, record):
     return result["video_sha256"]
 
 
-def run(root, pin, out, rate=None, fov=None, bake_pin=None, preview=None):
+def run(root, pin, out, rate=None, fov=None, bake_pin=None, preview=None, *, euler=False):
     root = root.resolve(strict=True)
     out = out.absolute()
     require(not out.is_symlink() and not out.resolve().is_relative_to(root), "use a separate output directory")
@@ -162,11 +171,12 @@ def run(root, pin, out, rate=None, fov=None, bake_pin=None, preview=None):
         record = contained(out, "bake.json")
         require(file_digest(record) == bake_pin, "wrong bake pin")
         meta = read_json(record)
+        euler = meta.get("euler_xyz", False)
         fov = meta["fov_y_degrees"]
         rate = None if meta["rate_origin"] == "presentation" else ratio(meta["rate"])
     else:
         require(not out.exists(), "select a new bake directory")
-    source, scene, assets, record = derive(root, pin, rate, fov)
+    source, scene, assets, record = derive(root, pin, rate, fov, euler)
     if bake_pin is None:
         with tempfile.TemporaryDirectory(dir=out.parent, prefix=".optic-bake-") as tmp:
             stage = Path(tmp)
@@ -204,6 +214,7 @@ def main():
         command.add_argument("--frames-pin", required=True)
         command.add_argument("--out", type=Path, required=True, help="editable project directory")
         if action == "bake":
+            command.add_argument("--euler-xyz", action="store_true", help="key signed mesh XYZ angles in degrees")
             command.add_argument("--rate", help="required only without a presentation clock")
             command.add_argument("--fov-y", required=True, type=float, help="source native FOV in degrees")
         else:
@@ -213,7 +224,8 @@ def main():
     try:
         rate = Fraction(args.rate) if getattr(args, "rate", None) is not None else None
         result = run(args.source, args.frames_pin, args.out, rate,
-                     getattr(args, "fov_y", None), getattr(args, "bake_pin", None), getattr(args, "preview", None))
+                     getattr(args, "fov_y", None), getattr(args, "bake_pin", None), getattr(args, "preview", None),
+                     euler=getattr(args, "euler_xyz", False))
         sys.stdout.buffer.write(json_bytes(result))
     except (ValueError, OSError, KeyError, IndexError, TypeError, ArithmeticError, AttributeError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"Placement {args.action}: {exc}\n")

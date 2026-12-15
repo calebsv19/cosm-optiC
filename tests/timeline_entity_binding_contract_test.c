@@ -1,4 +1,5 @@
 #include "animation/timeline_entity_binding.h"
+#include "animation/evaluated_scene_snapshot.h"
 #include "animation/timeline_camera_channels.h"
 #include "app/scene_timeline_session.h"
 #include "import/scene_timeline_document_io.h"
@@ -192,6 +193,36 @@ int main(void) {
     assert(TimelineEntityBindingsValidateDocument(&before,&registry,&xyz)==TIMELINE_STATUS_DUPLICATE_OWNERSHIP);
     TimelineEntityBinding simulated={.editable=true,.simulation_owns_transform=true};
     assert(!TimelineEntityBindingCanAuthor(&simulated,axes[0]));
+    xyz.track_count--; /* Remove the conflicting light. */
+    const char* angles[] = {"object/transform/euler_x", "object/transform/euler_y", "object/transform/euler_z"};
+    for (int i = 0; i < 3; ++i) {
+        const TimelinePropertyDescriptor* desc = NULL;
+        assert(TimelineObjectEulerAxis(angles[i]) == i);
+        assert(TimelinePropertyRegistryFind(&registry, angles[i], &desc) == TIMELINE_STATUS_OK);
+        assert(desc->unit == TIMELINE_UNIT_DEGREES && desc->value_type == TIMELINE_VALUE_SCALAR &&
+               desc->invalidation_domains == TIMELINE_INVALIDATION_RIGID_TRANSFORM);
+        assert(!TimelineEntityBindingCanAuthor(&simulated, angles[i]));
+        TimelineTrack angle = scalar(angles[i], "object/lamp", angles[i], TIMELINE_UNIT_DEGREES, -370, 710);
+        assert(TimelineDocumentAddTrack(&xyz, &angle) == TIMELINE_STATUS_OK);
+        if (i < 2) assert(SceneTimelineDocumentToJson(&xyz) == NULL);
+    }
+    assert(TimelineEntityBindingsValidateDocument(&before, &registry, &xyz) == TIMELINE_STATUS_OK);
+    saved = SceneTimelineDocumentToJson(&xyz);
+    assert(saved && SceneTimelineDocumentFromJson(saved, &reopened) == TIMELINE_STATUS_OK);
+    json_object_put(saved);
+    uint64_t revision = RayEvaluatedTimelineFingerprint(&xyz, NULL, NULL);
+    assert(RayEvaluatedTimelineFingerprint(&reopened, NULL, NULL) == revision);
+    TimelineEvaluationResult evaluated;
+    assert(TimelineTrackEvaluate(&reopened.tracks[5], &context, &evaluated) == TIMELINE_STATUS_OK);
+    assert(evaluated.value.as.scalar == 170);
+    reopened.tracks[5].keys[1].value.as.scalar += 360;
+    assert(RayEvaluatedTimelineFingerprint(&reopened, NULL, NULL) != revision);
+    xyz.tracks[1].enabled = false;
+    assert(SceneTimelineDocumentToJson(&xyz) == NULL);
+    xyz.tracks[1].enabled = true;
+    TimelineTrack progress = scalar("progress", "object/lamp", "object/path_progress", TIMELINE_UNIT_UNITLESS, 0, 1);
+    assert(TimelineDocumentAddTrack(&xyz, &progress) == TIMELINE_STATUS_OK);
+    assert(TimelinePropertyRegistryValidateDocument(&registry, &xyz) == TIMELINE_STATUS_DUPLICATE_OWNERSHIP);
     puts("timeline entity/camera/object contracts: PASS");
     return 0;
 }

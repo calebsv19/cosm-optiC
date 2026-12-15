@@ -284,6 +284,16 @@ static TimelineStatus timeline_property_add_default(
     return TimelinePropertyRegistryAdd(registry, &descriptor);
 }
 
+static const char* const euler_axes[] = {
+    "object/transform/euler_x", "object/transform/euler_y", "object/transform/euler_z"
+};
+
+int TimelineObjectEulerAxis(const char* property) {
+    for (int i = 0; i < 3; ++i)
+        if (property && !strcmp(property, euler_axes[i])) return i;
+    return -1;
+}
+
 TimelineStatus TimelinePropertyRegistryInitFoundationDefaults(
     TimelinePropertyRegistry* registry) {
     TimelinePropertyRegistry candidate;
@@ -385,6 +395,13 @@ TimelineStatus TimelinePropertyRegistryInitFoundationDefaults(
         TIMELINE_PROPERTY_TARGET_LIGHT, TIMELINE_VALUE_SCALAR,
         TIMELINE_UNIT_UNITLESS, scalar_modes, TIMELINE_INVALIDATION_LIGHTING, &zero, &one);
     if (status != TIMELINE_STATUS_OK) return status;
+    for (int axis = 0; axis < 3; ++axis) {
+        status = timeline_property_add_default(&candidate, euler_axes[axis],
+            TIMELINE_PROPERTY_TARGET_OBJECT, TIMELINE_VALUE_SCALAR, TIMELINE_UNIT_DEGREES,
+            TIMELINE_INTERPOLATION_MASK_STEP | TIMELINE_INTERPOLATION_MASK_LINEAR,
+            TIMELINE_INVALIDATION_RIGID_TRANSFORM, NULL, NULL);
+        if (status != TIMELINE_STATUS_OK) return status;
+    }
     *registry = candidate;
     return TIMELINE_STATUS_OK;
 }
@@ -437,6 +454,10 @@ TimelineStatus TimelinePropertyRegistryValidateTrack(
             (descriptor->interpolation_mask & interpolation_bit) == 0u) {
             return TIMELINE_STATUS_UNSUPPORTED_INTERPOLATION;
         }
+        if (track->keys[i].interpolation_to_next == TIMELINE_INTERPOLATION_LINEAR &&
+            i + 1 < track->key_count && TimelineObjectEulerAxis(track->property_id) >= 0 &&
+            !isfinite(track->keys[i+1].value.as.scalar - track->keys[i].value.as.scalar))
+            return TIMELINE_STATUS_ARITHMETIC_OVERFLOW;
         /* New automatic policies must not create invalid bounded values between
          * valid keys. Preserve legacy/manual handle acceptance unchanged. Test
          * cubic value extrema analytically; time handles are monotonic. */
@@ -471,6 +492,24 @@ static bool timeline_property_position_driver(const char* property) {
         strcmp(property,"light/path_progress")==0;
 }
 
+/* Require a complete transform owner even on save, before runtime binding. */
+static TimelineStatus validate_euler_group(const TimelineDocument* doc, const char* target) {
+    unsigned rotation = 0, position = 0;
+    for (size_t i = 0; i < doc->track_count; ++i) {
+        const TimelineTrack* track = &doc->tracks[i];
+        if (!track->enabled || strcmp(track->target_id, target)) continue;
+        const char* property = track->property_id;
+        if (!strcmp(property, "object/path_progress") || !strcmp(property, "object/transform/position"))
+            return TIMELINE_STATUS_DUPLICATE_OWNERSHIP;
+        int axis = TimelineObjectEulerAxis(property);
+        if (axis >= 0) rotation |= 1u << axis;
+        if (!strcmp(property, "object/transform/position_x")) position |= 1;
+        if (!strcmp(property, "object/transform/position_y")) position |= 2;
+        if (!strcmp(property, "object/transform/position_z")) position |= 4;
+    }
+    return rotation == 7 && position == 7 ? TIMELINE_STATUS_OK : TIMELINE_STATUS_INVALID_TRACK;
+}
+
 TimelineStatus TimelinePropertyRegistryValidateDocument(
     const TimelinePropertyRegistry* registry,
     const TimelineDocument* document) {
@@ -482,6 +521,11 @@ TimelineStatus TimelinePropertyRegistryValidateDocument(
         status = TimelinePropertyRegistryValidateTrack(
             registry, &document->tracks[i], &document->range);
         if (status != TIMELINE_STATUS_OK) return status;
+        const TimelineTrack* track = &document->tracks[i];
+        if (track->enabled && TimelineObjectEulerAxis(track->property_id) >= 0) {
+            status = validate_euler_group(document, track->target_id);
+            if (status != TIMELINE_STATUS_OK) return status;
+        }
         for (size_t j = i + 1u; j < document->track_count; ++j) {
             if(document->tracks[i].enabled && document->tracks[j].enabled &&
                strcmp(document->tracks[i].target_id,document->tracks[j].target_id)==0 &&

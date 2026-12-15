@@ -1,4 +1,5 @@
 #include "motion/scene_motion_plans.h"
+#include "animation/timeline_property_registry.h"
 #include "import/runtime_scene_object_timeline.h"
 #include "motion/scene_motion_paths.h"
 #include "import/runtime_scene_timeline.h"
@@ -19,13 +20,17 @@ bool RuntimeObjectTimelineValidate(json_object* scene,const TimelineDocument* do
     json_object* authoring=member(member(member(scene,"extensions"),"ray_tracing"),"authoring");
     json_object* motions=member(authoring,"object_motion_tracks");
     for(size_t i=0;i<doc->track_count;++i) {
-        const TimelineTrack* t=&doc->tracks[i];if(!t->enabled || (RuntimeObjectTimelineAxis(t->property_id)<0 && strcmp(t->property_id,MOTION_PROGRESS_PROPERTY))) continue;
+        const TimelineTrack* t=&doc->tracks[i];if (!t->enabled) continue;
+        const bool euler = TimelineObjectEulerAxis(t->property_id) >= 0;
+        if (!euler && RuntimeObjectTimelineAxis(t->property_id)<0 && strcmp(t->property_id,MOTION_PROGRESS_PROPERTY)) continue;
         const char* id=t->target_id+7;size_t matches=0;json_object* object=NULL;
         for(size_t j=0;json_object_is_type(objects,json_type_array) && j<json_object_array_length(objects);++j) {
             json_object* o=json_object_array_get_idx(objects,j);if(!strcmp(string(o,"object_id"),id)) {++matches;object=o;}
         }
         if(matches!=1) return refuse(message,size,id,"missing or duplicate object identity");
         const char* type=string(object,"object_type");
+        if (euler && strcmp(type, "mesh_asset_instance"))
+            return refuse(message, size, id, "Euler channels require a mesh asset instance");
         if(strcmp(type,"mesh_asset_instance") && strcmp(type,"plane_primitive") && strcmp(type,"rect_prism_primitive") && strcmp(type,"triangle_mesh") && strcmp(type,"box") && strcmp(type,"rect_prism") && strcmp(type,"plane"))
             return refuse(message,size,id,"position animation supports mesh, box and plane objects");
         unsigned axes=0;
@@ -82,15 +87,29 @@ bool RuntimeObjectTimelinePositionAtT(const char* id,double t,TimelineVec3* out)
     return RuntimeObjectTimelinePosition(id,&context,out)==TIMELINE_STATUS_OK;
 }
 bool RuntimeObjectTimelineRotation(const char* id,const TimelineEvaluationContext* context,TimelineVec3* out) {
-    const TimelineDocument* d=RuntimeSceneTimelineRead();if(!d)return false;
-    for(size_t i=0;i<d->track_count;++i) {
-        const TimelineTrack* t=&d->tracks[i];
-        if(!t->enabled || strncmp(t->target_id,"object/",7) || strcmp(t->target_id+7,id) || strcmp(t->property_id,MOTION_PROGRESS_PROPERTY))continue;
+    const TimelineDocument* d = RuntimeSceneTimelineRead();
+    if (!d || !id || !context || !out) return false;
+    /* Same conversion as static mesh ingestion. Preserve turns and signed keys. */
+    const double radians = 0.017453292519943295769;
+    double xyz[3] = {0};
+    unsigned mask = 0;
+    for (size_t i = 0; i < d->track_count; ++i) {
+        const TimelineTrack* t = &d->tracks[i];
+        if (!t->enabled || strncmp(t->target_id, "object/", 7) || strcmp(t->target_id + 7, id)) continue;
         TimelineEvaluationResult result;
-        return TimelineTrackEvaluate(t,context,&result)==TIMELINE_STATUS_OK && MotionPlansRuntimeEvaluate(context,&result) &&
-            MotionPathsRuntimeRotation(t->target_id,result.value.as.scalar,out);
+        if (!strcmp(t->property_id, MOTION_PROGRESS_PROPERTY))
+            return TimelineTrackEvaluate(t, context, &result) == TIMELINE_STATUS_OK &&
+                MotionPlansRuntimeEvaluate(context, &result) &&
+                MotionPathsRuntimeRotation(t->target_id, result.value.as.scalar, out);
+        const int axis = TimelineObjectEulerAxis(t->property_id);
+        if (axis < 0) continue;
+        if (TimelineTrackEvaluate(t, context, &result) != TIMELINE_STATUS_OK) return false;
+        xyz[axis] = result.value.as.scalar * radians;
+        mask |= 1u << axis;
     }
-    return false;
+    if (mask != 7) return false;
+    *out = (TimelineVec3){xyz[0], xyz[1], xyz[2]};
+    return true;
 }
 bool RuntimeObjectTimelineRotationAtT(const char* id,double t,TimelineVec3* out) {
     TimelineRate rate;TimelineRange range;TimelineEvaluationContext context;

@@ -86,7 +86,8 @@ static unsigned position_axes(const char* property) {
     return position_owner(property)?7:0;
 }
 static bool transform_owner(const char* property) {
-    return !strncmp(property,"object/transform/position_",26) || position_owner(property) || strcmp(property, "camera/yaw") == 0 ||
+    return TimelineObjectEulerAxis(property) >= 0 ||
+        !strncmp(property,"object/transform/position_",26) || position_owner(property) || strcmp(property, "camera/yaw") == 0 ||
         strcmp(property, "camera/pitch") == 0;
 }
 

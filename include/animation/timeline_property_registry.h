@@ -9,6 +9,9 @@
 
 #define TIMELINE_PROPERTY_REGISTRY_CAPACITY 64u
 
+/* Independent signed degree scalars. Never a reserved rotation value. */
+int TimelineObjectEulerAxis(const char* property);
+
 typedef enum TimelinePropertyTargetKind {
     TIMELINE_PROPERTY_TARGET_OBJECT = 0,
     TIMELINE_PROPERTY_TARGET_LIGHT,

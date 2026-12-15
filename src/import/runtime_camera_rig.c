@@ -63,7 +63,14 @@ bool RuntimeCameraRigValidateScene(json_object *scene,char *d,size_t n){
     bool ok=parse(root,scale?json_object_get_double(scale):1,&v);
     TimelineDocument *doc=malloc(sizeof(*doc));json_object *timeline=get(a,"scene_timeline");
     if(ok&&timeline){
-        ok=doc&&SceneTimelineDocumentFromJson(timeline,doc)==TIMELINE_STATUS_OK&&doc->rate.frames_per_second_numerator==v.sequence.rate.frames_per_second_numerator&&doc->rate.frames_per_second_denominator==v.sequence.rate.frames_per_second_denominator&&doc->range.start_frame==v.sequence.range.start_frame&&doc->range.frame_count==v.sequence.range.frame_count;
+        TimelineStatus status = doc ? SceneTimelineDocumentFromJson(timeline, doc)
+                                    : TIMELINE_STATUS_CAPACITY_EXCEEDED;
+        if (status != TIMELINE_STATUS_OK) {
+            if (d && n) snprintf(d, n, "invalid scene_timeline: %s", TimelineStatusLabel(status));
+            free(doc);
+            return false;
+        }
+        ok=doc->rate.frames_per_second_numerator==v.sequence.rate.frames_per_second_numerator&&doc->rate.frames_per_second_denominator==v.sequence.rate.frames_per_second_denominator&&doc->range.start_frame==v.sequence.range.start_frame&&doc->range.frame_count==v.sequence.range.frame_count;
         for(size_t i=0;ok&&i<doc->track_count;i++)if(doc->tracks[i].enabled&&!strncmp(doc->tracks[i].target_id,"camera/",7)){
             size_t found=0;for(size_t j=0;j<v.sequence.camera_count;j++)found+=!strcmp(doc->tracks[i].target_id,v.sequence.cameras[j].id);ok=found==1;
             if(!strcmp(doc->tracks[i].property_id,"camera/path_progress"))ok=false;

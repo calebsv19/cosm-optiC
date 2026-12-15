@@ -70,7 +70,7 @@ static int test_registry_foundation_defaults(void) {
     assert_true("registry_defaults_init",
                 TimelinePropertyRegistryInitFoundationDefaults(&registry) ==
                     TIMELINE_STATUS_OK);
-    assert_true("registry_defaults_count", registry.descriptor_count == 17u);
+    assert_true("registry_defaults_count", registry.descriptor_count == 20u);
     assert_true("registry_find_camera_focus",
                 TimelinePropertyRegistryFind(&registry, "camera/focus_distance",
                                              &descriptor) == TIMELINE_STATUS_OK);
