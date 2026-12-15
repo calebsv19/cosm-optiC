@@ -234,7 +234,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
     int depth=state.depth,previous_depth=state.previous_depth,volume_events=state.volume_events;
     bool inside_glass=state.inside_glass,delta_tail=state.delta_tail,after_diffuse=state.after_diffuse,last_nondelta_volume=state.last_nondelta_volume;
     /* Only the single-object route admits recursive splits. */
-    const RuntimeSpectralGlass *interior=inside_glass ? context->optics[context->glass_primitive] : NULL;
+    const RuntimeSpectralGlass *interior=inside_glass ? context->bindings[context->glass_primitive].glass : NULL;
     const int reserve=spectral_glass_reserve(context->profile);
     int gr=state.glass_reflections,gt=state.glass_transmissions;
     double sigma_a=p->medium ? RuntimeSpectralCurve_Value(&p->sigma_a,nm) : 0;
@@ -386,7 +386,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             }
             return signal;
         }
-        const RuntimeSpectralGlass *glass=found && !light_first ? context->optics[hit.primitiveIndex] : NULL;
+        const RuntimeSpectralGlass *glass=found && !light_first ? context->bindings[hit.primitiveIndex].glass : NULL;
         if (inside_glass && glass && glass!=interior) {
             signal.failure_object=glass->id;
             signal.failure_reason="overlapping dielectric interiors";

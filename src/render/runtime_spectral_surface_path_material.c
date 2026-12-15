@@ -29,7 +29,7 @@ bool spectral_path_material(const RuntimeSpectralSurfacePath *context,
     PathMaterial m={0};
     m.ggx=RuntimePrincipledBSDF3D_Default();
     m.ggx.valid=true;
-    int index = context->mapping[hit->primitiveIndex];
+    int index = context->bindings[hit->primitiveIndex].material;
     const RuntimeSpectralPathMaterial *material = index < 0 ? NULL : &p->materials[index];
     if (!material || material->opaque_dielectric) {
         RuntimeMaterialPayload3D payload;

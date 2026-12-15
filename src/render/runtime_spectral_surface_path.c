@@ -15,9 +15,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Only the coordinator allocates and frees this object. Band workers copy
+ * state by value and borrow the immutable trailing table through bindings. */
+typedef struct {
+    RuntimeSpectralSurfacePath state;
+    SpectralPrimitiveBinding bindings[];
+} SpectralFrameStorage;
+
 static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D *scene,
-    RuntimeSpectralSurfacePath *state,char *diag,size_t size) {
-    int *mapping=state->mapping, *glass=&state->glass_primitive;
+    SpectralFrameStorage *storage,char *diag,size_t size) {
+    RuntimeSpectralSurfacePath *state=&storage->state;
+    int *glass=&state->glass_primitive;
+    int authored=0;
     int count=profile->glass_count;
     const RuntimeSpectralGlass *rows=profile->glasses;
     if (!count && profile->glass_id[0]) {
@@ -38,15 +47,16 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
                  profile->glass_id,p->thermal_plane_count?p->emission[0].object_id:"native room lights");
         return false;
     }
-    if(scene->volume.enabled || scene->curveInstanceCount || scene->primitiveCount<1 ||
-       scene->primitiveCount>SPECTRAL_PATH_MATERIALS) {
-        snprintf(diag,size,"surface_path_v1: unsupported geometry/medium (planes, boxes, meshes; at most32 primitives; explicit homogeneous box only)");return false;
+    if(scene->volume.enabled || scene->curveInstanceCount) {
+        snprintf(diag,size,"surface_path_v1: use planes, boxes or meshes and an explicit homogeneous box for a medium");return false;
     }
     if(p->native_sources && RuntimeLightSet3D_EnabledCount(&scene->lightSet)>32) {
-        snprintf(diag,size,"surface_path_v1: at most32 native sources are qualified");return false;
+        snprintf(diag,size,"surface_path_v1: at most 32 native sources are qualified");return false;
     }
     bool used[SPECTRAL_PATH_MATERIALS]={0};
     for(int i=0;i<scene->primitiveCount;++i) {
+        SpectralPrimitiveBinding *binding=&storage->bindings[i];
+        binding->material=-1;
         const RuntimePrimitive3D *prim=&scene->primitives[i];
         if(prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_PLANE && prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_RECT_PRISM &&
            prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH) {
@@ -61,9 +71,9 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
                 return false;
             }
             bound[slot]=true;
-            state->optics[i]=&rows[slot];
+            binding->glass=&rows[slot];
             if (!slot) *glass=i;
-            mapping[i]=-1;continue;
+            continue;
         }
         if (hybrid && p->caustic_passes && prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_PLANE) {
             snprintf(diag,size,"surface_path_v1: caustic map for %s requires a matte plane receiver; %s is not a plane",profile->glass_id,prim->source.objectId);return false;
@@ -72,7 +82,13 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
         while(j<p->material_count && strcmp(prim->source.objectId,p->materials[j].object_id))++j;
         bool dielectric = j < p->material_count && p->materials[j].opaque_dielectric;
         bool graph_dielectric = j == p->material_count &&
-            RuntimeSurfaceGraphDielectricF0(prim->source.sceneObjectIndex, NULL);
+            RuntimeSurfaceGraphDielectricF0(prim->source.sceneObjectIndex, &binding->graph_f0);
+        binding->graph_dielectric=graph_dielectric;
+        if (graph_dielectric && ++authored>SPECTRAL_PATH_MATERIALS) {
+            snprintf(diag,size,"surface_path_v1: %s exceeds 32 authored dielectric readback slots, "
+                     "reduce graph overrides or use explicit opaque_dielectric rows",prim->source.objectId);
+            return false;
+        }
         if ((dielectric || graph_dielectric) && p->caustic_passes) {
             snprintf(diag,size,"surface_path_v1: opaque_dielectric %s requires camera-path transport (caustic passes=0)",prim->source.objectId);
             return false;
@@ -90,7 +106,7 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
                 snprintf(diag,size,"surface_path_v1: object %s has unsupported transmission",prim->source.objectId);return false;
             }
             if (dielectric) used[j] = true;
-            mapping[i] = dielectric ? j : -1;
+            binding->material = dielectric ? j : -1;
             continue;
         }
         if(j==p->material_count) {snprintf(diag,size,"surface_path_v1: missing spectral material for %s",prim->source.objectId);return false;}
@@ -100,7 +116,7 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
         if (p->materials[j].mirror && (p->medium || prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_PLANE)) {
             snprintf(diag,size,"surface_path_v1: mirrors require planes in vacuum");return false;
         }
-        used[j]=true;mapping[i]=j;
+        used[j]=true;binding->material=j;
     }
     for (int k=0;k<count;++k) if (!bound[k]) {
         snprintf(diag,size,"surface_path_v1: missing glass object %s", rows[k].id);return false;
@@ -266,22 +282,31 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
        p->sample_audit_limit<1 || p->sample_audit_limit>SPECTRAL_SAMPLE_AUDIT_LIMIT)) {
         snprintf(diag,size,"surface_path_v1: sample_audit lies outside effective film or retained limit");return NULL;
     }
-    RuntimeSpectralSurfacePath *state=calloc(1,sizeof(*state));
-    if(!state) {snprintf(diag,size,"surface_path_v1: cannot allocate frame transport");return NULL;}
+    if (p->material_count<0 || p->material_count>SPECTRAL_PATH_MATERIALS ||
+        scene->primitiveCount<1 || !scene->primitives ||
+        (size_t)scene->primitiveCount>(SIZE_MAX-sizeof(SpectralFrameStorage))/sizeof(SpectralPrimitiveBinding)) {
+        snprintf(diag,size,"surface_path_v1: invalid material or primitive count");return NULL;
+    }
+    size_t bytes=sizeof(SpectralFrameStorage)+(size_t)scene->primitiveCount*sizeof(SpectralPrimitiveBinding);
+    SpectralFrameStorage *storage=calloc(1,bytes);
+    if(!storage) {snprintf(diag,size,"surface_path_v1: cannot allocate %zu bytes for frame bindings",bytes);return NULL;}
+    RuntimeSpectralSurfacePath *state=&storage->state;
     state->profile=profile;state->scene=scene;
-    if(!supported(profile,scene,state,diag,size)) {free(state);return NULL;}
+    state->binding_count=scene->primitiveCount;
+    state->bindings=storage->bindings;
+    if(!supported(profile,scene,storage,diag,size)) {free(storage);return NULL;}
     if (profile->glass_count>1 || profile->glasses[0].tinted) {
         GlassBound glass[SPECTRAL_PATH_MATERIALS];
         int n=0;
         for (int i=0;i<scene->primitiveCount;++i)
-            if (state->optics[i]) glass[n++]=(GlassBound){.primitive=i,.id=state->optics[i]->id};
+            if (state->bindings[i].glass) glass[n++]=(GlassBound){.primitive=i,.id=state->bindings[i].glass->id};
         if (!glass_separation(scene,glass,n,p->lens_aperture_diameter_m,diag,size)) {
-            free(state);return NULL;
+            free(storage);return NULL;
         }
     }
     if (p->area_continuation && !(glass_bounds(scene,state->glass_primitive,&state->guide_lo,&state->guide_hi)>0)) {
         snprintf(diag,size,"surface_path_v1: missing glass bounds for window guidance");
-        free(state);return NULL;
+        free(storage);return NULL;
     }
     if(!spectral_path_prepare_sources(state,diag,size)) {RuntimeSpectralSurfacePath_Free(state);return NULL;}
     const RuntimeSpectralThermalVolume *grid = &p->thermal_volume;
@@ -338,14 +363,12 @@ void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *st
     RuntimeSpectralSurfacePathReadout *s=&out->surface_path;
     s->authored_dielectric_count = 0;
     for (int i = 0; i < scene->primitiveCount; ++i) {
-        double f0;
         const RuntimePrimitive3D *prim = &scene->primitives[i];
-        if (state->mapping[i] >= 0 || state->optics[i] ||
-            !RuntimeSurfaceGraphDielectricF0(prim->source.sceneObjectIndex, &f0)) continue;
+        if (!state->bindings[i].graph_dielectric) continue;
         int slot = s->authored_dielectric_count++;
         snprintf(s->authored_dielectrics[slot].id, sizeof(s->authored_dielectrics[slot].id),
                  "%s", prim->source.objectId);
-        s->authored_dielectrics[slot].f0 = f0;
+        s->authored_dielectrics[slot].f0 = state->bindings[i].graph_f0;
     }
     s->source_count=state->profile->surface_path.native_sources?state->source_count:1;
     for (int i = 0; i < state->profile->surface_path.thermal_plane_count; ++i) {
@@ -371,7 +394,8 @@ void RuntimeSpectralSurfacePath_Free(RuntimeSpectralSurfacePath *state) {
         free(state->photon_profile);
         free(state->owned_thermal_cells);
         RuntimeSpectral_Free(state->camera_proposal);
-        RuntimeSpectral_Free(state->area_spectrum);RuntimeSpectral_Free(state->spectrum);free(state);
+        RuntimeSpectral_Free(state->area_spectrum);RuntimeSpectral_Free(state->spectrum);
+        free((SpectralFrameStorage *)state);
     }
 }
 
@@ -380,6 +404,10 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
     int stride,RuntimeSpectralReadout *out,const RuntimeNative3DTileSchedulerCancelToken *cancel,
     char *diag,size_t size) {
     state->scene=frame->traceScene?frame->traceScene:&frame->scene;
+    if (state->scene->primitiveCount!=state->binding_count) {
+        snprintf(diag,size,"surface_path_v1: scene changed after binding, prepare the frame again");
+        return false;
+    }
     const RuntimeSpectralPencil *profile=state->profile;
     const RuntimeSpectralSurfacePathConfig *p=&profile->surface_path;
     if(frame->physicalAtmosphere || x0<0 || y0<0 || x1>frame->width || y1>frame->height) {
@@ -521,6 +549,10 @@ bool RuntimeSpectralSurfacePath_Render(RuntimeSpectralSurfacePath *state,
     /* Prepared frames move into native job storage after creation. Rebind the
      * borrowed scene before either metadata or traversal reads it. */
     state->scene=frame->traceScene?frame->traceScene:&frame->scene;
+    if (state->scene->primitiveCount!=state->binding_count) {
+        snprintf(diag,size,"surface_path_v1: scene changed after binding, prepare the frame again");
+        return false;
+    }
     out->surface_path=(RuntimeSpectralSurfacePathReadout){0};
     RuntimeSpectralSurfacePath_GetMetadata(state,state->scene,out);
     if(state->component_path[0]) {

@@ -86,9 +86,7 @@ bool RayTracingHeadlessSpectral_SceneSupported(const char *path, const RuntimeSp
         (json_object_is_type(scale, json_type_int) || json_object_is_type(scale, json_type_double)) &&
         json_object_get_double(scale) == 1 && receiver_materials(ext, p) &&
         json_object_is_type(objects, json_type_array) &&
-        (p->surface_path.enabled ? json_object_array_length(objects) >= 1 &&
-             json_object_array_length(objects) <= SPECTRAL_PATH_MATERIALS
-         : p->diffuse.enabled ? json_object_array_length(objects) >= 2 && json_object_array_length(objects) <= 8
+        (p->diffuse.enabled ? json_object_array_length(objects) >= 2 && json_object_array_length(objects) <= 8
          : mapping ? json_object_array_length(objects) >= (p->glass_id[0] ? 2u : 1u) && json_object_array_length(objects) <= 64
                  : json_object_array_length(objects) == 2) &&
         (!lights || (json_object_is_type(lights, json_type_array) && !json_object_array_length(lights)));

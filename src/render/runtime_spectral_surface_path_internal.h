@@ -74,6 +74,13 @@ typedef struct {
     double area_m2, burn_area_m2;
     bool emits;
 } SpectralThermalPlane;
+typedef struct {
+    const RuntimeSpectralGlass *glass;
+    int material; /* -1 selects native hit evaluation unless this is glass. */
+    bool graph_dielectric;
+    double graph_f0;
+} SpectralPrimitiveBinding;
+
 struct RuntimeSpectralSurfacePath {
     char component_path[4096];
     int band_workers;
@@ -84,7 +91,8 @@ struct RuntimeSpectralSurfacePath {
     const RuntimeSpectralPencil *profile;
     const RuntimeScene3D *scene;
     RuntimeSpectralProfile *spectrum, *area_spectrum, *camera_proposal;
-    int mapping[SPECTRAL_PATH_MATERIALS], source_count, native_source_indices[32];
+    const SpectralPrimitiveBinding *bindings;
+    int binding_count, source_count, native_source_indices[32];
     SpectralThermalPlane thermal_planes[SPECTRAL_THERMAL_PLANES];
     int emitting_plane_count;
     bool ember_emits;
@@ -94,7 +102,6 @@ struct RuntimeSpectralSurfacePath {
     double thermal_light_radius;
     double native_normalization;
     int glass_primitive;
-    const RuntimeSpectralGlass *optics[SPECTRAL_PATH_MATERIALS];
     RuntimeSpectralGlass fallback;
     Vec3 guide_lo,guide_hi;
     bool volume_caustics;
