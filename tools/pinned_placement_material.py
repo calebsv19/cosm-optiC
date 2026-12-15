@@ -1,4 +1,4 @@
-"""Authenticate placement_material/v1 against independent rigid and named material parents."""
+"""Authenticate placement_material/v1 and v2 against independent rigid and named material parents."""
 from copy import deepcopy
 from fractions import Fraction
 import hashlib
@@ -15,7 +15,30 @@ MAX_TIME = (1 << 64) - 1
 DEFAULT_PRODUCER = hashlib.sha256(b'SCulpt rigid placement origin in metres, degrees XYZ and fixed scale/v1').hexdigest()
 
 
-def tracks(obs, source, plan, doc):
+COUPLED = 'placement_material/v1'
+WITH_PLAIN = 'placement_material/v2'
+
+
+def plain_writers(source,tag):
+    if tag['profile']==COUPLED:
+        return {}
+    triples = tag['plain_motion']
+    check(isinstance(triples,list) and triples and all(
+        isinstance(t,list) and len(t)==3 and all(type(v) is str and v for v in t) for t in triples)
+        and triples==sorted(triples), 'expected sorted plain motion triples')
+    snapshot = layout(source)
+    placements = snapshot['objectFramework']['placements']
+    meshes = {o['persistentId']:o['meshAssetInstance'] for o in snapshot['objects3d']}
+    writers = {}
+    for key,part,draw in triples:
+        # graph_history has already checked the complete plain mesh and source digest.
+        check(key not in writers and placements.get(key,{}).get('members')=={part:draw}
+              and draw in meshes and 'namedGraph' not in meshes[draw], 'wrong plain motion member')
+        writers[key] = part
+    return writers
+
+
+def tracks(obs, source, plan, doc, tag):
     bindings = doc['bindings']
     check(set(doc)==set('schema lineage revision parent domain assets bindings'.split())
           and isinstance(bindings,list), 'invalid placement recording')
@@ -28,15 +51,21 @@ def tracks(obs, source, plan, doc):
               and obs.report['files']['poses/'+name]==sha, 'stale placement asset')
     producer = doc['assets'].get('origin.json', DEFAULT_PRODUCER)
     targets = {track['target'][0] for track in plan['tracks']}
+    plain = plain_writers(source,tag)
+    check(targets.isdisjoint(plain), 'plain motion conflicts with named control')
     seen = set()
     for b in bindings:
         check(set(b)==set('target profile shape clock grid unit support producer inputs receipt path offsets hashes'.split())
               and isinstance(b['clock'],list) and isinstance(b['hashes'],list), 'invalid placement binding')
+        check(isinstance(b['target'],list) and len(b['target'])==3
+              and all(type(v) is str and v for v in b['target']), 'invalid placement target')
         key, part, region = b['target']
-        placement = layout(source)['objectFramework']['placements'][key]
+        placement = layout(source)['objectFramework']['placements'].get(key)
+        check(placement and part in placement['members'], f'{key}: wrong placement binding for {part}')
         draw = placement['members'][part]
         member = source['extensions']['shared_objects']['draws'][draw]
-        check(key in targets and key not in seen and region=='placement_origin'
+        check((key in targets or (key in plain and plain[key]==part))
+              and key not in seen and region=='placement_origin'
               and (member['placement'],member['part'])==(key,part)
               and b['producer']==producer and b['inputs']==pin
               and b['support']==identity([placement,member['revision']])
@@ -54,6 +83,7 @@ def tracks(obs, source, plan, doc):
         with path.open('rb') as stream:
             for sha in b['hashes']:
                 decode_pose(stream.read(POSE.size), sha, placement['scale'])
+    check(seen-targets==plain.keys(), 'missing plain motion writer')
 
 
 def decode_pose(data, sha, scale):
@@ -140,9 +170,12 @@ def composition(obs, read, report=None):
     tag = (report.get('origin') or {}).get('composition')
     if 'composition' not in (report.get('origin') or {}) and 'composition.json' not in files:
         return None
-    check(tag and tag['profile']=='placement_material/v1' and tag==dict(
-        profile=tag['profile'],material_pin=files['material.json'],placement_pin=files['poses/recording.json']),
-        'missing or stale composition parents')
+    check(isinstance(tag,dict) and tag.get('profile') in (COUPLED,WITH_PLAIN), 'missing composition parents or unsupported profile')
+    expected_tag = dict(profile=tag['profile'],material_pin=files['material.json'],
+                        placement_pin=files['poses/recording.json'])
+    if tag['profile']==WITH_PLAIN:
+        expected_tag['plain_motion'] = tag.get('plain_motion')
+    check(tag==expected_tag, 'missing or stale composition parents')
     def load(name):
         return read(obs.path(name).read_bytes())
 
@@ -156,7 +189,7 @@ def composition(obs, read, report=None):
         check(files[relocated]==sha, 'changed material parent file')
     history = graph_history(obs,read,parent)
     doc = load('poses/recording.json')
-    tracks(obs,history[1],history[0],doc)
+    tracks(obs,history[1],history[0],doc,tag)
     provider = runpy.run_path(str(Path(__file__).resolve().parents[1]/
         'third_party/codework_shared/core/core_scene_compile/tools/object_framework.py'))
     mapping = load('composition.json')

@@ -9,6 +9,7 @@ import subprocess
 
 import pinned_render_context as contexts
 from pinned_surface_history import identity
+from pinned_placement_material import COUPLED, WITH_PLAIN
 from pinned_material_shots import ratio, verify_presentation
 from render_range_video import RANGE_PROFILES, deliver
 from render_scene_frames import digest, main as run_range, projection_arguments
@@ -79,7 +80,11 @@ def check_bake(base, obs, settings):
         require(ratio(camera['rate'])==Fraction(settings['rate']), 'stale bake rate')
     if 'frames' in camera:
         require(type(camera['frames']) is int and camera['frames']==settings['count'], 'stale bake count')
-    if plan.get('profile')=='placement_material/v1':
+    composition = (obs.report.get('origin') or {}).get('composition')
+    if composition or plan.get('profile') in (COUPLED,WITH_PLAIN):
+        require(composition and plan.get('profile')==composition['profile'] in (COUPLED,WITH_PLAIN)
+                and ('plain_motion' in plan)==('plain_motion' in composition)
+                and plan.get('plain_motion')==composition.get('plain_motion'), 'stale bake composition profile or motion')
         require(plan['pin']==files['scenes/source.json'] and plan['placement_pin']==files['poses/recording.json']
                 and identity(plan['history'])==files['graph_keys.json'] and identity(plan['mapping'])==files['composition.json'],
                 'stale bake plan source or history')
