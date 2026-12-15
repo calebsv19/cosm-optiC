@@ -545,8 +545,10 @@ static bool runtime_mesh_asset_load_unique_asset(const char* runtime_scene_path,
         memset(&set->inline_asset, 0, sizeof(set->inline_asset));
         set->assets = assets;
     }
+    /* The inline slot starts zeroed by set_init, and subsequent slots
+     * come from calloc. Each slot is filled once or the load aborts.
+     * Clearing the whole slot here would touch unused material storage. */
     asset = &set->assets[set->asset_count];
-    memset(asset, 0, sizeof(*asset));
     core_mesh_asset_runtime_document_init(&asset->document);
     if (graph_owner[0] && !runtime_mesh_asset_copy_id(asset->graph_owner, sizeof(asset->graph_owner),
             graph_owner, out_diagnostics, out_diagnostics_size)) return false;

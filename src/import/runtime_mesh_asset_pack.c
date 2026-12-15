@@ -608,7 +608,21 @@ static bool runtime_mesh_asset_pack_read_document_file(
                !runtime_mesh_asset_pack_read_double(f,&c->handedness) || !runtime_mesh_asset_pack_read_u32(f,&valid) || valid>1) goto fail;
             c->tangent_valid=valid!=0;
         }
-        if(fgetc(f)!=EOF || ferror(f)) goto fail;
+    }
+
+    /* Private records were authenticated before decoding. Their payload must
+     * end exactly one SHA-256 trailer before EOF. Standalone UV packs have
+     * no trailer and still require EOF immediately after the last corner. */
+    if (require_cache_key) {
+        char trailer[RAY_TRACING_SHA256_HEX_SIZE - 1];
+        if (!runtime_mesh_asset_pack_read_exact(f, trailer, sizeof(trailer))) {
+            result = (CoreResult){CORE_ERR_INVALID_ARG, "truncated mesh cache trailer"};
+            goto fail;
+        }
+    }
+    if ((require_cache_key || version >= 5u) && (fgetc(f) != EOF || ferror(f))) {
+        result = (CoreResult){CORE_ERR_INVALID_ARG, "unexpected mesh pack payload length"};
+        goto fail;
     }
 
     if (fclose(f) != 0) {

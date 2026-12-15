@@ -73,10 +73,12 @@ def render(cli, folder, cache, label, mode='read_write', req=None):
     elapsed = time.monotonic()-start
     data = json.loads((out/'summary.json').read_bytes())
     a = data['prepared_acceleration']
+    loader = data['timing_breakdown']['mesh_asset_loader']
     pixels = sorted(line for line in (out/'log').read_text().splitlines() if line.startswith('PIXEL_PROBE {"stage":"shade"'))
     rss = usage.ru_maxrss
     row = dict(rss=rss, cpu_seconds=round(usage.ru_utime + usage.ru_stime, 4), label=label, time=round(elapsed,4), frame=hashlib.sha256((out/'frames/frame_0000.bmp').read_bytes()).hexdigest(),
                pixels=hashlib.sha256(json.dumps(pixels).encode()).hexdigest(), samples=len(pixels),
+               **{k:v for k,v in loader.items() if k.startswith('asset_persistent_cache_') and isinstance(v, int)},
                **{k:v for k,v in a.items() if k in ('blas_full_rebuilds','blas_persistent_cache_hits','blas_persistent_cache_writes','blas_persistent_cache_invalidations','blas_persistent_cache_misses')})
     print(json.dumps(row), flush=True)
     return row
@@ -100,6 +102,8 @@ def check(cli, root, mode):
         equal(cold, hit)
         assert hit['blas_persistent_cache_hits'] == 1 and hit['blas_full_rebuilds'] == 0
         assert hit['blas_persistent_cache_writes'] == 0
+        assert hit['asset_persistent_cache_hits'] == 1
+        assert hit['asset_persistent_cache_invalidations'] == hit['asset_persistent_cache_writes'] == 0
     disabled = render(cli, second, cache, 'disabled', 'disabled')
     equal(cold, disabled)
     assert disabled['blas_full_rebuilds'] == 1 and disabled['blas_persistent_cache_writes'] == 0
@@ -116,6 +120,18 @@ def check(cli, root, mode):
             expected = [mesh['normals'][tri[k]][axis] for k in 'abc' for axis in 'xyz']
             assert list(struct.unpack_from('<9d', original, pos+112)) == expected
             pos += 184
+    if mode == 'uv':
+        pack, = cache.rglob('*.rtmeshpack')
+        sealed = pack.read_bytes()
+        assert sealed[-64:] == hashlib.sha256(sealed[:-64]).hexdigest().encode()
+        # Even an otherwise valid checksum must not mask extra or missing UV bytes.
+        for label, payload in [('extra', sealed[:-64] + b'x'), ('short', sealed[:-65])]:
+            pack.write_bytes(payload + hashlib.sha256(payload).hexdigest().encode())
+            repaired = render(cli, second, cache, label)
+            equal(cold, repaired)
+            assert repaired['asset_persistent_cache_invalidations'] == 1
+            assert repaired['asset_persistent_cache_writes'] == 1
+            assert pack.read_bytes() == sealed
     if mode != 'smooth':
         return cold
     # Damaged bytes, truncated records and valid seals with obsolete compatibility fields.
