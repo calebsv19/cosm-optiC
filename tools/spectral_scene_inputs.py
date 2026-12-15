@@ -4,7 +4,7 @@ import hashlib
 import json
 import math
 
-from pinned_surface_history import check_history, exposure_origin, identity
+from pinned_surface_history import check_history, exposure_origin, identity, scheduled_origin
 
 
 def read_strict(text):
@@ -248,14 +248,20 @@ class Observations:
                 f'wrong camera binding at {index}')
         scene = read_strict(path.read_text())
         self.dependencies(path, scene, observation)
-        record = None
+        record = plan = None
         if 'exposure.json' in self.report['files']:
-            exposure = self.path('exposure.json').read_bytes()
-            require(hashlib.sha256(exposure).hexdigest() == self.report['recording']
-                    == self.report['files']['exposure.json'], 'wrong exposure recording')
-            record = read_strict(exposure)
-            exposure_origin(self.report, record)
-        history = check_history(scene, observation, record)
+            def sealed_doc(name):
+                data = self.path(name).read_bytes()
+                require(hashlib.sha256(data).hexdigest() == self.report['files'][name], f'changed {name}')
+                return read_strict(data)
+            record = sealed_doc('exposure.json')
+            if 'plan.json' in self.report['files']:
+                plan = sealed_doc('plan.json')
+                scheduled_origin(self.report, record, plan, index, observation)
+            else:
+                require(self.report['recording'] == self.report['files']['exposure.json'], 'wrong exposure recording')
+                exposure_origin(self.report, record)
+        history = check_history(scene, observation, record, plan)
         origin = dict(index=index, seconds=observation['seconds'], camera=row['camera'],
                       request=row['request_sha256'], runtime=observation['runtime'],
                       replaced_inspection=sorted(set(template['inspection'])-set(camera)))

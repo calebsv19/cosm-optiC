@@ -25,12 +25,61 @@ def exposure_origin(report, record):
           'stale exposure origin')
 
 
-def check_history(scene, obs, record):
+def scheduled_origin(report, record, plan, index, obs):
+    """Bind the presentation address to the separately sealed millisecond observation."""
+    origin = report['origin']
+    view = origin['revision_view']
+    check(report['recording'] == report['revision'] == view['pin'] == report['files']['plan.json']
+          and report['parent'] == origin['library'] == plan['source']
+          and report['source'] == record['runtime_sha256']
+          and origin['exposure'] == report['files']['exposure.json']
+          and origin['face_table'] == identity(record['faces']), 'wrong exposure schedule origin')
+    times = plan['observations_ms']
+    tick = times[index]
+    check(len(times) == len(report['frames']) and type(tick) is int and 0 <= tick <= plan['duration_ms']
+          and Fraction(tick, 1000) == Fraction(*obs['seconds']), 'wrong scheduled request time')
+    clock = sorted(set(times))
+    sample = clock.index(tick)
+    check(view['clock'][sample] == [sample, *obs['seconds']], 'wrong scheduled sample address')
+    bindings = plan['bindings']
+    check(len(bindings) == len(obs['channels']) == len(view['targets']) == len(plan['assignments']),
+          'incomplete scheduled bindings')
+    steps = {0: [], plan['duration_ms']: []}
+    for b, c, assignment, target in zip(bindings, obs['channels'], plan['assignments'], view['targets']):
+        key = b['target'][2]
+        check(c['profile'] == 'scheduled_exposure' and c['tick'] == tick and c['rate'] == [1000, 1]
+              and c['sample_index'] == sample and all(c[k] == b[k] for k in
+              ('target', 'graph', 'authored_graph', 'age', 'support'))
+              and b['target'][:2] == [target['placement'], target['part']]
+              and assignment['placement'] == target['placement'] and assignment['graph'] == b['graph']
+              and assignment.get('age') == b['age'] and target['support_sha256'] == b['support']
+              and target['state_sha256'] == identity([report['recording'], b]),
+              f'{key}: stale scheduled binding')
+        expected = []
+        if 'wet_ms' in assignment:
+            wet = assignment['wet_ms']
+            expected = sorted([[assignment['scratch_ms'], 'scratch'], [wet, 'wet'],
+                               [wet + assignment['duration_ms'], 'oxidize'], [assignment['clean_ms'], 'clean']])
+        check(expected == b['events_ms'], f'{key}: inconsistent scheduled events')
+        for ms, op in expected:
+            steps.setdefault(ms, []).append([target['placement'], op])
+        ops = [op for ms, op in expected if ms <= tick]
+        check(c['state']['events'] == ops and c['age_applied'] is ('oxidize' in ops)
+              and c['sha256'] == identity([b['target'], b['support'], c['active_graph'], c['state']]),
+              f'{key}: stale scheduled state')
+    check([s['time_ms'] for s in origin['accepted_steps']] == sorted(steps), 'missing scheduled step')
+    for step in origin['accepted_steps']:
+        check(step['events'] == steps[step['time_ms']], 'mismatched scheduled events')
+        if step['time_ms'] == tick:
+            check(step['states'] == [c['sha256'] for c in obs['channels']], 'wrong scheduled step')
+
+
+def check_history(scene, obs, record, plan=None):
     """Authenticate selected resources and preserve distinct events with identical pixels."""
     channels = obs.get('channels', [])
     selected = [c for c in channels if 'sampling' in c or 'active_graph' in c]
     if record is None:
-        check(not any(c.get('profile') == 'foundry_exposure/v1' for c in channels),
+        check(not any(c.get('profile') in ('foundry_exposure/v1', 'scheduled_exposure') for c in channels),
               'missing exposure recording')
     else:
         check(len(selected) == len(channels), 'mixed exposure channels')
@@ -50,25 +99,29 @@ def check_history(scene, obs, record):
               c['resources'] == {k:v['sha256'] for k,v in sample['channels'].items()},
               f'{key}: stale selected material resources')
         if record is not None:
-            check_exposure(scene, obs, record, c)
+            check_exposure(scene, obs, record, c, plan is not None)
     if record is not None:
         targets = [c['target'][0] for c in selected]
-        check(len(targets) == len(set(targets)) and set(targets) == record['model']['events'].keys(),
+        expected = {b['target'][0] for b in plan['bindings']} if plan else record['model']['events'].keys()
+        check(len(targets) == len(set(targets)) and set(targets) == expected,
               'incomplete exposure targets')
     return dict(state=obs['state'], channels_sha256=identity(selected),
                 draws={k:obs['objects'][k]['material'] for k in sorted(seen)})
 
 
-def check_exposure(scene, obs, record, channel):
+def check_exposure(scene, obs, record, channel, scheduled):
     """Check foundry_exposure/v1 event and graph references, without re-running the operator."""
     model = record['model']
     placement, _, key = channel['target']
     tick, index = channel['tick'], channel['sample_index']
-    check(channel['profile'] == model['schema'] == 'foundry_exposure/v1'
-          and type(index) is int and 0 <= index < len(model['seconds'])
-          and tick == model['seconds'][index] == Fraction(*obs['seconds']),
-          f'{key}: inconsistent exposure clock')
-    events = [op for t,op in model['events'][placement] if t <= tick]
+    if scheduled:
+        events = channel['state']['events']
+    else:
+        check(channel['profile'] == model['schema'] == 'foundry_exposure/v1'
+              and type(index) is int and 0 <= index < len(model['seconds'])
+              and tick == model['seconds'][index] == Fraction(*obs['seconds']),
+              f'{key}: inconsistent exposure clock')
+        events = [op for t,op in model['events'][placement] if t <= tick]
     state = channel['state']
     layout = scene['extensions']['line_drawing']['layout_snapshot']
     names = [o['meshAssetInstance']['namedGraph'] for o in layout['objects3d'] if o['persistentId'] == key]
@@ -78,8 +131,8 @@ def check_exposure(scene, obs, record, channel):
           and record['support_sha256'] == channel['support'], f'{key}: stale exposure history')
     graph = doc['graph']
     node = graph['nodes'][1]
-    check(node['kind'] == 'surface_history' and channel['sha256'] ==
-          identity([channel['support'], identity(record['faces']), node, state]),
+    check(node['kind'] == 'surface_history' and (scheduled or channel['sha256'] ==
+          identity([channel['support'], identity(record['faces']), node, state])),
           f'{key}: stale exposure state')
     # The v1 display graph retains the coat plus material operations in authored order.
     history = node['history']

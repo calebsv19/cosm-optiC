@@ -311,6 +311,20 @@ owns compilation from the active graph to the field images. The request
 origin records `surface_history` with the observation state, channel digest
 and material digest for each target. Use the sealed observations for details.
 
+For a sealed `scheduled_exposure` range, retain both `plan.json` and
+`exposure.json`. The recording pin identifies the plan. The origin separately
+identifies its source library and exposure table. The reader checks target
+assignments, active graph and field bindings, event steps, state digests and
+the exact millisecond address requested at each presentation index. The
+producer owns the response library, event model and prescribed age. The
+renderer consumes the selected fields without deriving age from elapsed time.
+
+Use the request count, including repeats, for `--count`. The observations
+may be sparse, held or revisited. For example, eight requests ending with
+a return to 500 ms produce eight frames at `--rate 2`. The final picture has
+presentation time 3.5 seconds and observation time 0.5 seconds. Keep these
+as independent stills when the fields change.
+
 Explicit `trace_route` must use the native label and match the active route
 without acceleration failure, fallback or parity mismatch. Use multiples
 of four from 4 to 64 for `secondary_diffuse_samples_3d`. The tool rejects
