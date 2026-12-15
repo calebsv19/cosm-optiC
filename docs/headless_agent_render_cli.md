@@ -135,6 +135,49 @@ For a persistent multi-frame RGB request the CLI reports the first and last
 evaluated cameras only. Intermediate camera poses and solver times are not
 inferred.
 
+### Render ordinary pinned RGB poses
+
+Use a producer-sealed flat observation directory and an independently supplied
+SHA-256 of its frames.json. This example uses five poses. Use a new output
+directory for each invocation. Set RANGE_PIN to the printed range_sha256.
+
+```sh
+python3 tools/preflight_scene_modes.py observations --frames-pin "$PIN" --frame 0 \
+  --modes direct_light disney_v2 --size 224 126 --cli "$CLI" --out rgb-check
+python3 tools/render_scene_frames.py observations --frames-pin "$PIN" \
+  --mode disney_v2 --size 224 126 --start 0 --count 5 --cli "$CLI" --out poses --render
+python3 tools/render_range_video.py --range poses --range-pin "$RANGE_PIN" \
+  --rate 24000/1001 --output poses.mp4
+python3 tools/render_range_video.py --range poses --range-pin "$RANGE_PIN" \
+  --rate 24000/1001 --output poses.mp4 --verify
+```
+
+Choose either `direct_light` or `disney_v2` explicitly. Both accept a pinned
+v1 RGB source in either mode. The receipt records the source integrator
+separately from the chosen mode. Neither requires glass. All selected poses
+preflight before rendering. Every pose uses native frame zero with one sharp
+sample, normalized time zero and denoising off. The invocation chooses the
+size. The producer supplies the camera, resource budget and supported RGB
+inspection controls (ambient, background brightness, environment mode and
+preset, light intensity and radius, fill and secondary sample counts).
+Keep non-camera controls and resources constant. The helper checks the
+native route, camera including zoom, requested overrides and each receipt.
+It refuses unsupported source settings. Use the same working directory,
+executable and startup settings for pixel comparisons. The source pin
+does not freeze local optiC defaults.
+
+Supported dependencies include explicit mesh paths, native curves, surface
+field sources, texture channels and strand payloads under the sealed root.
+Point sets, edge sets and layout curves are authoring helpers skipped by
+native loaders. Use preflight to check actual scene and mode compatibility.
+Attached volumes, authored sequence clocks and camera rigs need separate
+evaluation. The range preserves rational solver seconds. With a presentation
+table, each request origin also records the absolute source frame and PTS,
+shot, camera sample and time, rate, observed state hash and object revisions.
+Follow the pinned observation for evaluated geometry hashes. The MP4 starts
+at zero at the explicit playback rate. A camera hold can span distinct solver
+poses, and a solver hold can span distinct camera positions.
+
 ### Project native glass and pinned observations
 
 Use a V3 request overlay to leave the editable scene untouched.
@@ -177,6 +220,10 @@ fields. Size, resources and spectral settings come from the new invocation.
 Use a separate output directory. Keep sealed inputs unchanged throughout.
 
 ### Fast RGB glass inspection
+
+Studio previews shade even tiles with no geometry so the directional
+background stays continuous across the full image. Allow for the full
+pixel budget even if the objects occupy only a small part of the frame.
 
 Use the local headless CLI for a sharp Direct Light preview with deterministic
 reflection and transmission branches. Choose one pass for blocking and four
