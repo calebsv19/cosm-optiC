@@ -388,6 +388,7 @@ static bool runtime_mesh_blas_cache_3d_build_local_mesh(
         return false;
     }
 
+    out_mesh->triangleCapacity = (int)document->triangle_count;
     for (size_t i = 0; i < document->triangle_count; ++i) {
         const CoreMeshAssetRuntimeTriangle* src = &document->triangles[i];
         RuntimeTriangle3D* dst = NULL;
@@ -428,8 +429,15 @@ static bool runtime_mesh_blas_cache_3d_build_local_mesh(
             dst->hasVertexNormals = true;
         }
         if(document->surface_corners && document->surface_corner_count==document->triangle_count*3) {
+            dst->surfaceCorners = RuntimeTriangleMesh3D_AllocateCorners(out_mesh);
+            if (!dst->surfaceCorners) {
+                free(triangles);
+                RuntimeTriangleMesh3D_Free(out_mesh);
+                runtime_mesh_blas_cache_3d_set_diag("BLAS surface corner allocation failed");
+                return false;
+            }
             dst->hasSurfaceUV=true;memcpy(dst->uvSetId,document->uv_set_id,sizeof(dst->uvSetId));
-            memcpy(dst->surfaceCorners,document->surface_corners+i*3,sizeof(dst->surfaceCorners));
+            memcpy(dst->surfaceCorners,document->surface_corners+i*3,3 * sizeof(*dst->surfaceCorners));
             Vec3 n[3];for(int k=0;k<3;++k) n[k]=vec3(dst->surfaceCorners[k].normal.x,dst->surfaceCorners[k].normal.y,dst->surfaceCorners[k].normal.z);
             dst->hasVertexNormals=true;dst->vertexNormal0=n[0];dst->vertexNormal1=n[1];dst->vertexNormal2=n[2];
         }
@@ -456,6 +464,7 @@ static bool runtime_mesh_blas_cache_3d_build_local_mesh(
 
     if (appended <= 0) {
         free(triangles);
+        out_mesh->triangleCapacity = 0;
         return true;
     }
     out_mesh->triangles = triangles;

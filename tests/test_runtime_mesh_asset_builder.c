@@ -1420,7 +1420,53 @@ static void test_mesh_blas_full_table_keeps_current_group(void) {
     RuntimeMeshBLASCache3D_ResetForTests();
 }
 
+static void test_triangle_corner_storage_is_mesh_owned(void) {
+    RuntimeTriangleMesh3D source = {0}, copy = {0}, range = {0};
+    source.triangleCapacity = source.triangleCount = 601;
+    source.triangles = calloc(601, sizeof(*source.triangles));
+    assert_true("corner_test_storage", source.triangles != NULL);
+    if (!source.triangles) return;
+    assert_true("plain_geometry_no_corner_storage", !source.cornerBlocks);
+    for (int i = 0; i < source.triangleCount; i += 2) {
+        RuntimeTriangle3D* triangle = &source.triangles[i];
+        triangle->surfaceCorners = RuntimeTriangleMesh3D_AllocateCorners(&source);
+        if (!triangle->surfaceCorners) {
+            assert_true("corner_allocation", false);
+            RuntimeTriangleMesh3D_Free(&source);
+            return;
+        }
+        triangle->hasSurfaceUV = true;
+        triangle->surfaceCorners[2].uv[0] = i;
+        triangle->surfaceCorners[1].tangent_valid = true;
+        triangle->surfaceCorners[1].handedness = -1;
+    }
+    if (!RuntimeTriangleMesh3D_CopyFrom(&copy, &source) ||
+        !RuntimeTriangleMesh3D_CopyRange(&range, &source, 511, 90)) {
+        assert_true("corner_copy", false);
+    } else {
+        assert_true("range_bounds", !RuntimeTriangleMesh3D_CopyRange(
+            &(RuntimeTriangleMesh3D){0}, &source, 600, 2));
+        assert_true("corners_no_alias", copy.triangles[600].surfaceCorners !=
+            source.triangles[600].surfaceCorners);
+        RuntimeTriangleMesh3D_Free(&source);
+        assert_true("range_owns_only_present_corners", range.cornerTriangleCount == 45 &&
+            !range.triangles[0].surfaceCorners && copy.cornerTriangleCount == 301);
+        for (int i = 0; i < copy.triangleCount; i += 2) {
+            const CoreMeshAssetSurfaceCorner* c = copy.triangles[i].surfaceCorners;
+            assert_true("corner_copy_survives_source", c && c[2].uv[0] == i &&
+                        c[1].tangent_valid && c[1].handedness == -1);
+        }
+        RuntimeTriangleMesh3D_Free(&copy);
+        assert_true("range_independent_of_full_copy", range.triangles[89].surfaceCorners &&
+                    range.triangles[89].surfaceCorners[2].uv[0] == 600);
+    }
+    RuntimeTriangleMesh3D_Free(&source);
+    RuntimeTriangleMesh3D_Free(&copy);
+    RuntimeTriangleMesh3D_Free(&range);
+}
+
 int main(void) {
+    test_triangle_corner_storage_is_mesh_owned();
     test_mesh_blas_full_table_keeps_current_group();
     test_unbounded_far_limit_preserves_near_exclusion(1);
     test_unbounded_far_limit_preserves_near_exclusion(-1);

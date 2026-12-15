@@ -108,6 +108,15 @@ static void runtime_native_3d_prepare_dataflow_begin(bool enabled) {
     gRuntimeNative3DPreparedSceneDataflowStats.prepareCalls += 1u;
 }
 
+static uint64_t runtime_native_3d_prepare_triangle_bytes(const RuntimeScene3D* scene) {
+    if (!scene) return 0;
+    return runtime_native_3d_prepare_u64_add(
+        runtime_native_3d_prepare_scene_array_bytes(scene->triangleMesh.triangleCount,
+                                                   sizeof(RuntimeTriangle3D)),
+        runtime_native_3d_prepare_u64_product(scene->triangleMesh.cornerTriangleCount,
+                                             3 * sizeof(CoreMeshAssetSurfaceCorner)));
+}
+
 static uint64_t runtime_native_3d_prepare_scene_copy_bytes(
     const RuntimeScene3D* scene,
     RuntimeTriangleBVH3DBuildStats* out_bvh_stats) {
@@ -122,9 +131,7 @@ static uint64_t runtime_native_3d_prepare_scene_copy_bytes(
             (uint64_t)sizeof(RuntimePrimitive3D)));
     bytes = runtime_native_3d_prepare_u64_add(
         bytes,
-        runtime_native_3d_prepare_scene_array_bytes(
-            scene->triangleMesh.triangleCount,
-            (uint64_t)sizeof(RuntimeTriangle3D)));
+        runtime_native_3d_prepare_triangle_bytes(scene));
     bytes = runtime_native_3d_prepare_u64_add(
         bytes,
         runtime_native_3d_prepare_scene_array_bytes(
@@ -155,9 +162,7 @@ static bool runtime_native_3d_prepare_copy_scene_for_frame(RuntimeScene3D* dst,
             src ? src->primitiveCount : 0,
             (uint64_t)sizeof(RuntimePrimitive3D));
     const uint64_t triangle_bytes =
-        runtime_native_3d_prepare_scene_array_bytes(
-            src ? src->triangleMesh.triangleCount : 0,
-            (uint64_t)sizeof(RuntimeTriangle3D));
+        runtime_native_3d_prepare_triangle_bytes(src);
     const uint64_t light_bytes =
         runtime_native_3d_prepare_scene_array_bytes(
             src ? src->lightSet.lightCount : 0,

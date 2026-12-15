@@ -26,6 +26,33 @@ bool RuntimePrimitive3DKindSupportedByR0(RuntimePrimitive3DKind kind) {
            kind == RUNTIME_PRIMITIVE_3D_KIND_RECT_PRISM;
 }
 
+/* Keep corner addresses stable across triangle reallocations and compaction.
+ * Allocate only for UV-bearing faces. Limit the unused tail of a mixed mesh
+ * to one block, and avoid a full block for small assets. */
+typedef struct RuntimeTriangleCornerBlock3D {
+    struct RuntimeTriangleCornerBlock3D* next;
+    int used;
+    int capacity;
+    CoreMeshAssetSurfaceCorner corners[];
+} RuntimeTriangleCornerBlock3D;
+
+CoreMeshAssetSurfaceCorner* RuntimeTriangleMesh3D_AllocateCorners(RuntimeTriangleMesh3D* mesh) {
+    if (!mesh) return NULL;
+    RuntimeTriangleCornerBlock3D* block = mesh->cornerBlocks;
+    if (!block || block->used == block->capacity) {
+        int capacity = 256;
+        if (mesh->triangleCapacity > 0 && mesh->triangleCapacity < capacity)
+            capacity = mesh->triangleCapacity;
+        block = calloc(1, sizeof(*block) + (size_t)capacity * 3 * sizeof(*block->corners));
+        if (!block) return NULL;
+        block->capacity = capacity;
+        block->next = mesh->cornerBlocks;
+        mesh->cornerBlocks = block;
+    }
+    ++mesh->cornerTriangleCount;
+    return &block->corners[3 * block->used++];
+}
+
 void RuntimeTriangleMesh3D_Init(RuntimeTriangleMesh3D* mesh) {
     if (!mesh) return;
     memset(mesh, 0, sizeof(*mesh));
@@ -34,6 +61,12 @@ void RuntimeTriangleMesh3D_Init(RuntimeTriangleMesh3D* mesh) {
 void RuntimeTriangleMesh3D_Free(RuntimeTriangleMesh3D* mesh) {
     if (!mesh) return;
     RuntimeTriangleMesh3D_ClearBVH(mesh);
+    while (mesh->cornerBlocks) {
+        RuntimeTriangleCornerBlock3D* next = mesh->cornerBlocks->next;
+        free(mesh->cornerBlocks);
+        mesh->cornerBlocks = next;
+    }
+    mesh->cornerTriangleCount = 0;
     free(mesh->triangles);
     mesh->triangles = NULL;
     mesh->triangleCount = 0;
@@ -41,29 +74,41 @@ void RuntimeTriangleMesh3D_Free(RuntimeTriangleMesh3D* mesh) {
     mesh->bvhDirty = false;
 }
 
+bool RuntimeTriangleMesh3D_CopyRange(RuntimeTriangleMesh3D* dst,
+                                     const RuntimeTriangleMesh3D* src, int first, int count) {
+    if (!dst || !src || dst == src || dst->triangles || dst->cornerBlocks ||
+        first < 0 || count < 0 || first > src->triangleCount ||
+        count > src->triangleCount - first) return false;
+    if (count == 0) return true;
+    if (!src->triangles || (size_t)count > SIZE_MAX / sizeof(*dst->triangles)) return false;
+    const size_t bytes = (size_t)count * sizeof(*dst->triangles);
+    dst->triangles = malloc(bytes);
+    if (!dst->triangles) return false;
+    memcpy(dst->triangles, src->triangles + first, bytes);
+    dst->triangleCount = dst->triangleCapacity = count;
+    dst->bvhDirty = true;
+    if (!src->cornerBlocks) return true;
+    for (int i = 0; i < count; ++i) {
+        RuntimeTriangle3D* triangle = &dst->triangles[i];
+        if (!triangle->surfaceCorners) continue;
+        const CoreMeshAssetSurfaceCorner* original = triangle->surfaceCorners;
+        triangle->surfaceCorners = RuntimeTriangleMesh3D_AllocateCorners(dst);
+        if (!triangle->surfaceCorners) {
+            RuntimeTriangleMesh3D_Free(dst);
+            return false;
+        }
+        memcpy(triangle->surfaceCorners, original, 3 * sizeof(*original));
+    }
+    return true;
+}
+
 bool RuntimeTriangleMesh3D_CopyFrom(RuntimeTriangleMesh3D* dst,
                                     const RuntimeTriangleMesh3D* src) {
     if (!dst || !src) return false;
-
+    if (dst == src) return true;
     RuntimeTriangleMesh3D_Free(dst);
     RuntimeTriangleMesh3D_Init(dst);
-    if (src->triangleCount > 0) {
-        if (!src->triangles) {
-            RuntimeTriangleMesh3D_Free(dst);
-            return false;
-        }
-        dst->triangles = (RuntimeTriangle3D*)malloc(sizeof(*dst->triangles) *
-                                                    (size_t)src->triangleCount);
-        if (!dst->triangles) {
-            RuntimeTriangleMesh3D_Free(dst);
-            return false;
-        }
-        memcpy(dst->triangles,
-               src->triangles,
-               sizeof(*dst->triangles) * (size_t)src->triangleCount);
-        dst->triangleCount = src->triangleCount;
-        dst->triangleCapacity = src->triangleCount;
-    }
+    if (!RuntimeTriangleMesh3D_CopyRange(dst, src, 0, src->triangleCount)) return false;
     dst->bvhDirty = src->bvhDirty;
     if (!RuntimeTriangleMesh3D_CopyBVH(dst, src)) {
         RuntimeTriangleMesh3D_Free(dst);

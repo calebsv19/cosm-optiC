@@ -383,6 +383,13 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
             }
             if(document->surface_corner_count==document->triangle_count*3 && document->surface_corners) {
                 RuntimeTriangle3D *dst=&scene->triangleMesh.triangles[scene->triangleMesh.triangleCount-1];
+                dst->surfaceCorners = RuntimeTriangleMesh3D_AllocateCorners(&scene->triangleMesh);
+                if (!dst->surfaceCorners) {
+                    runtime_scene_3d_builder_set_diag("mesh surface corner allocation failed");
+                    free(positions);
+                    RuntimeScene3D_Reset(scene);
+                    return false;
+                }
                 dst->hasSurfaceUV=true;memcpy(dst->uvSetId,document->uv_set_id,sizeof(dst->uvSetId));
                 Vec3 normals[3];
                 for(int k=0;k<3;++k) {

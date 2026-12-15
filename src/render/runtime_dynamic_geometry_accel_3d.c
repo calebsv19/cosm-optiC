@@ -322,20 +322,13 @@ bool RuntimeDynamicGeometryAcceleration3D_StoreWaterSurfaceMeshFromScene(
         }
     }
 
-    mesh.triangles = (RuntimeTriangle3D*)malloc(sizeof(*mesh.triangles) *
-                                                (size_t)triangle_count);
-    if (!mesh.triangles) {
+    if (!RuntimeTriangleMesh3D_CopyRange(&mesh, &scene->triangleMesh,
+                                         first_triangle_index, triangle_count)) {
         gRuntimeDynamicGeometryWaterCache.geometryStoreFailures += 1u;
         gRuntimeDynamicGeometryWaterCache.geometryStoreMs +=
             runtime_dynamic_geometry_accel_3d_elapsed_ms_since(&store_start);
         return false;
     }
-    memcpy(mesh.triangles,
-           &scene->triangleMesh.triangles[first_triangle_index],
-           sizeof(*mesh.triangles) * (size_t)triangle_count);
-    mesh.triangleCount = triangle_count;
-    mesh.triangleCapacity = triangle_count;
-    mesh.bvhDirty = true;
     (void)clock_gettime(CLOCK_MONOTONIC, &bvh_start);
     if (!RuntimeTriangleMesh3D_BuildBVH(&mesh) ||
         !RuntimeTriangleMesh3D_HasReadyBVH(&mesh)) {

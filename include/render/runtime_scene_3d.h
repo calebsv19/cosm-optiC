@@ -104,7 +104,8 @@ typedef struct {
     bool twoSided;
     bool hasSurfaceUV;
     char uvSetId[64];
-    CoreMeshAssetSurfaceCorner surfaceCorners[3];
+    /* Three corners owned by the mesh. A copied triangle alone borrows them. */
+    CoreMeshAssetSurfaceCorner* surfaceCorners;
     bool hasObjectTextureCoords;
     Vec3 objectTexture0;
     Vec3 objectTexture1;
@@ -130,6 +131,8 @@ typedef struct {
     int triangleCapacity;
     RuntimeTriangleBVH3D* bvh;
     bool bvhDirty;
+    struct RuntimeTriangleCornerBlock3D* cornerBlocks;
+    size_t cornerTriangleCount;
 } RuntimeTriangleMesh3D;
 
 typedef struct RuntimeLight3D {
@@ -244,6 +247,11 @@ void RuntimeEnvironment3D_EvaluateBackgroundRGB(const RuntimeEnvironment3D* envi
                                                 double* out_g,
                                                 double* out_b);
 
+/* The returned three-corner span stays stable until mesh teardown. */
+CoreMeshAssetSurfaceCorner* RuntimeTriangleMesh3D_AllocateCorners(RuntimeTriangleMesh3D* mesh);
+/* Copy an independent range, without the source BVH, into an empty mesh. */
+bool RuntimeTriangleMesh3D_CopyRange(RuntimeTriangleMesh3D* dst,
+                                     const RuntimeTriangleMesh3D* src, int first, int count);
 void RuntimeTriangleMesh3D_Init(RuntimeTriangleMesh3D* mesh);
 void RuntimeTriangleMesh3D_Free(RuntimeTriangleMesh3D* mesh);
 bool RuntimeTriangleMesh3D_CopyFrom(RuntimeTriangleMesh3D* dst,

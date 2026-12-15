@@ -168,7 +168,7 @@ static bool accel_surface_write(FILE *f,const RuntimeTriangle3D *triangle) {
                  runtime_mesh_accel_pack_3d_write_vec3(f, triangle->vertexNormal1) &&
                  runtime_mesh_accel_pack_3d_write_vec3(f, triangle->vertexNormal2)));
     }
-    if(!runtime_mesh_accel_pack_3d_write_exact(f,triangle->uvSetId,64)) return false;
+    if(!triangle->surfaceCorners || !runtime_mesh_accel_pack_3d_write_exact(f,triangle->uvSetId,64)) return false;
     for(int k=0;k<3;++k) {
         const CoreMeshAssetSurfaceCorner *c=&triangle->surfaceCorners[k];
         const double values[]={c->uv[0],c->uv[1],c->normal.x,c->normal.y,c->normal.z,c->tangent.x,c->tangent.y,c->tangent.z,c->handedness};
@@ -177,7 +177,7 @@ static bool accel_surface_write(FILE *f,const RuntimeTriangle3D *triangle) {
     }
     return true;
 }
-static bool accel_surface_read(FILE *f,RuntimeTriangle3D *triangle) {
+static bool accel_surface_read(FILE *f,RuntimeTriangleMesh3D *mesh,RuntimeTriangle3D *triangle) {
     uint32_t active;if(!runtime_mesh_accel_pack_3d_read_u32(f,&active) || active>1) return false;
     if (!active) {
         if (!runtime_mesh_accel_pack_3d_read_u32(f, &active) || active > 1) return false;
@@ -187,6 +187,8 @@ static bool accel_surface_read(FILE *f,RuntimeTriangle3D *triangle) {
                            runtime_mesh_accel_pack_3d_read_vec3(f, &triangle->vertexNormal2));
     }
     if(!runtime_mesh_accel_pack_3d_read_exact(f,triangle->uvSetId,64)) return false;
+    triangle->surfaceCorners = RuntimeTriangleMesh3D_AllocateCorners(mesh);
+    if (!triangle->surfaceCorners) return false;
     Vec3 normals[3];
     for(int k=0;k<3;++k) {
         CoreMeshAssetSurfaceCorner *c=&triangle->surfaceCorners[k];uint32_t valid;
@@ -217,6 +219,7 @@ static bool runtime_mesh_accel_pack_3d_write_triangle(FILE* file,
 }
 
 static bool runtime_mesh_accel_pack_3d_read_triangle(FILE* file,
+                                                     RuntimeTriangleMesh3D* mesh,
                                                      RuntimeTriangle3D* triangle,
                                                      int source_triangle_count) {
     uint32_t two_sided = 0u;
@@ -237,7 +240,7 @@ static bool runtime_mesh_accel_pack_3d_read_triangle(FILE* file,
         triangle->localTriangleIndex >= source_triangle_count) {
         return false;
     }
-    if(!accel_surface_read(file,triangle)) return false;
+    if(!accel_surface_read(file,mesh,triangle)) return false;
     triangle->twoSided = two_sided != 0u;
     triangle->primitiveIndex = -1;
     triangle->sceneObjectIndex = -1;
@@ -392,7 +395,7 @@ bool RuntimeMeshAccelPack3D_ReadCacheFile(const char* path,
     out_mesh->triangleCapacity = (int)triangle_count;
     out_mesh->bvhDirty = true;
     for (uint32_t i = 0u; i < triangle_count; ++i) {
-        if (!runtime_mesh_accel_pack_3d_read_triangle(file,
+        if (!runtime_mesh_accel_pack_3d_read_triangle(file, out_mesh,
                                                       &out_mesh->triangles[i],
                                                       (int)source_triangle_count)) {
             fclose(file);
