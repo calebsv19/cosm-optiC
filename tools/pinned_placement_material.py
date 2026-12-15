@@ -133,8 +133,10 @@ def verify_material(obs, parent, history, read):
     return edits
 
 
-def composition(obs, read):
-    report, files = obs.report, obs.report['files']
+def composition(obs, read, report=None):
+    if report is None:
+        report = obs.report
+    files = report['files']
     tag = (report.get('origin') or {}).get('composition')
     if 'composition' not in (report.get('origin') or {}) and 'composition.json' not in files:
         return None

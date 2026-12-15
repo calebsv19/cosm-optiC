@@ -23,6 +23,11 @@ def material_shots(report):
     check('macro' not in origin and 'ages.json' in report['files'] and 'presentation' in report
           and set(link)=={'source_pin','bake_pin'} and all(sha(v) for v in link.values()),
           'invalid material shot provenance')
+    verify_presentation(report)
+    return link
+
+
+def verify_presentation(report):
     timeline = report['presentation']
     rows = timeline['frames']
     rate = ratio(timeline['rate'])
@@ -53,4 +58,3 @@ def material_shots(report):
         previous = row
         identity = row['sample_sha256'],frame['camera']
         check(seen.setdefault((camera,sample),identity)==identity, f'changed camera sample at {i}')
-    return link

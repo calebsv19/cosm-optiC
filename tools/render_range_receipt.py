@@ -171,7 +171,8 @@ def validated_range(root, rate, pin=None):
                         require(record['inspection'][key]==budget[key],f'unconfirmed {key} at {index}')
             if observations:
                 contexts.confirm_bindings(booked_slots.get(index), summary)
-                check_camera(summary,record['inspection'],record['origin'].get('macro'))
+                check_camera(summary,record['inspection'],record['origin'].get('macro'),
+                             record['origin'].get('composition_shots'))
                 if rgb:
                     require(event['diagnostics'] == summary['diagnostics'],
                             f'changed pinned RGB controls or diagnostics {index}')

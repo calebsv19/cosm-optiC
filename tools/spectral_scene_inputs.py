@@ -3,6 +3,7 @@ from fractions import Fraction
 from pathlib import Path
 from pinned_macro import validate_macro
 from pinned_placement_material import composition
+from pinned_composition_shots import composition_shots
 from pinned_graph_history import graph_history, verify_edit
 from pinned_material_shots import material_shots
 import hashlib
@@ -221,12 +222,17 @@ class Observations:
             directory, parent_pin = macro_parent
             self.parent = Observations(Path(directory).resolve(strict=True), parent_pin, digest)
         self.verify()
-        self.composition = composition(self, read_strict)
+        shots = composition_shots(self,read_strict)
+        self.composition, self.composition_shots = shots or (composition(self, read_strict), None)
         self.graph_history = None if self.composition else graph_history(self, read_strict)
         if has_macro:
             self.macro = validate_macro(self, self.parent, read_strict)
 
     def dimensions(self, size, out):
+        if self.composition_shots:
+            sealed = self.composition_shots['resolution']
+            require(size is None or size==sealed, 'use sealed composition shot dimensions')
+            return sealed
         if not self.macro:
             return size or [320, 180]
         require(not out.is_relative_to(self.parent.root), 'choose output outside macro parent')
@@ -318,6 +324,8 @@ class Observations:
             shot = timeline['frames'][index]
             if self.material_shots:
                 origin.update(material_shots=self.material_shots, camera_source=timeline['cameras'][shot['camera_id']])
+            if self.composition_shots:
+                origin.update(composition_shots=self.composition_shots, camera_source=timeline['cameras'][shot['camera_id']])
             rate = Fraction(*timeline['rate'])
             require(rate > 0 and len(timeline['frames']) == len(self.report['frames'])
                     and shot['frame'] == timeline['frames'][0]['frame'] + index
@@ -373,8 +381,10 @@ def check_rgb(summary, mode, inspection, rendering, resources):
             'expected one sharp RGB pose')
 
 
-def check_camera(summary, camera, macro=None):
+def check_camera(summary, camera, macro=None, composition_shots=None):
     value = summary['evaluated_camera']
+    if composition_shots is not None:
+        require(value['fov_y']==55, 'shot projection requires native 55 degree base FOV')
     if macro is not None:
         require(value['fov_y'] == 55, 'macro projection requires native 55 degree base FOV')
     require('zoom' in value, 'rebuild the native CLI for evaluated camera zoom readback')

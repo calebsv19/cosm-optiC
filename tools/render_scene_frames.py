@@ -66,7 +66,7 @@ def main():
     args = parser.parse_args()
     if args.macro_parent and not args.frames_pin:
         parser.error('--macro-parent requires --frames-pin')
-    if args.size is None and not args.macro_parent:
+    if args.size is None and not args.frames_pin:
         args.size = [320,180]
     if args.pose:
         if args.scene or args.frames_pin is not None or args.inspection or args.start or args.count is not None:
@@ -115,7 +115,7 @@ def main():
         parser.error('--inspection must contain a JSON object')
     out = args.out.resolve()
     observations = Observations(scene, args.frames_pin, digest, args.macro_parent) if args.frames_pin else None
-    if args.macro_parent:
+    if observations:
         args.size = observations.dimensions(args.size, out)
     if observations and (out.is_relative_to(scene) or args.start + args.count > len(observations.report['frames'])):
         parser.error('use an external output directory and an existing observation range')
@@ -261,7 +261,7 @@ def main():
                         contexts.confirm_bindings(expected_slots, receipt)
                         if rgb:
                             confirm_scores(expected_scores, receipt)
-                        check_camera(receipt, inspection, origin.get('macro'))
+                        check_camera(receipt, inspection, origin.get('macro'), origin.get('composition_shots'))
                         if rgb:
                             check_rgb(receipt, args.mode, inspection, op == 'render', origin['resources'])
                             film = receipt['render']

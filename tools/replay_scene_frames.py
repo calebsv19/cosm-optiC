@@ -90,7 +90,7 @@ def replay(obs, i, cli, context, points):
                         Path(summary['runtime_scene_path']).resolve() == scene and
                         all(summary['render'][k] == film[k] for k in ('width','height')),
                         f'wrong native source or film at {i}')
-                check_camera(summary, camera, obs.macro)
+                check_camera(summary, camera, obs.macro, obs.composition_shots)
                 check_rgb(summary, film['integrator_3d'], camera, rendering, origin['resources'])
                 contexts.confirm_bindings(slots, summary)
                 confirm_scores(scores, summary)

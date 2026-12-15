@@ -137,7 +137,7 @@ def main():
     args = parser.parse_args()
     if args.macro_parent and not args.frames_pin:
         parser.error('--macro-parent requires --frames-pin')
-    if args.size is None and not args.macro_parent:
+    if args.size is None and not args.frames_pin:
         args.size = [320,180]
     args.context = contexts.select(args)
     require(args.frame>=0 and (args.size is None or min(args.size)>0),'invalid frame or dimensions')
