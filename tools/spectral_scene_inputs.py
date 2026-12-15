@@ -1,4 +1,5 @@
 """Opt-in projection of flat glass authoring and pinned, static scene observations."""
+from fractions import Fraction
 import hashlib
 import json
 import math
@@ -127,7 +128,42 @@ class Observations:
         for name, sha in self.report['files'].items():
             require(self.digest(self.path(name)) == sha, f'stale frame input {name}')
 
-    def frame(self, index):
+    def dependencies(self, path, scene, observation):
+        def sealed(asset, expected=None):
+            name = (path.parent/asset).resolve(strict=True).relative_to(self.root).as_posix()
+            actual = self.digest(self.path(name))
+            require(actual == self.report['files'][name] and (expected is None or actual == expected),
+                    f'stale pose asset {name}')
+
+        for obj in scene['objects']:
+            kind = obj.get('object_type')
+            if kind == 'mesh_asset_instance':
+                drawing = obj['extensions']['line_drawing']
+                sealed(drawing['runtime_mesh_path'])
+                if 'surface_field_source' in drawing:
+                    sealed(drawing['surface_field_source']['path'])
+            elif kind == 'curve_asset_instance':
+                ref = obj['geometry_ref']
+                sealed(ref['runtime_path'], ref['sha256'])
+                binding = observation['objects'][obj['object_id']]
+                require(binding['evaluated'] == ref['sha256'] and binding['geometry_id'] == ref['id'],
+                        f"wrong evaluated curve {obj['object_id']}")
+            else:
+                # Same non-rendering layout helpers as the native mesh and curve loaders.
+                require(kind in {'plane_primitive','point_set','curve_path','edge_set'},
+                        f"unsupported pinned primitive {obj.get('object_id')}")
+            sampling = obj.get('extensions', {}).get('ray_tracing', {}).get('surface_sampling', {})
+            for channel in sampling.get('channels', {}).values():
+                sealed(channel['path'], channel['sha256'])
+        extensions = scene.get('extensions', {})
+        for draw in extensions.get('shared_objects', {}).get('draws', {}).values():
+            sample = draw.get('sample', {})
+            if 'payload_path' in sample:
+                sealed(sample['payload_path'], sample['payload_sha256'])
+        author = extensions.get('ray_tracing', {}).get('authoring', {})
+        require('sequence' not in author and 'camera_rig' not in author, 'expected a static pinned pose')
+
+    def frame(self, index, rgb=False):
         row = self.report['frames'][index]
         observation = self.report['observations'][row['observation']]
         request = self.path(row['request'])
@@ -145,16 +181,60 @@ class Observations:
         canonical = json.dumps(camera, sort_keys=True, separators=(',', ':'), allow_nan=False)
         require(hashlib.sha256(canonical.encode()).hexdigest() == row['camera'],
                 f'wrong camera binding at {index}')
-        for obj in read_strict(path.read_text())['objects']:
-            require(obj.get('object_type') in {'mesh_asset_instance','plane_primitive'},
-                    f"unsupported pinned primitive {obj.get('object_id')}")
-            if obj.get('object_type') == 'mesh_asset_instance':
-                asset = obj['extensions']['line_drawing']['runtime_mesh_path']
-                name = (path.parent/asset).resolve().relative_to(self.root).as_posix()
-                require(self.digest(self.path(name)) == self.report['files'][name], f'stale mesh {name}')
-        return path, camera, dict(index=index, seconds=observation['seconds'], camera=row['camera'],
-                                  request=row['request_sha256'], runtime=observation['runtime'],
-                                  replaced_inspection=sorted(set(template['inspection'])-set(camera)))
+        self.dependencies(path, read_strict(path.read_text()), observation)
+        origin = dict(index=index, seconds=observation['seconds'], camera=row['camera'],
+                      request=row['request_sha256'], runtime=observation['runtime'],
+                      replaced_inspection=sorted(set(template['inspection'])-set(camera)))
+        if 'presentation' in self.report:
+            timeline = self.report['presentation']
+            shot = timeline['frames'][index]
+            rate = Fraction(*timeline['rate'])
+            require(rate > 0 and len(timeline['frames']) == len(self.report['frames'])
+                    and shot['frame'] == timeline['frames'][0]['frame'] + index
+                    and Fraction(*shot['pts_s']) == shot['frame']/rate
+                    and shot['simulation_s'] == observation['seconds'], f'wrong presentation at {index}')
+            origin.update(presentation=shot, rate=timeline['rate'], state=observation['state'],
+                          revisions={key: obj['revision'] for key,obj in observation['objects'].items()})
+        if rgb:
+            film = template['render']
+            require(template.get('schema_version') == 'ray_tracing_agent_render_request_v1'
+                    and set(template) <= {'schema_version','run_id','scene','render','output','inspection',
+                                          'resources','volume','progress'}
+                    and set(film) <= {'integrator_3d','width','height','normalized_t','temporal_frames',
+                                      'start_frame','frame_count','denoise_enabled'}
+                    and film['integrator_3d'] in PINNED_RGB, 'unsupported pinned RGB request')
+            require(film.get('normalized_t', 0) == 0 and film.get('temporal_frames', 1) == 1
+                    and film.get('denoise_enabled', False) is False, 'expected one sharp RGB pose')
+            require(set(origin['replaced_inspection']) <= {
+                'ambient_strength','background_brightness','environment_light_mode','environment_preset',
+                'light_intensity','light_radius','secondary_diffuse_samples_3d','transmission_samples_3d',
+                'top_fill_strength'}, 'unsupported pinned RGB inspection')
+            origin.update(replaced_inspection=[], source_integrator=film['integrator_3d'],
+                          resources=template.get('resources'))
+            return path, template['inspection'], origin
+        return path, camera, origin
+
+
+PINNED_RGB = {'direct_light', 'disney_v2'}
+
+
+def check_rgb(summary, mode, inspection, rendering, resources):
+    if resources is not None:
+        require(summary['resources']['has_budget'] and all(summary['resources'].get(k) == v
+                for k, v in resources.items()), 'unconfirmed RGB resource budget')
+    require(summary['route_native_3d'] and summary['prepared_frame'] and summary['evaluated_scene_bound']
+            and summary['integrator_3d'] == mode and summary['inspection']['preset'] == 'none'
+            and summary['rendered_frames'] is rendering and summary['frames_rendered'] == int(rendering),
+            f'unconfirmed pinned RGB route {mode}')
+    for key, value in inspection.items():
+        if not key.startswith('camera_'):
+            require(summary['inspection'].get('has_'+key+'_override')
+                    and summary['inspection'][key] == value, f'unconfirmed RGB control {key}')
+    film = summary['render']
+    require(summary['evaluated_scene_first_frame'] == summary['evaluated_scene_last_frame'] == 0
+            and film['start_frame'] == 0 and film['frame_count'] == 1
+            and film['temporal_frames'] == 1 and not film['denoise_enabled'] and film['normalized_t'] == 0,
+            'expected one sharp RGB pose')
 
 
 def check_camera(summary, camera):

@@ -5,7 +5,7 @@ from pathlib import Path
 import struct
 
 from render_scene_frames import digest, mesh_pins
-from spectral_scene_inputs import Observations, check_camera, read_strict, require
+from spectral_scene_inputs import PINNED_RGB, Observations, check_rgb, check_camera, read_strict, require
 
 
 def image_bytes(path, frame, size):
@@ -49,10 +49,12 @@ def validated_range(root, rate, pin=None):
     source = Path(inputs['scene'])
     mode = inputs['mode']
     studio = mode=='glass_studio'
-    group = 1 if studio or mode=='disney_v3_spectral' else count
+    rgb = inputs['frames_pin'] is not None and mode in PINNED_RGB
+    group = 1 if rgb or studio or mode=='disney_v3_spectral' else count
     observations = None
     if inputs['frames_pin'] is not None:
-        require(inputs['frames_pin']==inputs['input_sha256'] and group==1,'inconsistent pinned range')
+        require((rgb or studio or mode=='disney_v3_spectral') and
+                inputs['frames_pin']==inputs['input_sha256'] and group==1,'inconsistent pinned range')
         observations = Observations(source,inputs['frames_pin'],digest)
     else:
         require(digest(source)==inputs['input_sha256'] and mesh_pins(source)==inputs['mesh_sha256'],
@@ -67,8 +69,8 @@ def validated_range(root, rate, pin=None):
             native = 0 if observations else index
             if not rendering:
                 meta = take() if observations or inputs['derive_glass'] else {}
-                scene, camera, origin = observations.frame(index) if observations else (source,None,None)
-                if meta:
+                scene, camera, origin = observations.frame(index, rgb=rgb) if observations else (source,None,None)
+                if observations or inputs['derive_glass']:
                     require(meta['start']==index and meta.get('origin')==origin, f'wrong origin {index}')
                 author = read_strict(scene.read_text()).get('extensions',{}).get('ray_tracing',{}).get('authoring',{})
                 require('sequence' not in author and 'camera_rig' not in author,
@@ -83,12 +85,19 @@ def validated_range(root, rate, pin=None):
                 film = q['render']
                 require(film['start_frame']==native and film['frame_count']==group
                         and [film['width'],film['height']]==size, f'wrong request address or size {index}')
+                if rgb:
+                    require(q.get('resources') == origin['resources'] and not inputs['derive_glass']
+                            and q['schema_version'] == 'ray_tracing_agent_render_request_v1'
+                            and set(q) <= {'schema_version','run_id','scene','render','output','inspection','resources'}
+                            and film == dict(integrator_3d=mode, start_frame=0, frame_count=1, width=size[0],
+                                             height=size[1], normalized_t=0, temporal_frames=1, denoise_enabled=False),
+                            f'wrong RGB pose settings {index}')
                 controls = ({k:v for k,v in settings.items() if not (observations and k.startswith('camera_'))},
                             {k:v for k,v in film.items() if k!='start_frame'}, q.get('resources'))
                 require(common is None or common==controls, f'mixed range controls {index}')
                 common = controls
                 if observations:
-                    require(all(settings[k]==v for k,v in camera.items()), f'wrong requested camera {index}')
+                    require((not rgb or settings == camera) and all(settings[k]==v for k,v in camera.items()), f'wrong requested camera {index}')
                 groups[index] = dict(run_id=run, request_sha256=sha, scene=str(scene),
                                      inspection=settings, origin=origin, bindings=meta.get('bindings'))
             record = groups[index]
@@ -128,6 +137,11 @@ def validated_range(root, rate, pin=None):
                         require(record['inspection'][key]==budget[key],f'unconfirmed {key} at {index}')
             if observations:
                 check_camera(summary,record['inspection'])
+                if rgb:
+                    require(event['diagnostics'] == summary['diagnostics'],
+                            f'changed pinned RGB controls or diagnostics {index}')
+                    check_rgb(summary, mode, record['inspection'], rendering, record['origin']['resources'])
+                    record[op+'_diagnostics'] = summary['diagnostics']
             if not rendering:
                 record['first_camera'] = summary['evaluated_camera']
                 continue

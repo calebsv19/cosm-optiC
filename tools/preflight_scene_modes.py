@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from render_scene_frames import digest
-from spectral_scene_inputs import Observations, read_strict, require
+from spectral_scene_inputs import PINNED_RGB, Observations, read_strict, require
 
 
 def probe(args, mode, folder, projected):
@@ -58,6 +58,9 @@ def probe(args, mode, folder, projected):
             or proof['rendered_frames'] or proof['frames_rendered']):
         row.update(stage='receipt',reason='requested native route, camera or preflight status not confirmed')
         return row
+    if args.frames_pin and mode in PINNED_RGB:
+        row['pinned_rgb'] = dict(inspection='source', frame_count=1,
+                                 resources=proof['resources'], diagnostics=proof['diagnostics'])
     if projected and 'spectral_transport' not in proof:
         row.update(stage='receipt',reason='missing projected spectral transport')
         return row
@@ -164,6 +167,6 @@ def main():
 if __name__=='__main__':
     try:
         sys.exit(main())
-    except (ValueError,KeyError,OSError,TypeError,AttributeError) as exc:
+    except (ValueError,KeyError,OSError,TypeError,AttributeError,IndexError,ArithmeticError) as exc:
         print(f'comparison refused: {exc}',file=sys.stderr)
         sys.exit(2)

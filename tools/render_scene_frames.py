@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Preflight an authored scene or render an ordered range with the native local CLI."""
-from spectral_scene_inputs import Observations, check_camera, project, read_strict
+from spectral_scene_inputs import PINNED_RGB, Observations, check_rgb, check_camera, project, read_strict
 import argparse
 import hashlib
 import json
@@ -73,8 +73,11 @@ def main():
                                  studio_pixel_budget=(1, 8294400)).items():
         if key in studio_options and not low <= studio_options[key] <= high:
             parser.error(f'{key} must be in [{low}, {high}]')
-    if (args.profile or args.rgb_anchors or args.replace_native_lights or
-            (args.frames_pin and args.render and not studio)) and not args.derive_glass:
+    if args.frames_pin == '':
+        parser.error('supply the independent frame report digest')
+    if args.frames_pin and args.render and not (studio or args.mode in PINNED_RGB or args.derive_glass):
+        parser.error('pinned renders support direct_light, disney_v2, glass_studio or disney_v3_spectral with --derive-glass')
+    if (args.profile or args.rgb_anchors or args.replace_native_lights) and not args.derive_glass:
         parser.error('glass projection options require --derive-glass')
     if args.workers is not None and (args.mode != 'disney_v3_spectral' or not 1 <= args.workers <= 64):
         parser.error('--workers requires V3 and a value from 1 through 64')
@@ -98,9 +101,10 @@ def main():
         parser.error('--profile must contain an object')
     out.mkdir(parents=True)
     spectral = args.mode == 'disney_v3_spectral'
-    # Preserve the RGB renderer's persistent frame loop. Ordinary V3 admits one
-    # sharp sample per request, so preflight every absolute address separately.
-    count = 1 if spectral or studio else args.count
+    # Only an unpinned RGB scene owns a persistent frame loop. Each
+    # observation has a distinct source and a native frame-zero address.
+    rgb = observations is not None and args.mode in PINNED_RGB
+    count = 1 if observations or spectral or studio else args.count
     end = args.start + args.count
     source = args.frames_pin or digest(scene)
     batch = secrets.token_hex(8)
@@ -114,6 +118,7 @@ def main():
     (out/'inputs.json').write_text(json.dumps(report, indent=2))
     inputs_hash = digest(out/'inputs.json')
     admitted = {}
+    rgb_controls = None
     with (out/'events.jsonl').open('x') as events:
         for op in (['preflight', 'render'] if args.render else ['preflight']):
             if digest(cli) != report['cli_sha256']:
@@ -122,7 +127,7 @@ def main():
                 observations.verify()
             for start in range(args.start, end, count):
                 if observations:
-                    scene, inspection, origin = observations.frame(start)
+                    scene, inspection, origin = observations.frame(start, rgb=rgb)
                 elif digest(scene) != source:
                     raise SystemExit('scene changed after admission')
                 target = out/f'output_{start}'
@@ -148,8 +153,15 @@ def main():
                             print(json.dumps(dict(start=start, origin=origin, lighting='native',
                                                   preset='glass_studio')), file=events, flush=True)
                     if observations and not studio and not args.derive_glass:
-                        # Discovery can inspect raw native routes on the same pinned pose.
-                        # Rendering pinned sequences still requires an admitted optical route.
+                        if rgb:
+                            controls = ({k:v for k,v in inspection.items() if not k.startswith('camera_')},
+                                        origin['resources'])
+                            if rgb_controls is not None and controls != rgb_controls:
+                                raise SystemExit(f'mixed RGB inspection or resource controls at {start}')
+                            rgb_controls = controls
+                            if origin['resources'] is not None:
+                                payload['resources'] = origin['resources']
+                            payload['render'].update(normalized_t=0, temporal_frames=1, denoise_enabled=False)
                         print(json.dumps(dict(start=start, origin=origin, lighting='native')),
                               file=events, flush=True)
                     if args.workers is not None:
@@ -204,6 +216,12 @@ def main():
                                 raise SystemExit(f'native CLI did not confirm {key}')
                     if observations and not result.returncode:
                         check_camera(receipt, inspection)
+                        if rgb:
+                            check_rgb(receipt, args.mode, inspection, op == 'render', origin['resources'])
+                            film = receipt['render']
+                            if (receipt['run_id'] != f'r{batch}_{start}' or receipt['runtime_scene_path'] != str(scene)
+                                    or [film['width'], film['height']] != args.size):
+                                raise SystemExit(f'wrong native RGB receipt at {start}')
                 if result.returncode and not event.get('diagnostics'):
                     with log_path.open('rb') as log:
                         log.seek(max(0, log_path.stat().st_size-1024))
@@ -237,5 +255,5 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, KeyError, OSError, TypeError, AttributeError) as exc:
+    except (ValueError, KeyError, OSError, TypeError, AttributeError, IndexError, ArithmeticError) as exc:
         raise SystemExit(f'input refused: {exc}') from exc
