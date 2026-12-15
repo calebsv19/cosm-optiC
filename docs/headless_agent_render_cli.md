@@ -267,6 +267,69 @@ black at depth eight, after 20 secondary continuations per camera sample or
 below 0.002 peak throughput. Shadow work is separate. Expect darkening in
 complex internal reflections, aliasing and some direct shadow noise.
 
+### Author a studio environment
+
+From the checkout root on a configured build host, build just the headless
+target and render the supplied editable block and ellipsoid. This uses
+mesh geometry throughout. Each invocation needs new output directories.
+
+```sh
+work=$(mktemp -d)
+export RAY_TRACING_RUNTIME_MESH_ASSET_CACHE_ROOT="$work/cache"
+make -j4 BUILD_DIR="$work/build" ARCH_FLAGS=-O3 ray-tracing-render-headless
+cli="$work/build/tools/cli/ray_tracing_render_headless"
+d=tests/fixtures/studio_environment
+python3 -B tools/preflight_scene_modes.py "$d/scene.json" --inspection "$d/camera.json" \
+  --modes direct_light glass_studio --studio-environment "$d/cove.json" \
+  --cli "$cli" --out "$work/discovery"
+python3 -B tools/render_scene_frames.py "$d/scene.json" --inspection "$d/camera.json" \
+  --mode glass_studio --studio-environment "$d/cove.json" --studio-passes 4 \
+  --studio-exposure-ev 1.5 --size 320 180 --cli "$cli" --out "$work/preview" --render
+echo "$work/preview/output_0/frames/frame_0000.bmp"
+```
+
+Keep the image and its associated range directory for movie verification.
+The build and cache directories are disposable once local checks finish.
+Replace the scene and camera for another composition. For pinned input,
+replace the scene argument and `--inspection` pair with the observation
+directory and `--frames-pin "$PIN"`. The input owns its camera. Mode
+discovery sends the environment and optional `--studio-spheres` map only
+to `glass_studio`. Successful receipts include the profile and model
+explanation under `inspection.studio_environment` and
+`inspection.studio_environment_model`.
+
+Start with [Cove](../tests/fixtures/studio_environment/cove.json) for
+narrow cyan and amber strips or [Pearl](../tests/fixtures/studio_environment/pearl.json)
+for broad warm highlights. Omit the profile to retain the original
+environment and cards. In raw requests, set `inspection.studio_environment`
+to the profile object. Include every field, use unique keys and keep
+compact JSON under 4096 bytes.
+
+| Profile field | Meaning |
+| --- | --- |
+| `lower`, `upper` | Linear RGB triples, each component 0–8. Camera and glass misses see a gradient from −Z to +Z, interpolated by (1 + direction.z) / 2. |
+| `receiver` | Linear RGB multiplier 0–4 for opaque direct and ambient shading including views through glass. Use [1,1,1] for unchanged receivers. |
+| `reflection`, `transmission` | Card gains 0–8 by the **last** glass event on an escaping ray. Zero hides cards on that path. |
+| `cards` | Zero to eight distant cards. An empty array gives the gradient alone. |
+
+| Required card field | Meaning |
+| --- | --- |
+| `shape` | `rectangle` or `ellipse` |
+| `azimuth`, `elevation` | World degrees from +X toward +Y (±360) and above the XY plane (±90) |
+| `roll` | Degrees about the outward card direction (±360). At zero, card width follows increasing azimuth. |
+| `width`, `height` | Full angular spans on the card centerlines, 1–160 degrees each |
+| `feather` | Fraction of half-extent fading smoothly to zero at the boundary, 0.01–1 |
+| `color`, `intensity` | Linear RGB triple 0–1 times scalar radiance 0–64 |
+
+The cards add on glass escape only, before dielectric weighting and
+camera exposure. Overlap adds radiance and can clip highlights. The
+global `--studio-card-gain` also applies. Authored cards use their own
+intensity independent of native lamp power. Direct camera misses show
+the gradient alone. Cards cast no shadows, supply no indirect light and
+do not illuminate opaque objects. Native lights and visibility still
+determine receiver shading. Receiver grading and separate card gains are
+artistic approximations. A floor covering the frame hides the camera sky.
+
 ## Selecting a qualified renderer
 
 For opt-in, single-image physical exposure using an authored continuous timeline, see
