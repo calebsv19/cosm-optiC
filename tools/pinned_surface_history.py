@@ -105,8 +105,8 @@ def check_history(scene, obs, record, plan=None, edit=None):
     """Authenticate selected resources and preserve distinct events with identical pixels."""
     channels = obs.get('channels', [])
     selected = [c for c in channels if 'sampling' in c or 'active_graph' in c]
-    if any(c.get('profile')=='named_history/v1' for c in channels):
-        check(record is None and edit and len(selected)==len(channels)==1, 'unverified named history')
+    if any(c.get('profile') in ('named_history/v1','named_history/v2') for c in channels):
+        check(record is None and edit and len(selected)==len(channels), 'unverified named history')
     if record is None:
         check(not any(c.get('profile') in ('foundry_exposure/v1', 'scheduled_exposure') for c in channels),
               'missing exposure recording')

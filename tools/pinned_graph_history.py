@@ -1,4 +1,5 @@
-"""Verify a direct numeric named-history edit without running the producer's evaluator."""
+"""Verify direct numeric named-history edits without running the producer's evaluator."""
+from bisect import bisect_right
 from copy import deepcopy
 from fractions import Fraction
 import math
@@ -6,6 +7,8 @@ import math
 from pinned_surface_history import check, identity
 
 PROFILE = 'named_history/v1'
+MULTI = 'named_history/v2'
+PROFILES = (PROFILE,MULTI)
 
 
 def one(rows, field, value):
@@ -47,40 +50,85 @@ def assignment(scene, plan):
     return doc, control, node, field
 
 
+def tracks_by_draw(plan):
+    groups = {}
+    paths = set()
+    previous = None
+    tracks = plan['tracks'] if plan['profile']==MULTI else [plan]
+    check(isinstance(tracks,list) and tracks, 'empty named history tracks')
+    for track in tracks:
+        if plan['profile']==MULTI:
+            check(set(track)=={'target','graph','control','path','keys_ms'}, 'unsupported track fields')
+        target = track['target']
+        check(isinstance(target,list) and len(target)==3 and
+              all(isinstance(v,str) and v for v in [*target,track['graph'],track['control'],track['path']]),
+              'invalid named history address')
+        draw = target[2]
+        key = draw,track['control']
+        check(previous is None or key>previous, 'duplicate or unordered draw/control')
+        check((draw,track['path']) not in paths, 'duplicate control path')
+        paths.add((draw,track['path']))
+        groups.setdefault(draw,[]).append(track)
+        previous = key
+    return groups
+
+
+def selection(track, tick):
+    keys = track['keys_ms']
+    i = bisect_right(keys,tick,key=lambda pair:pair[0])-1
+    check(i>=0, 'missing initial graph key')
+    return dict(control=track['control'],path=track['path'],key_index=i,value=keys[i][1])
+
+
 def validate_plan(report, plan, source):
     files = report['files']
-    check(report['origin']['profile']==plan['profile']==PROFILE
+    check(report['origin']['profile']==plan['profile'] and plan['profile'] in PROFILES
           and plan['source']==report['source']==report['parent']==files['scenes/source.json']
           and report['revision']==report['recording']==files['graph_keys.json']==identity(plan)
           and not {'exposure.json','ages.json','plan.json'} & files.keys(), 'wrong named history origin')
-    _,control,_,_ = assignment(source,plan)
-    lo,hi = control['minimum'],control['maximum']
-    check(number(lo) and number(hi) and lo<hi and lo<=control['value']<=hi, 'invalid control bounds')
-    previous = -1
-    for t,v in plan['keys_ms']:
-        check(type(t) is int and t>previous and number(v) and lo<=v<=hi,'invalid graph key order or value')
-        previous = t
+    if plan['profile']==MULTI:
+        check(set(plan)=={'profile','source','tracks','observations_ms'}, 'unsupported graph plan fields')
+    groups = tracks_by_draw(plan)
     times = plan['observations_ms']
-    check(previous>=0 and times and len(times)==len(report['frames'])
-          and all(type(t) is int and t>=plan['keys_ms'][0][0] for t in times),
-          'invalid graph observation times')
+    check(isinstance(times,list) and times and len(times)==len(report['frames'])
+          and all(type(t) is int and t>=0 for t in times), 'invalid graph observation times')
+    earliest = min(times)
+    for tracks in groups.values():
+        for track in tracks:
+            _,control,_,_ = assignment(source,track)
+            lo,hi = control['minimum'],control['maximum']
+            check(number(lo) and number(hi) and lo<hi and lo<=control['value']<=hi, 'invalid control bounds')
+            keys = track['keys_ms']
+            check(isinstance(keys,list) and keys, 'missing graph keys')
+            previous = -1
+            for t,v in keys:
+                check(type(t) is int and t>previous and number(v) and lo<=v<=hi,'invalid graph key order or value')
+                previous = t
+            check(keys[0][0]<=earliest, 'missing initial graph key')
     names = {tick:f'frame_{i:04d}.json' for i,tick in enumerate(sorted(set(times)))}
     check(set(names.values())==report['observations'].keys(), 'wrong graph observation set')
-    responses = {}
+    responses, runtimes = {}, {}
     for i,(row,tick) in enumerate(zip(report['frames'],times)):
         check(row['index']==i and row['observation']==names[tick]
               and row['request']==f'request_{i:06d}.json', f'wrong graph address at {i}')
         obs = report['observations'][names[tick]]
-        check(len(obs['channels'])==1, 'expected one named history channel')
-        value = next(v for t,v in reversed(plan['keys_ms']) if t<=tick)
-        check(responses.setdefault(value, obs['runtime'])==obs['runtime'],
+        check(len(obs['channels'])==len(groups), 'wrong named history channel count')
+        vector = []
+        for (draw,tracks),channel in zip(groups.items(),obs['channels']):
+            values = tuple(selection(t,tick)['value'] for t in tracks)
+            vector.append(values)
+            if plan['profile']==MULTI:
+                response = (channel['sampling'],channel['active_graph'],obs['objects'][draw]['material'])
+                check(responses.setdefault((draw,values),response)==response,
+                      f'{draw}: changed field for held controls at {i}')
+        check(runtimes.setdefault(tuple(vector),obs['runtime'])==obs['runtime'],
               f'changed named history response at {i}')
 
 
 def graph_history(obs, read):
     report = obs.report
-    named = (report.get('origin') or {}).get('profile')==PROFILE
-    tagged = any(c.get('profile')==PROFILE for item in report['observations'].values()
+    named = (report.get('origin') or {}).get('profile') in PROFILES
+    tagged = any(c.get('profile') in PROFILES for item in report['observations'].values()
                  for c in item.get('channels',[]))
     if not (named or tagged or 'graph_keys.json' in report['files']):
         return None
@@ -125,24 +173,33 @@ def verify_edit(scene, observation, index, row, history, request):
     tick = plan['observations_ms'][index]
     check(request['scene']['runtime_scene_path']=='scenes/'+row['observation'],
           'wrong named history scene address')
-    keys = plan['keys_ms']
-    selected = max(j for j,(t,_) in enumerate(keys) if t<=tick)
-    value = keys[selected][1]
     seconds = Fraction(tick,1000)
-    check(observation['seconds']==[seconds.numerator,seconds.denominator]
-          and len(observation['channels'])==1, 'wrong named history time or channel count')
-    channel = observation['channels'][0]
-    expected = {k:plan[k] for k in ('profile','graph','target','control','path')}
-    expected.update(tick_ms=tick, key_index=selected, value=value)
-    check(identity({k:channel[k] for k in expected})==identity(expected), 'wrong named graph key or target')
-    draw = plan['target'][2]
+    check(identity(observation['seconds'])==identity([seconds.numerator,seconds.denominator]),
+          'wrong named history time')
     trial = deepcopy(source)
-    doc,control,node,field = assignment(trial,plan)
-    original = identity(doc['graph'])
-    baseline = control['value']
-    control['value'] = node[field] = value
-    check(original==channel['authored_graph'] and identity(doc['graph'])==channel['active_graph'],
-          f'{draw}: stale authored or active graph')
-    bind_sample(trial,scene,draw,baseline==value)
-    check(identity(trial)==identity(scene), f'{draw}: changed graph, support, peer or scene')
-    return dict(**channel,source=plan['source'],recording=identity(plan))
+    groups = tracks_by_draw(plan)
+    channels = observation['channels']
+    check(len(channels)==len(groups), 'wrong named history channel count')
+    for (draw,tracks),channel in zip(groups.items(),channels):
+        controls = [selection(track,tick) for track in tracks]
+        expected = dict(profile=plan['profile'],graph=tracks[0]['graph'],target=tracks[0]['target'],tick_ms=tick)
+        if plan['profile']==PROFILE:
+            expected.update(controls[0])
+        else:
+            expected['controls'] = controls
+            check(set(channel)==set(expected)|{'support','authored_graph','active_graph','sampling','resources'},
+                  'unsupported named history channel fields')
+        check(identity({k:channel[k] for k in expected})==identity(expected),
+              f'{draw}: wrong named graph key or target')
+        original = identity(layout(source)['namedGraphs'][expected['graph']]['graph'])
+        baseline = True
+        for track,chosen in zip(tracks,controls):
+            doc,control,node,field = assignment(trial,track)
+            baseline = baseline and control['value']==chosen['value']
+            control['value'] = node[field] = chosen['value']
+        check(original==channel['authored_graph'] and identity(doc['graph'])==channel['active_graph'],
+              f'{draw}: stale authored or active graph')
+        bind_sample(trial,scene,draw,baseline)
+    check(identity(trial)==identity(scene), 'changed graph, support, peer or scene')
+    selection_record = channels[0] if plan['profile']==PROFILE else dict(profile=MULTI, channels=channels)
+    return dict(**selection_record,source=plan['source'],recording=identity(plan))

@@ -295,7 +295,7 @@ class Observations:
         edit = verify_edit(scene, observation, index, row, self.graph_history, template) if self.graph_history else None
         history = check_history(scene, observation, record, plan, edit)
         if edit:
-            history['named_control'] = edit
+            history['named_control' if edit['profile']=='named_history/v1' else 'named_tracks'] = edit
         origin = dict(index=index, seconds=observation['seconds'], camera=row['camera'],
                       request=row['request_sha256'], runtime=observation['runtime'],
                       replaced_inspection=sorted(set(template['inspection'])-set(camera)))
