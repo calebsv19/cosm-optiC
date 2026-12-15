@@ -71,6 +71,7 @@ static bool studio_preview(RuntimeScene3D *scene,void *data,char *diag,size_t si
     }
     scene->studioGlassPreview=true;
     scene->studioEnvironment=request->studio_environment;
+    scene->studioShadowMode=request->studio_shadow_mode;
     scene->studioExposureEV=request->studio_exposure_ev;
     scene->studioCardGain=request->studio_card_gain;
     return true;

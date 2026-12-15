@@ -15,6 +15,8 @@ def probe(args, mode, folder, projected):
                args.scene, '--cli', args.cli, '--mode', mode, '--size', *map(str,args.size),
                '--start', str(args.frame), '--out', folder]
     if mode=='glass_studio':
+        if args.studio_shadow_mode:
+            command.extend(['--studio-shadow-mode',args.studio_shadow_mode])
         if args.studio_environment:
             command.extend(['--studio-environment',args.studio_environment])
         if args.studio_spheres:
@@ -60,7 +62,8 @@ def probe(args, mode, folder, projected):
         row.update(stage='receipt',reason='missing projected spectral transport')
         return row
     if studio:
-        for key,model in [('studio_environment','studio_environment_model'),('studio_spheres','studio_geometry')]:
+        for key,model in [('studio_shadow_mode','studio_shadow_model'),
+                          ('studio_environment','studio_environment_model'),('studio_spheres','studio_geometry')]:
             if key in inspection:
                 row[key]=inspection[key]
                 row['approximations'].append(inspection[model])
@@ -103,6 +106,8 @@ def main():
     parser.add_argument('--frame',type=int,default=0)
     parser.add_argument('--frames-pin')
     parser.add_argument('--inspection',type=Path,help='camera-only inspection JSON')
+    parser.add_argument('--studio-shadow-mode', choices=('stable_disk','stable_chord'),
+                        help='fixed sphere lamp samples, optional measured glass chords for straight shadows')
     parser.add_argument('--studio-environment',type=Path,help='gradient and card profile for glass_studio only')
     parser.add_argument('--studio-spheres',type=Path,help='analytic sphere map for glass_studio only')
     parser.add_argument('--modes',nargs='+',default=['direct_light','glass_studio','disney_v2','disney_v3_spectral'])
@@ -128,7 +133,7 @@ def main():
                 'provide only camera_position, camera_look_at and camera_zoom')
     inputs = [source,args.cli] + ([args.inspection] if args.inspection else [])
     studio_inputs = [f for f in (args.studio_environment,args.studio_spheres) if f]
-    require(not studio_inputs or 'glass_studio' in args.modes,'include glass_studio for studio inputs')
+    require(not (studio_inputs or args.studio_shadow_mode) or 'glass_studio' in args.modes,'include glass_studio for studio inputs')
     inputs.extend(studio_inputs)
     hashes = [digest(f) for f in inputs]
     out.mkdir(parents=True)

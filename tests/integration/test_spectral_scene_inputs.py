@@ -91,7 +91,9 @@ def check(root, cli):
     success=probe('native',['--modes','direct_light','glass_studio'],0)
     assert success[1]['budget']['max_interface_depth']==8 and success[1]['approximations']
     profile_path=REPO/'tests/fixtures/studio_environment/pearl.json'
-    styled=probe('styled',['--modes','direct_light','glass_studio','--studio-environment',profile_path],0)
+    styled=probe('styled',['--modes','direct_light','glass_studio','--studio-environment',profile_path,
+                           '--studio-shadow-mode','stable_chord'],0)
+    assert 'studio_shadow_mode' not in styled[0] and styled[1]['studio_shadow_mode']=='stable_chord'
     assert 'studio_environment' not in styled[0] and styled[1]['studio_environment']==json.loads(profile_path.read_text())
     assert any('gradient' in model for model in styled[1]['approximations'])
     probes=probe('compare',['--modes','invalid_mode','disney_v3_spectral','--derive-glass','--rgb-anchors'],1)

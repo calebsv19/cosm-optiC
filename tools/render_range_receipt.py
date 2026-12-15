@@ -114,6 +114,10 @@ def validated_range(root, rate, pin=None):
             if studio:
                 require(record['inspection'].get('studio_spheres')==summary['inspection'].get('studio_spheres'),
                         f'wrong studio geometry at {index}')
+                require(record['inspection'].get('studio_shadow_mode')==summary['inspection'].get('studio_shadow_mode')
+                        and ('studio_shadow_mode' not in record['inspection'] or
+                             summary['inspection'].get('studio_shadow_model')),
+                        f'wrong studio shadow mode at {index}')
                 require(record['inspection'].get('studio_environment')==summary['inspection'].get('studio_environment')
                         and ('studio_environment' not in record['inspection'] or
                              summary['inspection'].get('studio_environment_model')),

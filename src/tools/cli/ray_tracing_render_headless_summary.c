@@ -276,6 +276,14 @@ void ray_tracing_render_headless_write_summary(
             preflight->stats.denoiseRawPixelCount > 0 ? "true" : "false");
     fprintf(file, "  },\n");
     fprintf(file, "  \"inspection\": {\n");
+    if (request->studio_shadow_mode) {
+        bool chord=request->studio_shadow_mode==STUDIO_SHADOW_STABLE_CHORD;
+        fprintf(file,"    \"studio_shadow_mode\": \"%s\", \"studio_shadow_model\": \""
+                     "Fixed projected disk quadrature for sphere lamps only, %d samples per pass, "
+                     "other light samplers unchanged. Straight visibility with %s, no refracted focusing\",\n",
+                     chord?"stable_chord":"stable_disk",request->temporal_frames>1?4:8,
+                     chord?"measured solid chords for all lights":"legacy one metre absorption floor");
+    }
     if (request->studio_environment.enabled)
         fprintf(file,"    \"studio_environment\": %s,\n"
                      "    \"studio_environment_model\": \"World gradient on camera and glass misses, "

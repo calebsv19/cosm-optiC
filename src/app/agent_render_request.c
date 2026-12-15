@@ -526,6 +526,23 @@ bool ray_tracing_agent_render_request_load_file(const char *request_path,
         if (RayTracingJsonGetString(inspection, "preset", &value)) {
             request.inspection_preset = agent_render_request_parse_inspection_preset(value);
         }
+        json_object *shadow=NULL;
+        if (json_object_object_get_ex(inspection,"studio_shadow_mode",&shadow)) {
+            if (request.inspection_preset==RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO &&
+                json_object_is_type(shadow,json_type_string)) {
+                const char *mode=json_object_get_string(shadow);
+                if (strlen(mode)==(size_t)json_object_get_string_len(shadow)) {
+                    if (!strcmp(mode,"stable_disk")) request.studio_shadow_mode=STUDIO_SHADOW_STABLE_DISK;
+                    if (!strcmp(mode,"stable_chord")) request.studio_shadow_mode=STUDIO_SHADOW_STABLE_CHORD;
+                }
+            }
+            if (!request.studio_shadow_mode) {
+                agent_render_request_set_diagf(out_diagnostics,out_diagnostics_size,
+                    "studio_shadow_mode requires glass_studio and stable_disk or stable_chord");
+                json_object_put(root);
+                return false;
+            }
+        }
         json_object *environment=NULL;
         if (json_object_object_get_ex(inspection,"studio_environment",&environment) &&
             !studio_environment(environment,&request,out_diagnostics,out_diagnostics_size)) {

@@ -3,6 +3,7 @@ import argparse
 import copy
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -65,7 +66,19 @@ def check(root, cli):
                 assert len(j['object_audit'])==39
                 assert all(obj['primary_hit_pixels'] for obj in j['object_audit'][-2:])
             for key,value in (settings or {}).items():
-                if key=='studio_environment':
+                if key=='camera_look_at':
+                    assert j['inspection'][key]==value
+                elif key=='studio_shadow_mode':
+                    assert j['inspection'][key]==value and j['inspection']['studio_shadow_model']
+                    ledger=j['render_trace_cost_ledger']
+                    if ledger['enabled']:
+                        policy=ledger['direct_light_visibility_policy']
+                        samples=4 if (render or {}).get('temporal_frames',1)>1 else 8
+                        assert policy['evaluated_samples']==samples*policy['source_evaluations']>0,policy
+                        assert ledger['ray_class_counts']['direct_light_visibility']<=24*policy['evaluated_samples']
+                elif key=='render_trace_cost_ledger_enabled':
+                    assert j['render_trace_cost_ledger']['enabled']==value
+                elif key=='studio_environment':
                     assert j['inspection'][key]==value and j['inspection']['studio_environment_model']
                 elif key=='studio_spheres':
                     assert j['inspection'][key]==value
@@ -145,6 +158,44 @@ def check(root, cli):
             REPO/'tests/fixtures/procedural_solid_graphs/source_cube.runtime.json')
     run('block_mesh',change=block)
     run('block_proxy',valid=False,settings=sphere,change=block)
+    stable=dict(studio_shadow_mode='stable_disk',render_trace_cost_ledger_enabled=True)
+    chord=dict(stable,studio_shadow_mode='stable_chord')
+    run('bad_shadow',valid=False,settings=dict(studio_shadow_mode='unknown'))
+    run('wrong_shadow',valid=False,preset=False,settings=stable)
+    for count in range(1,5):
+        run(f'disk{count}',settings=stable,render=dict(temporal_frames=count))
+    assert run('chord',settings=chord)!=run('disk_again',settings=stable)
+    assert run('chord_replay',settings=chord)==run('chord_plain',settings=dict(studio_shadow_mode='stable_chord'))
+
+    # The central floor patch sees a point lamp through a slab. Doubling
+    # thickness and absorption length together must preserve the image there.
+    def slab(case,setting,thickness,length,second=None):
+        def place(doc,rows):
+            block(doc,rows)
+            doc['objects'].pop()
+            rows.pop()
+            rows[1].update(glass_absorption_distance=length)
+            doc['objects'][1]['transform'].update(position=v(0,.5,.5),scale=v(.5,thickness/1.1,.35))
+            if second:
+                extra=copy.deepcopy(doc['objects'][1])
+                extra.update(object_id='far')
+                extra['transform'].update(position=v(0,.76,.76))
+                doc['objects'].append(extra)
+                rows.append(dict(rows[1] if second=='glass' else rows[0],object_id='far'))
+            doc['lights'][0].update(kind='point',radius=0,position=v(0,1,1))
+        bmp=run(case,settings=dict(studio_shadow_mode=setting,camera_look_at=v(0,0,0)),change=place)
+        offset=struct.unpack_from('<I',bmp,10)[0]
+        step=struct.unpack_from('<H',bmp,28)[0]//8
+        return [bmp[offset+(y*96+x)*step+k] for y in range(30,34) for x in range(46,50) for k in range(3)]
+    a=slab('short','stable_chord',.1,.3)
+    b=slab('long','stable_chord',.2,.6)
+    c=slab('strong','stable_chord',.2,.3)
+    assert max(abs(x-y) for x,y in zip(a,b))<=1 and sum(a)>sum(c)+50,(a,b,c)
+    two=slab('split','stable_chord',.1,.3,'glass')
+    blocked=slab('blocked','stable_chord',.1,.3,'opaque')
+    assert max(abs(x-y) for x,y in zip(c,two))<=1 and sum(two)>sum(blocked)+50,(c,two,blocked)
+    assert slab('floor_short','stable_disk',.1,.3)==slab('floor_long','stable_disk',.2,.3)
+    print('PASS bounded fixed disk, independent replay and matched Beer ratios through sub-metre glass')
     def close_pair(doc,rows,x=.14):
         for obj in doc['objects'][1:]:
             obj['transform'].update(scale=v(.18,.18,.18),rotation=v(0,0,.04))

@@ -5,6 +5,12 @@
 
 #define RUNTIME_STUDIO_CARD_LIMIT 8
 
+typedef enum {
+    STUDIO_SHADOW_DEFAULT,
+    STUDIO_SHADOW_STABLE_DISK,
+    STUDIO_SHADOW_STABLE_CHORD
+} RuntimeStudioShadowMode;
+
 typedef struct {
     Vec3 axis, horizontal, vertical, radiance;
     double feather;

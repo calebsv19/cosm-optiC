@@ -791,6 +791,39 @@ static void runtime_direct_light_3d_record_result_outcome(
     }
 }
 
+/* Preview-only equal-area radial strata. Each pass pairs antipodes at
+ * two radii. Rotate the pair axes across passes, independent of world
+ * position, triangle, light motion, worker order and frame seed. */
+static int studio_disk_samples(const RuntimeNative3DSamplingContext *sampling,
+                               const RuntimeLight3D *light,Vec3 n,Vec3 points[8]) {
+    int passes=sampling?sampling->temporalSubpassCount:1;
+    int pass=sampling?sampling->temporalSubpassIndex:0;
+    if (passes<1 || passes>4 || pass<0 || pass>=passes) { passes=1; pass=0; }
+    /* Continuous rotation taking +Z to the source direction except at -Z. */
+    Vec3 u=vec3(1,0,0);
+    if (n.z>-1+1e-10) {
+        double a=n.x/(1+n.z);
+        u=vec3(1-n.x*a,-n.y*a,-n.x);
+    }
+    Vec3 v=vec3_normalize(vec3_cross(n,u));
+    u=vec3_cross(v,n);
+    int batches=passes==1?2:1;
+    for (int j=0;j<batches;++j) {
+        int count=passes*batches, k=pass+j;
+        for (int pair=0;pair<2;++pair) {
+            int stratum=pair?2*count-1-k:k;
+            /* Golden angle in radians. Pair inner and outer strata so
+             * each camera pass integrates the disk's second radial moment. */
+            double angle=2.39996322972865332*stratum;
+            Vec3 axis=vec3_add(vec3_scale(u,cos(angle)),vec3_scale(v,sin(angle)));
+            Vec3 r=vec3_scale(axis,light->radius*sqrt((stratum+.5)/(2*count)));
+            points[4*j+2*pair]=vec3_add(light->position,r);
+            points[4*j+2*pair+1]=vec3_sub(light->position,r);
+        }
+    }
+    return 4*batches;
+}
+
 void runtime_direct_light_3d_accumulate_source(
     const RuntimeScene3D* scene,
     const HitInfo3D* hit,
@@ -881,12 +914,19 @@ void runtime_direct_light_3d_accumulate_source(
             light_sample_count,
             light_sample_decision_count,
             receiver_is_transparent);
+    Vec3 disk_points[8];
+    bool stable=scene->studioGlassPreview && scene->studioShadowMode &&
+                source->kind==RUNTIME_LIGHT_SOURCE_3D_KIND_SPHERE && light_sample_count>1;
+    if (stable) {
+        light_sample_count=studio_disk_samples(sampling,&light,to_light,disk_points);
+        light_sample_decision_count=clear_visible_decision_count=light_sample_count;
+    }
     if (ndotl > 0.0 && light_sample_count > 0) {
         for (int i = 0; i < light_sample_count; ++i) {
             RuntimeVisibility3DTransmittance transmittance = {0};
             int target_scene_object_index = -1;
             int target_triangle_index = -1;
-            Vec3 sample_position = runtime_direct_light_3d_sample_light_source_position(source,
+            Vec3 sample_position = stable ? disk_points[i] : runtime_direct_light_3d_sample_light_source_position(source,
                                                                                        &light,
                                                                                        to_light,
                                                                                        hit,

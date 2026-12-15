@@ -42,6 +42,8 @@ def main():
     parser.add_argument('--inspection', type=Path, help='JSON inspection object, passed unchanged')
     parser.add_argument('--render', action='store_true', help='render only after successful preflight')
     parser.add_argument('--studio-passes', type=int, choices=(1,2,3,4))
+    parser.add_argument('--studio-shadow-mode', choices=('stable_disk','stable_chord'),
+                        help='fixed sphere lamp samples, optional measured glass chords for straight shadows')
     parser.add_argument('--studio-environment', type=Path, help='glass_studio gradient, receiver and distant card JSON')
     parser.add_argument('--studio-spheres', type=Path, help='JSON map of exact object IDs to local preview radii')
     parser.add_argument('--studio-exposure-ev', type=float, help='whole image exposure in stops (-6 to 6)')
@@ -59,6 +61,8 @@ def main():
     studio = args.mode == 'glass_studio'
     studio_options = {k: value for k, value in vars(args).items()
                       if k in ('studio_exposure_ev', 'studio_card_gain', 'studio_pixel_budget') and value is not None}
+    if args.studio_shadow_mode:
+        studio_options['studio_shadow_mode'] = args.studio_shadow_mode
     if args.studio_environment:
         studio_options['studio_environment'] = read_strict(args.studio_environment.read_text())
     if args.studio_spheres:
@@ -184,6 +188,10 @@ def main():
                         if not budget:
                             raise SystemExit('native CLI did not confirm glass_studio; refusing plain Direct Light')
                         requested = json.loads(request.read_text())['inspection']
+                        if ('studio_shadow_mode' in requested and
+                                (not receipt['inspection'].get('studio_shadow_model') or
+                                 receipt['inspection'].get('studio_shadow_mode') != requested['studio_shadow_mode'])):
+                            raise SystemExit('native CLI did not confirm the studio shadow mode')
                         if ('studio_environment' in requested and
                                 (not receipt['inspection'].get('studio_environment_model') or
                                  receipt['inspection'].get('studio_environment') != requested['studio_environment'])):

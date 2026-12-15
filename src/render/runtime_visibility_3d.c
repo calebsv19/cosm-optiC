@@ -241,6 +241,8 @@ static RuntimeVisibility3DTransmittance runtime_visibility_3d_trace_transmittanc
     if (!scene) {
         return runtime_visibility_3d_zero_transmittance();
     }
+    const bool measure=scene->studioGlassPreview && scene->studioShadowMode==STUDIO_SHADOW_STABLE_CHORD;
+    if (measure) length_epsilon=1e-7;
     if (!(ray_length > length_epsilon)) return transmittance;
     if (runtime_visibility_3d_can_use_opaque_fast_path(scene)) {
         return runtime_visibility_3d_trace_opaque_fast_path(scene,
@@ -266,7 +268,7 @@ static RuntimeVisibility3DTransmittance runtime_visibility_3d_trace_transmittanc
     current_ray = RuntimeRay3D_MakeOffset(ray_origin,
                                           ray_normal,
                                           ray_dir,
-                                          kRuntimeVisibility3DEpsilon);
+                                          length_epsilon);
     while (skip_count < kRuntimeVisibility3DMaxTransparentSurfaceSkips &&
            remaining_distance > length_epsilon) {
         HitInfo3D blocker_hit = {0};
@@ -327,6 +329,45 @@ static RuntimeVisibility3DTransmittance runtime_visibility_3d_trace_transmittanc
             return runtime_visibility_3d_zero_transmittance();
         }
 
+        if (measure) {
+            /* Studio admission requires separated closed solids and no volumes.
+             * Trace the next boundary on this same line, then return to the
+             * outer loop immediately after the exit. Never skip an intervening
+             * object or count the air between disjoint chords as glass. */
+            if (!payload.hasGlassTransportOverride || payload.thinWalled ||
+                !blocker_hit.hasBoundaryOrientation ||
+                skip_count+(blocker_hit.boundaryEntering?2:1)>=kRuntimeVisibility3DMaxTransparentSurfaceSkips)
+                return runtime_visibility_3d_zero_transmittance();
+            /* A receiver flush with the shell can start inside after the
+             * origin offset. The first exit closes that partial segment. */
+            HitInfo3D exit_hit=blocker_hit;
+            double entry_t=0;
+            if (blocker_hit.boundaryEntering) {
+                entry_t=blocker_hit.t;
+                RuntimeRenderTraceCostLedger3D_RecordRayAtDepth(
+                    RUNTIME_RENDER_TRACE_COST_RAY_DIRECT_LIGHT_VISIBILITY,skip_count+1);
+                if (!RuntimeRay3D_TraceSceneFirstHit(scene,&current_ray,blocker_hit.t+length_epsilon,
+                                                    remaining_distance,&exit_hit))
+                    return runtime_visibility_3d_zero_transmittance();
+                RuntimeRenderTraceCostLedger3D_RecordHitMaterialFamily(&exit_hit);
+                if (exit_hit.primitiveIndex!=blocker_hit.primitiveIndex ||
+                    exit_hit.sceneObjectIndex!=blocker_hit.sceneObjectIndex ||
+                    !exit_hit.hasBoundaryOrientation || exit_hit.boundaryEntering ||
+                    !(exit_hit.t>blocker_hit.t))
+                    return runtime_visibility_3d_zero_transmittance();
+                ++skip_count;
+            } else if (skip_count!=0) {
+                return runtime_visibility_3d_zero_transmittance();
+            }
+            RuntimeVisibility3D_ApplyTransparentPayloadAbsorption(&payload,exit_hit.t-entry_t,&transmittance);
+            if (!(transmittance.luma>kRuntimeVisibility3DMinimumTransmittance))
+                return runtime_visibility_3d_zero_transmittance();
+            remaining_distance-=exit_hit.t;
+            current_ray=RuntimeRay3D_MakeOffset(exit_hit.position,ray_dir,ray_dir,length_epsilon);
+            remaining_distance-=length_epsilon;
+            ++skip_count;
+            continue;
+        }
         transparent_object_index = blocker_hit.sceneObjectIndex;
         current_surface = blocker_hit;
         for (;;) {
@@ -387,6 +428,8 @@ static RuntimeVisibility3DTransmittance runtime_visibility_3d_trace_transmittanc
          * shell, so continue tracing from there to find the next blocker. */
     }
 
+    if (measure && skip_count>=kRuntimeVisibility3DMaxTransparentSurfaceSkips)
+        return runtime_visibility_3d_zero_transmittance();
     return transmittance;
 }
 
