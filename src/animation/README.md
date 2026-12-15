@@ -313,7 +313,8 @@ Registry membership declares a property's generic contract, not that every
 renderer consumes it. Scene admission checks live target identity and current
 consumer availability. Enabled camera channels use the camera adapter. Enabled
 light progress/intensity require the matching spatial carrier and an enabled
-progress track. Other enabled property families fail with a consumer diagnostic;
+progress track. Object XYZ position and optional mesh Euler channels use
+the object adapter below. Other enabled property families fail with a consumer diagnostic;
 disabled future tracks remain retained. The current spatial adapter supplies one
 animated light. It matches target ID as well as property ID, and ignores disabled
 progress tracks when locating that binding.
@@ -360,6 +361,35 @@ are separate from native source-workflow proof. Package refresh does not establi
 human acceptance of the installed GUI. Current private work status records exact
 checkpoints and unresolved acceptance items; release/Registry/canonical adoption
 remain separate from this development slice.
+
+## Mesh Euler angle channels
+
+The local property registry exposes three independent signed degree scalars
+`object/transform/euler_x`, `object/transform/euler_y` and
+`object/transform/euler_z`. They are ordinary authored scalar values and
+leave `TIMELINE_VALUE_ROTATION_RESERVED` unsupported. Each channel accepts
+step and linear interpolation with no automatic angle reduction. A change
+invalidates the rigid transform and changes the timeline fingerprint.
+
+All three enabled Euler axes require the three enabled position axes on
+the same `object/<id>` mesh asset instance. Document validation rejects
+incomplete groups, competing progress and position vector channels.
+Scene admission still rejects legacy transform owners. The scalar evaluator
+converts degrees to radians using the static mesh conversion. Mesh construction
+scales local vertices, subtracts the scaled pivot, rotates about X, Y and Z
+in order, restores the pivot and translates. The timeline never changes
+scale or pivot. The path follower retains its existing orientation evaluator.
+
+The mesh preview adapter and render snapshot share
+`RuntimeObjectTimelineRotation`. Existing authored track persistence handles
+the scalar keys. Use the [headless bake and verification commands](../../docs/headless_agent_render_cli.md#bake-translating-and-rotating-meshes)
+for creation. No new editor creation, grouped toggle or MCP controls are
+provided. The stage-one physical shutter track allowlist remains unchanged.
+The entity contract test exercises discovery, simulation ownership,
+save/reopen, key evaluation, revision changes and invalid channel sets.
+`tests/integration/test_rotation_bake.py` checks an independent rigid oracle,
+equivalent orientations, re-editing, relocation and optional previous-reader
+and exact-scale controls.
 
 ## D1: retained object position authoring
 

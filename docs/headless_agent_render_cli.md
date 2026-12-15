@@ -1401,14 +1401,16 @@ no guarantee of physical contact accuracy. Scene lights and material rows
 are preserved. The receipt lists displaced request inspection settings in
 `source_inspection_not_applied`. Choose preview lighting separately.
 
-Supported inputs have a placement origin with one metre-scale world-pose
+The default accepts a placement origin with one metre-scale world-pose
 channel per bound mesh, fixed scale and rotation, stable assets, draw order,
 stock material slots 0–5, lights and a flat scene. Changing meshes, material
-edits, animated rotations, varying zoom within one shot, procedural or
+edits, varying zoom within one shot, procedural or
 simulation attachments and unbound custom presets require another path.
 Use pinned rendering for deforming observations. Dense keys must fit the
 native limits of 128 samples per track, 64 tracks and 16 cameras. This
-importer uses three tracks per bound object and per shot.
+importer uses three position tracks per bound object and three camera
+tracks per shot. See [rotating meshes](#bake-translating-and-rotating-meshes)
+for opt-in rotation tracks.
 
 To compare a movie against the sealed motion, render the complete range
 using [studio motion preview](#studio-lighting-on-an-authored-timeline)
@@ -1429,6 +1431,45 @@ the trusted preview receipt without re-rendering. It does not certify a
 new simulation or compare arbitrary lighting setups. Editing a key or
 reformatting the scene invalidates the original bake identity. Keep a
 pristine copy for comparison and plan a new preview for the edited scene.
+
+### Bake translating and rotating meshes
+
+For changing orientation, use the opt-in `--euler-xyz` flag with a current
+headless build. For example, given a sealed range with a presentation clock
+and a measured 55° field of view, run
+
+```sh
+python3 -B tools/bake_scene_frames.py bake "$SOURCE" --frames-pin "$PIN" \
+  --euler-xyz --fov-y 55 --out rotating > rotating-proof.json
+```
+
+Use the same `verify` and `--preview` commands as above with the new output
+and pin. The receipt selects the rotation policy during verification.
+Translation-only bakes keep their existing scene and receipt bytes.
+Keep `scene.json`, `bake.json` and `assets/` together. A reader without the
+new property descriptors cannot load these animated scenes. Check native
+preflight before sending the project to another renderer. The immediately
+preceding headless build refused the file with a generic camera rig error.
+
+For every changing mesh the bake writes three additional authored degree
+tracks named `object/transform/euler_x`, `object/transform/euler_y` and
+`object/transform/euler_z`. The angles are absolute. The renderer applies X,
+then Y, then Z around the mesh pivot. Author all three angles together with
+all three position channels. Keep the group free of motion-path or simulation
+owners. Use step or linear interpolation. Signed turns are preserved, so 350°
+to 370° passes through 360°, while 350° to 10° passes through 180°. Object
+keys step at shot boundaries. The bake never guesses additional revolutions
+or an intermediate quaternion trajectory.
+
+The importer also accepts a sealed single-body principal-frame recording
+with a matching binding, unit scale, mesh origin, tick-aligned signed
+`orientation_wxyz` and center-of-mass samples. It checks that the projected
+mesh transform maps the source center and principal basis to the recorded
+pose. Only the projected mesh-origin transform is keyed. Raw body samples
+remain in `source.origin.states`, indexed by each frame's `sample_index`.
+There is no second pivot or center correction. Changes to scale, geometry
+or material still fail admission. A key edit makes the original receipt
+stale and requires a new preview for the edited derivative.
 
 ## Local animation motion preview
 
