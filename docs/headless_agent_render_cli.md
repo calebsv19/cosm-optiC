@@ -45,6 +45,45 @@ all requested checks pass. If a later step fails, keep `native.log`, the
 `range/` directory and any completed receipts for diagnosis. Choose a new
 output for a retry.
 
+### Reuse exact Disney V2 holds
+
+Add `--reuse-exact` to an eligible pinned RGB delivery. Without `--render`
+the command preflights every address and reports the number of distinct
+native requests. The ordinary path continues to trace every frame.
+
+```sh
+python3 -B tools/deliver_scene_frames.py "$BAKE/receipt.json" --cli "$CLI" \
+  --reuse-exact --out hold-check
+python3 -B tools/deliver_scene_frames.py "$BAKE/receipt.json" --cli "$CLI" \
+  --reuse-exact --out hold-delivery --render --mp4
+```
+
+This option covers indexed, directly bound mesh histories with ordinary
+material rows, static lights and sealed support. It requires source Disney
+V2, explicit `max_workers=1`, ambient environment, `tlas_blas`, center
+sampling and one sharp native frame at zero. Other routes, including
+glass derivatives, should omit the flag. Check `launches` for actual
+preflights, distinct requests, renders and independent BMP copies.
+
+Each address still receives a native preflight and an individual request.
+The reader compares the native request bytes after normalizing only the
+run ID and output root. The scene path, camera, inspection, resources,
+build and render defaults must agree. It also checks the runtime digest,
+source state, sealed mesh and material dependencies and native readbacks.
+Presentation addresses can differ. Changes in the simulation time or
+material history cause a fresh render even if the pixels happen to match.
+Reuse is confined to the current run. Each copy takes the full BMP space.
+
+This opt-in path writes `optic_render_range_v3`. A reused address records
+a `reuse` event in place of a native render event, followed by the ordinary
+frame row. In the movie receipt, `source.requests["i"].reuse` identifies
+the earlier directly rendered index and its render-summary and image
+digests. The address retains its own preflight, first camera, origin and
+PTS. It has no render summary, render diagnostics or last camera of its
+own. Use the referenced direct request for that evidence. The range
+verifier rejects chains, forward references, altered digests and aliased
+images. Keep the independently recorded range pin and original paths.
+
 ### Deliver a glass derivative
 
 Use the same input and output conventions. The examples assume 24 fps
