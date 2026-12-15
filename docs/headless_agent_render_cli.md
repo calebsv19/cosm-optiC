@@ -74,6 +74,47 @@ evaluated position, orientation and zoom, and records displaced RGB inspection
 fields. Size, resources and spectral settings come from the new invocation.
 Use a separate output directory. Keep sealed inputs unchanged throughout.
 
+### Fast RGB glass inspection
+
+Use the local headless CLI for a sharp Direct Light preview with deterministic
+reflection and transmission branches. Choose one pass for blocking and four
+for smoother contours. The helper defaults to one pass and preflights the
+full range before rendering. Each request covers a single frame.
+
+```sh
+python3 tools/render_scene_frames.py scene.json --inspection camera.json \
+  --mode glass_studio --cli path/to/ray_tracing_render_headless \
+  --out new-preview --render
+python3 tools/render_scene_frames.py path/to/observations --frames-pin "$PIN" \
+  --mode glass_studio --studio-passes 4 --size 320 180 --start 6 --count 3 \
+  --cli path/to/ray_tracing_render_headless --out new-impact --render
+```
+
+An optional camera.json contains the inspection object without a preset.
+Pinned observations supply their own camera. Scene lighting applies in place
+of source request overrides, which are listed in events.jsonl. For raw JSON
+set `inspection.preset` to `glass_studio`, `render.integrator_3d` to
+`direct_light` and `render.temporal_frames` to 1–4. Confirm the
+`inspection.glass_studio` budget in the summary. The helper refuses to
+continue without that receipt.
+
+Use at most 32 primitives and 2,073,600 pixels. Transparent objects require
+closed triangle meshes, an explicit solid glass transport override, full
+transmission, zero roughness and IOR above one. Start outside their bounding
+boxes. Each pair needs more than one micrometer of proven separation along a
+world axis or the line between bounds centers. Tangencies and some disjoint
+meshes fail this conservative test. Opaque receivers use Direct Light.
+Exclude curves, volumes, emissive geometry, compound ingestion, adaptive
+sampling, denoising, sampling windows, checkpoints and lobe sample overrides.
+
+Glass uses native dielectric events and RGB absorption along each segment.
+Fixed bright cards appear on rays escaping through glass. They help reveal
+edges and do not light opaque surfaces. This preview omits indirect light
+and photon caustics. Transmission runs first. Truncated branches contribute
+black at depth eight, after 20 secondary continuations per camera sample or
+below 0.002 peak throughput. Shadow work is separate. Expect darkening in
+complex internal reflections, aliasing and some direct shadow noise.
+
 ## Selecting a qualified renderer
 
 For opt-in, single-image physical exposure using an authored continuous timeline, see
