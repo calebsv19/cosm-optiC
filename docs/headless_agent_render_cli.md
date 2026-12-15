@@ -76,6 +76,65 @@ of view. For a single mesh primitive the object audit projects the midpoint
 of the evaluated world bounds. A center inside the film can still be occluded.
 Inspect primary hit counts and the rendered pixels as well.
 
+### Deliver a still range to Capture
+
+Use this local workflow for successful `render_scene_frames.py --render`
+output with a completion record. It preserves the ordered BMPs in place.
+For an authored simulation clock and per-frame motion receipts, follow
+[sequence playback](sequence_playback.md) and use `sequence_video.py`.
+The still-range tool refuses authored sequence clocks, camera rigs and
+native motion sidecars. It never fabricates motion receipts.
+
+First check the actual encoder. Select an unused range directory and
+a new external MP4 path whose parent already exists.
+
+```sh
+python3 tools/sequence_video.py --preflight --encoder libx264
+python3 tools/render_scene_frames.py scene.json --mode direct_light \
+  --cli path/to/ray_tracing_render_headless --size 320 180 \
+  --start 2 --count 4 --out new-range --render
+python3 tools/render_range_video.py --range new-range --rate 24000/1001 \
+  --output preview.mp4
+```
+
+For a pinned sequence, obtain `PIN` independently from the producer. Keep
+the final `range_sha256` printed by the renderer as `RANGE_PIN` for the
+optional independent completion check. This example requires 24 poses.
+
+```sh
+python3 tools/render_scene_frames.py observations --frames-pin "$PIN" \
+  --mode glass_studio --studio-passes 4 --studio-exposure-ev 1.5 \
+  --studio-card-gain 1.35 --size 320 180 --start 0 --count 24 \
+  --cli path/to/ray_tracing_render_headless --out new-glass --render
+python3 tools/render_range_video.py --range new-glass --range-pin "$RANGE_PIN" \
+  --rate 24 --output glass.mp4
+python3 tools/render_range_video.py --range new-glass --range-pin "$RANGE_PIN" \
+  --rate 24 --output glass.mp4 --verify
+```
+
+Import the silent MP4 into Capture. Keep its adjacent `.mp4.json` receipt,
+the original range and the sources at their recorded paths for replay.
+Playback starts at zero. Picture i appears at i divided by the specified
+rate, independently of simulation seconds. Every address is used once.
+Identical pixels at distinct addresses preserve intentional holds. No
+interpolation occurs. The default encoder is libx264. To choose MPEG-4
+Part 2 use `--encoder mpeg4` for both encoding and verification. Both
+profiles use lossy yuv420p with even dimensions. The tool verifies codec,
+dimensions, every presentation timestamp, total duration and full decode.
+
+The final `range.json` binds the run ID, `inputs.json` and `events.jsonl`.
+Preflight alone, partial runs and older unsealed outputs are ineligible.
+Rerender those ranges to obtain original completion evidence. The checker
+verifies native requests, summaries, scene bytes, pinned dependencies or
+ordinary explicit runtime mesh paths, and ordered BMP hashes. Other external
+dependencies of editable scenes must remain stable. A separately recorded
+range pin protects against rewriting the completion record. The movie receipt
+stores each frame's relative path and request index. For pinned observations
+each request includes its camera and source hashes and rational solver time.
+For a persistent multi-frame RGB request the CLI reports the first and last
+evaluated cameras only. Intermediate camera poses and solver times are not
+inferred.
+
 ### Project native glass and pinned observations
 
 Use a V3 request overlay to leave the editable scene untouched.

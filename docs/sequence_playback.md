@@ -2,6 +2,11 @@
 
 Stage 2 connects `ray_sequence_clock_v1` to the authenticated immutable rigid-result consumer, the existing one-camera evaluated-scene service and native headless rendering. This is a source feature requiring a new build; an existing released or installed app does not gain it through a scene file alone.
 
+For independent stills from `render_scene_frames.py`, see
+[delivering a still range to Capture](headless_agent_render_cli.md#deliver-a-still-range-to-capture).
+That route keeps the separate playback and observation clocks and requires
+its own completion evidence.
+
 ## Saved contract and clocks
 
 Store the following object at `extensions.ray_tracing.authoring.sequence`. The example is the qualified diagnostic fixture; its revision belongs to that result, not an arbitrary replacement scene.
