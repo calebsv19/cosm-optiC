@@ -109,7 +109,10 @@ pixel mask. Edge pixels are sampled every pass. Elsewhere a six-pixel sparse
 lattice changes phase between checkpoints. The first checkpoint and every
 fourth checkpoint after it are full-frame refreshes. A passing check requests
 full-frame validation immediately; a passing full-frame check keeps the next
-checkpoint full as well. All included samples are
+checkpoint full as well. Coverage counters and validation use the actual
+mask. An adaptive batch counts as full only when all eight maps refresh
+every pixel. This can happen when the pilot marks the entire frame as edges.
+Such runs can now converge earlier at the same thresholds. All included samples are
 actual native camera rays; there is no interpolation of sparse corrections.
 
 Signed linear RGB is accumulated separately for the two groups. At each
