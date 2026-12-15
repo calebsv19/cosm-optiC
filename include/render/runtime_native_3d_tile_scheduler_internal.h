@@ -14,6 +14,7 @@ typedef struct RuntimeNative3DTileSchedulerJob {
     IntegratorTile tile;
     IntegratorTile parentTile;
     RuntimeNative3DRenderStats subpassStats;
+    struct StudioTileTrace *studioTrace;
     int subpassIndex;
     int activePixelCount;
     int activeTileCount;

@@ -21,6 +21,14 @@
 #include "render/runtime_scene_accel_3d.h"
 #include "render/runtime_volume_3d.h"
 
+/* Studio visibility rays use the ordinary runtime traversal APIs. Bind
+ * their worker-local counters while the tile is in flight and reduce on
+ * the coordinator after completion, never on the tracing hot path. */
+struct StudioTileTrace {
+    RuntimeRay3DTraceContext route;
+    RuntimeSceneAcceleration3DTraceStats counters;
+};
+
 static void runtime_native_3d_tile_scheduler_reset(RuntimeNative3DTileScheduler* scheduler) {
     if (!scheduler) return;
     memset(scheduler, 0, sizeof(*scheduler));
@@ -30,6 +38,7 @@ static void runtime_native_3d_tile_scheduler_free(RuntimeNative3DTileScheduler* 
     if (!scheduler) return;
     if (scheduler->jobs) {
         for (size_t i = 0; i < scheduler->jobCount; ++i) {
+            free(scheduler->jobs[i].studioTrace);
             RuntimeNative3DRenderUnit_ReturnReusable(&scheduler->jobs[i].renderUnit);
         }
     }
@@ -149,6 +158,10 @@ static bool runtime_native_3d_tile_scheduler_emit_job(RuntimeNative3DTileSchedul
         return false;
     }
 
+    if (frame->scene.studioGlassPreview) {
+        job->studioTrace=calloc(1,sizeof(*job->studioTrace));
+        if (!job->studioTrace) return false;
+    }
     scheduler->parentMetrics[parent_metric_index].childTileCount += 1;
     return true;
 }
@@ -276,9 +289,17 @@ static void* runtime_native_3d_tile_scheduler_run_job(void* task_ctx) {
 
     if (!job) return NULL;
     memset(&job->subpassStats, 0, sizeof(job->subpassStats));
+    if (job->studioTrace) {
+        RuntimeRay3D_BindWorkerContext(&job->studioTrace->route);
+        RuntimeSceneAcceleration3D_BindThreadStats(&job->studioTrace->counters);
+    }
     job->ok = RuntimeNative3DRenderUnit_RenderSubpass(&job->renderUnit,
                                                       job->subpassIndex,
                                                       &job->subpassStats);
+    if (job->studioTrace) {
+        RuntimeSceneAcceleration3D_BindThreadStats(NULL);
+        RuntimeRay3D_BindWorkerContext(NULL);
+    }
     elapsed_ticks = (uint64_t)SDL_GetPerformanceCounter() - start_ticks;
     job->totalRunTicks += elapsed_ticks;
     if (elapsed_ticks > job->maxSubpassTicks) {
@@ -378,6 +399,10 @@ static bool runtime_native_3d_tile_scheduler_wait_for_subpass(
         RuntimeNative3DTileSchedulerJob* job = (RuntimeNative3DTileSchedulerJob*)completion;
         if (!job || !job->ok) {
             return false;
+        }
+        if (job->studioTrace) {
+            RuntimeRay3D_MergeWorkerContext(&job->studioTrace->route);
+            RuntimeSceneAcceleration3D_MergeThreadStats(&job->studioTrace->counters);
         }
         /* A later cancel or progress failure must retain this completed prefix. */
         scheduler->completedTileJobCount += 1;
@@ -507,6 +532,10 @@ static bool runtime_native_3d_tile_scheduler_dispatch_subpass(
                 restored_completed += 1u;
             }
             continue;
+        }
+        if (job->studioTrace) {
+            RuntimeRay3D_InitWorkerContext(&job->studioTrace->route);
+            memset(&job->studioTrace->counters,0,sizeof(job->studioTrace->counters));
         }
         job->subpassIndex = subpass_index;
         job->ok = false;

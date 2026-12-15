@@ -43,11 +43,11 @@ static atomic_bool final_cancel;
 static int cancel_at_commit;
 static bool progress(const RuntimeNative3DTileSchedulerProgress *p,void *user){(void)p;(void)user;return !fail_progress;}
 static bool commit(const RuntimeNative3DCheckpointTile *tiles,size_t count,int completed,int active,size_t done,size_t total,int frames,void *user){(void)tiles;(void)count;(void)completed;(void)active;(void)done;(void)total;(void)frames;(void)user;if(cancel_at_commit && completed==frames)atomic_store(&final_cancel,true);return !fail_commit;}
-int main(void){
+static void run_faults(bool studio){
  for(int mode=0;mode<17;mode++){
   RuntimeNative3DPreparedFrame frame={0};RuntimeNative3DRenderStats stats={0};uint8_t pixels[32*32*4];
   allocation_index=submit_index=0;pressure_mode=mode==16;pressure_pops=0;fail_allocation=mode>=1&&mode<=7?mode:0;fail_queue=mode==8;fail_pool=mode==9;fail_submit=(mode==10 || mode==15)?2:0;cancel_at_commit=mode==14;atomic_store(&final_cancel,false);fail_completion=mode==11;fail_progress=mode==12;fail_commit=mode==13;
-  RuntimeScene3D_Init(&frame.scene);RuntimeNative3DTileOccupancy_Init(&frame.tileOccupancy);
+  RuntimeScene3D_Init(&frame.scene);frame.scene.studioGlassPreview=studio;RuntimeNative3DTileOccupancy_Init(&frame.tileOccupancy);
   frame.scene.hasCamera=true;frame.scene.camera.position=vec3(0,-4,1.5);frame.scene.camera.zoom=1;frame.scene.camera.nearPlane=.1;
   assert(RuntimeCameraProjector3D_Build(&frame.scene.camera,32,32,&frame.projector));frame.width=frame.height=32;frame.valid=true;frame.tileOccupancyConservativeAllTiles=true;
   animSettings.tileSize=16;animSettings.renderScale3D=1;animSettings.disneyDenoiseEnabled=false;RuntimeNative3DTileSchedulerResetAdaptivePlan();
@@ -58,5 +58,9 @@ int main(void){
   if(mode>=12)assert(stats.temporalCompletedTileJobCount>0);if(mode==14)assert(stats.temporalTileSchedulerFinalResolveBlockedByCancelCount==1);
   RuntimeNative3DPreparedFrame_Free(&frame);
  }
+}
+int main(void){
+ run_faults(false);
+ run_faults(true);
  puts("PASS actual tile allocations, queue/pool/submit/completion and publication refusal");return 0;
 }

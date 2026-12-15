@@ -32,7 +32,7 @@ def check(root, cli):
     rows=[dict(object_id='base',material_id=0,object_color=0x888888,alpha=1),
           dict(glass,object_id='amber',object_color=0xffaa44),dict(glass,object_id='blue',object_color=0x2299ff)]
     scene['extensions']=dict(ray_tracing=dict(authoring=dict(object_materials=rows)))
-    def run(case,*,preset=True,valid=True,render=None,change=None,settings=None,preflight=False):
+    def run(case,*,preset=True,valid=True,render=None,change=None,settings=None,preflight=False,workers=None):
         doc=copy.deepcopy(scene)
         if change: change(doc,doc['extensions']['ray_tracing']['authoring']['object_materials'])
         (root/'scene.json').write_text(json.dumps(doc))
@@ -40,6 +40,7 @@ def check(root, cli):
                render=dict(width=96,height=64,integrator_3d='direct_light'),run_id=case,
                inspection=dict(camera_position=v(0,-1.35,.81),camera_look_at=v(0,0,.2),camera_zoom=1.5),
                output=dict(root=case,overwrite=False))
+        if workers:q['resources']=dict(max_workers=workers)
         if preset:q['inspection']['preset']='glass_studio'
         q['inspection'].update(settings or {})
         q['render'].update(render or {})
@@ -88,7 +89,11 @@ def check(root, cli):
                 else:
                     assert j['inspection']['glass_studio'][key]==value
             assert 0<j['render_stats']['secondary_rays']<=96*64*20
-        return (root/case/'frames/frame_0000.bmp').read_bytes()
+        pixels=(root/case/'frames/frame_0000.bmp').read_bytes()
+        if workers:
+            assert j['render_stats']['temporal_tile_scheduler_actual_workers']<=workers
+            return pixels,j['scene_acceleration_trace_summary'],j['render_trace_cost_ledger']['ray_class_counts']
+        return pixels
     image=run('first')
     assert run('second')==image and run('unchanged',preset=False)!=image
     assert run('tint',change=lambda d,r:r[1].update(object_color=0xffffff))!=image
@@ -160,6 +165,13 @@ def check(root, cli):
     run('block_proxy',valid=False,settings=sphere,change=block)
     stable=dict(studio_shadow_mode='stable_disk',render_trace_cost_ledger_enabled=True)
     chord=dict(stable,studio_shadow_mode='stable_chord')
+    def tiled(workers):
+        return run(f'workers{workers}',change=uniform,settings=dict(chord,**sphere),
+                   render=dict(temporal_frames=4),workers=workers)
+    one=tiled(1)
+    four=tiled(4)
+    assert one==four,(one[1:],four[1:])
+    print('PASS temporal tile reduction, route work and image parity across worker limits')
     run('bad_shadow',valid=False,settings=dict(studio_shadow_mode='unknown'))
     run('wrong_shadow',valid=False,preset=False,settings=stable)
     for count in range(1,5):
