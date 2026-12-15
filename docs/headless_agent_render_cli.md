@@ -210,6 +210,55 @@ Ordinary single-scene launches keep normal native lookup. The ordered
   Verification checks current files and the context on every native event.
   Earlier v1 receipts remain verifiable with their original evidence only.
 
+### Replay original RGB requests for a producer
+
+For movie delivery, use `render_scene_frames.py`. It issues a fresh run ID
+and relative output directory for each observation. When a producer joins
+native evidence by its **original** run ID, use `replay_scene_frames.py`.
+It copies only the sealed input files and frames.json to a new directory,
+preserves the request bytes and uses each request's original size, integrator,
+inspection, resources and output addresses. It never writes back to the source.
+
+For example, from the renderer checkout, select a Disney V2 view with a
+visible surface at (192,108). Set `CLI`, `SOURCE` and `PIN` to the executable,
+observation directory and independent frames.json SHA-256. Choose fresh
+output paths. To use checkout defaults, start without a forced program root.
+
+```sh
+unset RAY_TRACING_PROGRAM_ROOT
+python3 -B tools/preflight_scene_modes.py "$SOURCE" --frames-pin "$PIN" \
+  --cli "$CLI" --modes disney_v2 --size 384 216 --frame 11 --out discovery
+CONTEXT=$(python3 -c 'import json; print(json.load(open("discovery/modes.json"))["render_context"]["digest"])')
+python3 -B tools/replay_scene_frames.py "$SOURCE" --frames-pin "$PIN" \
+  --context-pin "$CONTEXT" --cli "$CLI" --indices 11 12 16 \
+  --probe-pixel 192 108 --out original
+python3 -B tools/render_scene_frames.py "$SOURCE" --frames-pin "$PIN" \
+  --context-pin "$CONTEXT" --cli "$CLI" --mode disney_v2 --size 384 216 \
+  --start 11 --count 2 --render --out comparison
+cmp original/output_000011/frames/frame_0000.bmp comparison/output_11/frames/frame_0000.bmp
+```
+
+Pass the same explicit defaults and material options to each command when
+selecting a custom context. For a fixed macro derivative, include
+`--macro-parent DIRECTORY PIN` on all three commands. A wrong settings digest
+fails before replay. Use only the original numbered single-frame RGB requests
+with local `output_NNNNNN`, summary and progress paths. A replay is a separate
+producer check. Only the ordered range creates the seal for movie delivery.
+
+Repeat `--probe-pixel X Y` for up to 64 distinct positions in top-left pixel
+coordinates. All selected frames must resolve a Disney V2 shade at each
+requested pixel. Split the replay into separate directories if the point of
+interest moves. A background or light emitter can leave no surface shade.
+Omit probes to replay a direct-light request. Never enable probe-only rendering.
+
+For index 11, read `native11.json` and the `PIXEL_PROBE` shade lines in
+`native11.log`. Compare the placement ID, mesh-local triangle and barycentric
+coordinates against the expected target. Keep the printed SHA-256 of
+`replay.json` independently. That file binds the CLI, context, request origins,
+preflight and render summaries, filtered logs and BMP hashes. Use the
+producer's join validator for its own placement and observation receipts.
+Compare BMP and shade hashes across runs. Summary timings and paths can vary.
+
 ### Bind additional material presets
 
 The six fixed filenames under `materials/` are `default.json` (0),
@@ -354,6 +403,23 @@ sealed range. Native object motion baking does not carry graph or image
 changes. The timeline registry includes a material roughness descriptor,
 but the current runtime has no enabled material track consumer or keyed
 resource selector.
+
+#### Animate the camera over material history
+
+For a sealed material shot range, use the ordinary pinned RGB commands
+with the producer's resolution and request count. Use the presentation rate
+for movie delivery unless deliberately retiming. The camera can move during
+a held observation and stay fixed across several material changes. A cut can
+revisit an earlier observation. Per-shot camera sample time, observation
+time and presentation time remain independent.
+
+The reader checks the shot addresses, camera sample clock, repeated camera
+bindings and observation times against the sealed report. The request
+origin includes the original and rebaked history pins plus camera source
+metadata. These hashes are producer declarations under the report seal.
+To independently check them, retain the producer's camera sample file and
+source history, verify their pins and rerun its projection checks. The
+renderer evaluates the supplied inspection requests without resampling.
 
 #### Reframe a sealed target and deliver lossless RGB
 
