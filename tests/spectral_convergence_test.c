@@ -71,6 +71,12 @@ bool RuntimeSpectralFilm_Sample(
       double v = scenario == 1 && serial > 9 ? .02 : .01;
       if ((scenario == 2 || scenario == 6) && serial > 1 && x >= 32 && x < 48 && y >= 32 && y < 48)
         v = ((serial - 2) % 8) / 4 ? .02 : .005;
+      /* A bright pilot marks every pixel. Fail the first checkpoint
+       * deliberately, so the second batch uses the adaptive schedule. */
+      if (scenario == 7) {
+        if (serial == 1) v = 1;
+        else if (serial <= 9) v = serial <= 5 ? .005 : .02;
+      }
       if (scenario == 3 && serial > 1)
         v = .01 * (1 + camera_sampling->temporalSubpassIndex % 4);
       sample[4 * i] = sample[4 * i + 1] = sample[4 * i + 2] = (float)v;
@@ -140,6 +146,10 @@ int main(void) {
   assert(r.sampling.visible_error < r.sampling.local_error);
   r = run(1, true, 1);
   assert(r.sampling.converged && r.sampling.min_pixel_samples == 16);
+  r = run(7, false, 1);
+  assert(r.sampling.edge_pixels == 64 * 64 && r.sampling.min_pixel_maps == 16);
+  assert(r.sampling.full_passes == 16 && r.sampling.full_checkpoints == 2);
+  assert(r.sampling.pass_limit && !r.sampling.converged && r.sampling.local_error > 1);
   double map_error = run(2, true, 1).sampling.local_error;
   for (unsigned bundle=4;bundle<=8;bundle*=2) {
     run(3, true, bundle);

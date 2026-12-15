@@ -266,19 +266,22 @@ bool RuntimeSpectralConvergence_Render(
   pilot_mask(&film, frame->width, frame->height, &st);
   RuntimeSpectralFrame_Free(map);
   map = NULL;
+  bool full_batch = true;
   for (int pass = 0;; ++pass) {
     if (canceled(cancel))
       goto done;
     int batch = pass / 8;
-    bool full = profile->sampling.full_camera || batch % 4 == 0 ||
-                st.consecutive > 0 || st.validation_pending;
+    bool scheduled_full = profile->sampling.full_camera || batch % 4 == 0 ||
+                          st.consecutive > 0 || st.validation_pending;
+    bool full = true;
     /* A shared mask gives equal sample counts in both four-quadrant groups.
      * Periodic full batches also refresh low-signal and newly visible areas. */
     for (int y = 0; y < frame->height; ++y)
       for (int x = 0; x < frame->width; ++x) {
         size_t i = (size_t)y * frame->width + x;
-        film.mask[i] = full || film.edge[i] ||
+        film.mask[i] = scheduled_full || film.edge[i] ||
                        (x % 6 == batch % 6 && y % 6 == (batch / 6) % 6);
+        if (!film.mask[i]) full = false;
       }
     current.map.seed =
         profile->map.seed + UINT32_C(0x9e3779b9) * (unsigned)(pass + 1);
@@ -340,14 +343,18 @@ bool RuntimeSpectralConvergence_Render(
         st.camera_samples += st.camera_samples_per_map;
       }
     ++st.passes;
+    /* A dense pilot can cover every pixel even on an adaptive pass.
+     * Only count a full checkpoint if every map refreshed every pixel. */
+    full_batch = full_batch && full;
     if (full)
       ++st.full_passes;
     RuntimeSpectralFrame_Free(map);
     map = NULL;
     if (st.passes % 8 == 0) {
       resolve(&film, pixels);
-      measure(&film, frame->width, frame->height, full, &profile->sampling,
+      measure(&film, frame->width, frame->height, full_batch, &profile->sampling,
               &st);
+      full_batch = true;
       st.pass_limit = !st.converged && profile->sampling.max_passes &&
                       st.passes >= profile->sampling.max_passes;
       out->sampling = st;

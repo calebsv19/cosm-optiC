@@ -381,7 +381,41 @@ static void refusals(void) {
   puts(
       "unsupported boundaries, allocation budget and node-index bounds refuse");
 }
+/* Exercise one cache across individual key changes. Compare every
+ * interval with a fresh scalar traversal, including a partial fill. */
+static void camera_cache_identity(void) {
+  RuntimeSpectralVolume *a = volume(0), *b = volume(0);
+  RuntimeSpectralCameraCache *cache = RuntimeSpectralCameraCache_Create();
+  assert(cache);
+  Ray3D ray = RuntimeRay3D_Make(vec3(-.1,.48,.49),vec3(1,0,0));
+  SpectralFieldRay cached, scalar;
+  double x,y,z,w,m;
+  assert(spectral_camera_begin(cache,&cached,a,ray,2,true));
+  assert(spectral_camera_next(cache,&cached,&x,&y,&m));
+  for (int step=0; step<8; ++step) {
+    if (step==2) ray.origin.y=nextafter(ray.origin.y,1);
+    if (step==3) ray.direction.y=1e-12;
+    double limit=step<4 ? 2 : .83;
+    bool cells=step<5;
+    RuntimeSpectralVolume *v=step<6 ? a : b;
+    assert(spectral_camera_begin(cache,&cached,v,ray,limit,cells));
+    assert(spectral_field_begin(&scalar,v,ray,limit,cells));
+    while (spectral_field_next(&scalar,&x,&y)) {
+      assert(spectral_camera_next(cache,&cached,&z,&w,&m));
+      assert(x==z && y==w && m==spectral_field_mass(&scalar,x,y));
+    }
+    assert(!spectral_camera_next(cache,&cached,&z,&w,&m));
+  }
+  RuntimeSpectralMapStats stats={0};
+  RuntimeSpectralCameraCache_Free(cache,&stats);
+  assert(stats.camera_cache_hits==2 && stats.camera_cache_misses==7);
+  RuntimeSpectralVolume_Free(a);
+  RuntimeSpectralVolume_Free(b);
+  puts("PASS exact camera segment identity, partial fill and per-key invalidation");
+}
+
 static void camera_segment_cache(void) {
+  camera_cache_identity();
   RuntimeScene3D scene = {0};
   for (int mode = 0; mode <= 2; mode++)
     for (int vf = 0; vf <= 1; vf++) {
