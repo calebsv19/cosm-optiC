@@ -65,7 +65,13 @@ def check(root, cli):
                 assert len(j['object_audit'])==39
                 assert all(obj['primary_hit_pixels'] for obj in j['object_audit'][-2:])
             for key,value in (settings or {}).items():
-                assert j['inspection']['glass_studio'][key]==value
+                if key=='studio_spheres':
+                    assert j['inspection'][key]==value
+                    stats=j['scene_acceleration_trace_summary']
+                    assert stats['studio_sphere_tests']>=stats['studio_sphere_hits']>0
+                    assert (stats['blas_calls']>0)==(len(value)==1)
+                else:
+                    assert j['inspection']['glass_studio'][key]==value
             assert 0<j['render_stats']['secondary_rays']<=96*64*20
         return (root/case/'frames/frame_0000.bmp').read_bytes()
     image=run('first')
@@ -85,6 +91,47 @@ def check(root, cli):
                             dict(studio_pixel_budget=2.5),dict(studio_card_gain='1')]):
         run('invalid'+str(i),valid=False,settings=bad)
     run('wrong_mode',valid=False,preset=False,settings=dict(studio_exposure_ev=1))
+    sphere=dict(studio_spheres={'amber':1})
+    def uniform(doc,rows):
+        doc['objects'][1]['transform'].update(scale=v(.18,.18,.18))
+    def rotated(doc,rows):
+        uniform(doc,rows)
+        doc['objects'][1]['transform'].update(rotation=v(.3,.5,.7))
+    proxy=run('sphere',change=uniform,settings=sphere)
+    assert proxy==run('turned',change=rotated,settings=sphere)
+    assert proxy!=run('facets',change=rotated)
+    run('anisotropic',valid=False,settings=sphere)
+    run('other_preset',preset=False,valid=False,settings=sphere,change=uniform)
+    for i,bad in enumerate([{},None,{'missing':1},{'base':1},{'amber':0},{'amber':.98},{'amber':'1'}]):
+        run('bad_proxy'+str(i),valid=False,settings=dict(studio_spheres=bad),change=uniform)
+    def opaque(doc,rows):
+        uniform(doc,rows)
+        rows[1]=dict(rows[0],object_id='amber')
+    run('opaque_proxy',valid=False,settings=sphere,change=opaque)
+    def coarse(doc,rows):
+        uniform(doc,rows)
+        obj=doc['objects'][1]
+        obj['geometry_ref']['id']='asset_sphere_8x4'
+        obj['extensions']['line_drawing']['runtime_mesh_path']=str(mesh).replace('64x32','8x4')
+    run('coarse_mesh',change=coarse,preflight=True)
+    run('coarse_proxy',valid=False,settings=sphere,change=coarse)
+    def block(doc,rows):
+        uniform(doc,rows)
+        obj=doc['objects'][1]
+        obj['geometry_ref']['id']='psg10_source_cube'
+        obj['extensions']['line_drawing']['runtime_mesh_path']=str(
+            REPO/'tests/fixtures/procedural_solid_graphs/source_cube.runtime.json')
+    run('block_mesh',change=block)
+    run('block_proxy',valid=False,settings=sphere,change=block)
+    def close_pair(doc,rows,x=.14):
+        for obj in doc['objects'][1:]:
+            obj['transform'].update(scale=v(.18,.18,.18),rotation=v(0,0,.04))
+        doc['objects'][2]['transform']['position']['x']=x
+    both=dict(studio_spheres={'amber':1,'blue':1})
+    run('facet_gap',change=close_pair,preflight=True)
+    run('proxy_touch',change=close_pair,settings=both,valid=False)
+    run('proxy_gap',change=lambda d,r:close_pair(d,r,.140002),settings=both)
+    print('PASS explicit analytic glass, rotation, partial selection, cube, coarse shell, gap and tangent')
     hd=dict(width=2560,height=1440)
     run('cost',valid=False,render=hd)
     budget=dict(studio_pixel_budget=3686400)

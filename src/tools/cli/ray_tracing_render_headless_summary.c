@@ -276,6 +276,10 @@ void ray_tracing_render_headless_write_summary(
             preflight->stats.denoiseRawPixelCount > 0 ? "true" : "false");
     fprintf(file, "  },\n");
     fprintf(file, "  \"inspection\": {\n");
+    if (request->studio_spheres_json[0])
+        fprintf(file,"    \"studio_spheres\": %s,\n"
+                     "    \"studio_geometry\": \"analytic glass spheres about mesh pivots, no face attributes\",\n",
+                     request->studio_spheres_json);
     if (request->inspection_preset==RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO)
         fprintf(file,"    \"glass_studio\": {\"approximation\":\"sharp RGB direct receivers, environment reflection cards, no indirect or caustics\","
                      "\"max_interface_depth\":8,\"max_secondary_rays_per_sample\":20,\"throughput_cutoff\":0.002,"
@@ -1224,6 +1228,12 @@ void ray_tracing_render_headless_write_summary(
     fprintf(file, "  \"scene_acceleration_trace_summary\": {\n");
     fprintf(file, "    \"trace_calls\": %llu,\n",
             (unsigned long long)preflight->scene_acceleration_trace_stats.traceCalls);
+    if (request->inspection_preset==RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO) {
+        const RuntimeSceneAcceleration3DTraceStats *s=&preflight->scene_acceleration_trace_stats;
+        fprintf(file,"    \"studio_sphere_tests\": %llu, \"studio_sphere_hits\": %llu, \"blas_calls\": %llu,\n",
+                (unsigned long long)s->studioSphereTests,(unsigned long long)s->studioSphereHits,
+                (unsigned long long)s->blasTraceCalls);
+    }
     fprintf(file, "    \"trace_unready\": %llu,\n",
             (unsigned long long)preflight->scene_acceleration_trace_stats.traceUnready);
     fprintf(file, "    \"trace_unsupported\": %llu,\n",

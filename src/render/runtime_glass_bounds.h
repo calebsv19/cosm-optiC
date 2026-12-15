@@ -1,6 +1,7 @@
 #ifndef RUNTIME_GLASS_BOUNDS_H
 #define RUNTIME_GLASS_BOUNDS_H
 #include "render/runtime_scene_accel_3d_internal.h"
+#include "runtime_studio_sphere.h"
 
 #include <float.h>
 #include <math.h>
@@ -38,6 +39,17 @@ static bool separated_meshes(const RuntimeScene3D *scene,int a,int b,Vec3 direct
             }
         }
         if (upper==-DBL_MAX || lower==DBL_MAX) return false;
+        /* A faceted gap alone cannot certify an analytic boundary. Extend
+         * the supporting interval to the actual sphere on each side. */
+        double ra=studio_sphere_radius(scene,a),rb=studio_sphere_radius(scene,b);
+        if (ra>0) {
+            pa=vec3_add(studio_sphere_center(&scene->primitives[a]),vec3_scale(axis,ra));
+            upper=vec3_dot(pa,axis);
+        }
+        if (rb>0) {
+            pb=vec3_sub(studio_sphere_center(&scene->primitives[b]),vec3_scale(axis,rb));
+            lower=vec3_dot(pb,axis);
+        }
         if (lower-upper>radius+1e-6+256*DBL_EPSILON*fmax(1,scale)) return true;
         Vec3 support=vec3_sub(pb,pa);
         if (!step) {closest=support;continue;}

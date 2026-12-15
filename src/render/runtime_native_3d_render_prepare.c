@@ -1,6 +1,7 @@
 #include "render/runtime_spectral_film.h"
 #include "render/runtime_spectral_transport.h"
 #include "runtime_studio_preview.h"
+#include "import/runtime_mesh_asset_loader.h"
 #include "app/agent_render_request_internal.h"
 #include "app/evaluated_scene_service.h"
 #include "render/runtime_volume_3d_integrate.h"
@@ -1298,6 +1299,27 @@ static bool runtime_native_3d_prepare_frame_internal(
         runtime_native_3d_prepare_frame_set_diag("Moved/scaled atmosphere supports regular volume rendering and bootstrap/lens-transport caches; photon-volume caches require identity placement. Disable photon-volume caustics or restore volume placement.");
         RuntimeScene3D_Free(&frame.scene);return false;
     }
+    if (frame.scene.studioGlassPreview) {
+        char reason[512]={0};
+        if (!RuntimeStudioPreview_Admit(&frame.scene,reason,sizeof(reason))) {
+            runtime_native_3d_prepare_frame_set_diagf("glass_studio: %s",reason);
+            RuntimeScene3D_Free(&frame.scene);
+            return false;
+        }
+        for (int i=0;i<frame.scene.primitiveCount;++i) {
+            const RuntimePrimitive3D *p=&frame.scene.primitives[i];
+            if (p->kind!=RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH || !(p->shape.meshTransform.studioRadius>0)) continue;
+            if (RuntimeRay3D_CurrentTraceRoute()!=RUNTIME_RAY_3D_TRACE_ROUTE_TLAS_BLAS ||
+                !RuntimeSceneAcceleration3D_RebuildPreparedFromSceneAndMeshAssets(
+                    &frame.scene,ray_tracing_runtime_mesh_assets_last()) ||
+                !RuntimeSceneAcceleration3D_BindPreparedSceneForTracing(&frame.scene)) {
+                runtime_native_3d_prepare_frame_set_diag("studio_spheres requires native TLAS tracing, omit sphere overrides");
+                RuntimeScene3D_Free(&frame.scene);
+                return false;
+            }
+            break;
+        }
+    }
     if (!runtime_native_3d_prepare_try_skip_frame_bvh_for_tlas(&frame.scene) &&
         !runtime_native_3d_prepare_ensure_frame_bvh(&frame.scene)) {
         runtime_native_3d_prepare_frame_set_diagf(
@@ -1307,14 +1329,6 @@ static bool runtime_native_3d_prepare_frame_internal(
         return false;
     }
     RuntimeScene3D_RefreshCapabilities(&frame.scene);
-    if (frame.scene.studioGlassPreview) {
-        char reason[512]={0};
-        if (!RuntimeStudioPreview_Admit(&frame.scene,reason,sizeof(reason))) {
-            runtime_native_3d_prepare_frame_set_diagf("glass_studio: %s",reason);
-            RuntimeScene3D_Free(&frame.scene);
-            return false;
-        }
-    }
     (void)clock_gettime(CLOCK_MONOTONIC, &caustic_prep_started_at);
     if (animSettings.integratorMode3D != RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL) {
         frame.causticSidecarProbeValid =

@@ -79,6 +79,7 @@ typedef struct {
         /* Retained per-frame mesh transform for local-space BLAS traversal. */
         struct {
             Vec3 position, rotation, scale, pivotScaled;
+            double studioRadius; /* Explicit local preview radius, zero retains mesh. */
             bool valid;
         } meshTransform;
     } shape;

@@ -50,6 +50,25 @@ static bool studio_preview(RuntimeScene3D *scene,void *data,char *diag,size_t si
         snprintf(diag,size,"glass_studio requires a single native scene");
         return false;
     }
+    if (request->studio_spheres_json[0]) {
+        json_object *spheres=json_tokener_parse(request->studio_spheres_json);
+        if (!spheres) return false;
+        json_object_object_foreach(spheres,id,radius) {
+            int matches=0;
+            for (int i=0;i<scene->primitiveCount;++i) {
+                RuntimePrimitive3D *p=&scene->primitives[i];
+                if (strcmp(p->source.objectId,id) || p->kind!=RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH) continue;
+                p->shape.meshTransform.studioRadius=json_object_get_double(radius);
+                ++matches;
+            }
+            if (matches!=1) {
+                snprintf(diag,size,"studio_spheres: %s requires exactly one mesh instance",id);
+                json_object_put(spheres);
+                return false;
+            }
+        }
+        json_object_put(spheres);
+    }
     scene->studioGlassPreview=true;
     scene->studioExposureEV=request->studio_exposure_ev;
     scene->studioCardGain=request->studio_card_gain;

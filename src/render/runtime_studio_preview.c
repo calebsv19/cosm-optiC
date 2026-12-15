@@ -6,6 +6,48 @@
 #include "render/runtime_spectral_film.h"
 #include "render/runtime_render_trace_cost_ledger_3d.h"
 
+#include "config/config_manager.h"
+#include "editor/scene_editor_material_face_placement.h"
+#include "editor/scene_editor_material_stack.h"
+#include "render/runtime_material_authored_texture_3d.h"
+#include "render/runtime_surface_graph.h"
+#include "render/runtime_surface_sampling.h"
+#include "render/runtime_surface_mapping.h"
+
+/* Only explicitly selected closed shells with a constant glass material.
+ * Check the evaluated vertices, orientation, angular coverage and facet
+ * error, not an asset label, collision shape or preview bounding sphere. */
+static bool matches_sphere(const RuntimeScene3D *scene,int index) {
+    const RuntimePrimitive3D *p=&scene->primitives[index];
+    int obj=p->source.sceneObjectIndex;
+    Vec3 scale=p->shape.meshTransform.scale,center=studio_sphere_center(p);
+    double r=studio_sphere_radius(scene,index);
+    if (!p->shape.meshTransform.valid || !(scale.x>0 && scale.x==scale.y && scale.x==scale.z) ||
+        !(r>=1e-4 && r<=1e5 && vec3_length(center)<r*1e8) ||
+        obj<0 || obj>=sceneSettings.objectCount || p->source.materialInstancePlusOne ||
+        sceneSettings.sceneObjects[obj].textureId || sceneSettings.sceneObjects[obj].textureStrength>0 ||
+        RuntimeSurfaceGraphActive(obj) || RuntimeSurfaceSamplingActive(obj) || RuntimeSurfaceMappingActive(obj) ||
+        SceneEditorMaterialStackHasObjectStack(obj) || SceneEditorMaterialFacePlacementObjectHasActiveTextureOverride(obj) ||
+        RuntimeMaterialAuthoredTextureGetBinding(obj,NULL,0,NULL,0,NULL)) return false;
+    double angle=0;
+    for (int j=0;j<scene->triangleMesh.triangleCount;++j) {
+        const RuntimeTriangle3D *t=&scene->triangleMesh.triangles[j];
+        if (t->primitiveIndex!=index) continue;
+        if (t->hasRegionMaterial || t->hasRegionAuthoredMaterial || t->hasProceduralSurfaceMaterial ||
+            t->proceduralSolidMaterialRuntimeProgram) return false;
+        Vec3 a=vec3_scale(vec3_sub(t->p0,center),1/r);
+        Vec3 b=vec3_scale(vec3_sub(t->p1,center),1/r);
+        Vec3 c=vec3_scale(vec3_sub(t->p2,center),1/r);
+        if (!(fabs(vec3_length(a)-1)<1e-6 && fabs(vec3_length(b)-1)<1e-6 &&
+              fabs(vec3_length(c)-1)<1e-6)) return false;
+        Vec3 cross=vec3_cross(vec3_sub(b,a),vec3_sub(c,a));
+        double area=vec3_length(cross),det=vec3_dot(a,cross);
+        if (!(area>0 && det>=.99*area)) return false;
+        angle+=2*atan2(det,1+vec3_dot(a,b)+vec3_dot(b,c)+vec3_dot(c,a));
+    }
+    return fabs(angle-4*acos(-1))<1e-5;
+}
+
 bool RuntimeStudioPreview_Admit(const RuntimeScene3D *scene,char *diag,size_t size) {
     GlassBound glass[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES];
     int n=0;
@@ -19,6 +61,13 @@ bool RuntimeStudioPreview_Admit(const RuntimeScene3D *scene,char *diag,size_t si
         if (!RuntimeMaterialPayload3D_ResolveFromSceneObjectIndex(prim->source.sceneObjectIndex,&p) ||
             !p.valid || p.emissive>0) {
             snprintf(diag,size,"unsupported material or emissive geometry on %s, use opaque material and a scene light",prim->source.objectId);
+            return false;
+        }
+        if (prim->kind==RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH && prim->shape.meshTransform.studioRadius>0 &&
+            (!p.hasGlassTransportOverride || !matches_sphere(scene,i))) {
+            snprintf(diag,size,"studio_spheres: %s needs uniform positive scale, a pivot-centered round shell "
+                     "of the requested local radius and plain glass. Omit its entry for mesh tracing",
+                     prim->source.objectId);
             return false;
         }
         if (!p.hasGlassTransportOverride && !(p.transparency>0)) continue;

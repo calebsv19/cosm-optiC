@@ -10,6 +10,40 @@
 #include "render/runtime_visibility_3d.h"
 #include "test_runtime_scene_3d_geometry_internal.h"
 #include "test_support.h"
+#include "../src/render/runtime_studio_sphere.h"
+
+static void test_studio_sphere_chords(void) {
+    RuntimePrimitive3D p = {0};
+    p.source.sceneObjectIndex = 77;
+    strcpy(p.source.objectId, "proxy");
+    HitInfo3D hit;
+    const double scales[] = {1e-4, 1, 1e4};
+    for (int i = 0; i < 3; ++i) {
+        double r = scales[i];
+        p.shape.meshTransform.position = vec3(r, 3*r, -r);
+        p.shape.meshTransform.pivotScaled = vec3(r, 0, 0);
+        for (int k = 0; k < 1000; ++k) {
+            double b = k / 1000.0;
+            Ray3D ray = {.origin=vec3(-r, (3+b)*r, -r), .direction=vec3(2,0,0)};
+            assert_true("chord", studio_sphere_hit(&p, 9, r, &ray, 0, 2*r, &hit));
+            assert_close("near chord", hit.t/r, (3-sqrt(1-b*b))/2, 1e-12);
+            assert_true("proxy identity", hit.boundaryEntering && hit.primitiveIndex==9 &&
+                        hit.sceneObjectIndex==77 && !strcmp(hit.source.objectId,"proxy") &&
+                        hit.triangleIndex==-1 && hit.localTriangleIndex==-1);
+            assert_true("clipped chord", studio_sphere_hit(&p, 9, r, &ray, 1.5*r, 2.1*r, &hit));
+            assert_close("far chord", hit.t/r, (3+sqrt(1-b*b))/2, 1e-12);
+        }
+    }
+    p.shape.meshTransform.position = p.shape.meshTransform.pivotScaled = vec3(0,0,0);
+    Ray3D ray = {.origin=vec3(0,0,0), .direction=vec3(1,0,0)};
+    assert_true("inside exit", studio_sphere_hit(&p, 9, 1, &ray, 0, 1, &hit) &&
+                !hit.boundaryEntering && hit.normal.x==-1 && HitInfo3D_BoundaryNormal(&hit).x==1);
+    assert_true("short interval", !studio_sphere_hit(&p, 9, 1, &ray, 0, .99, &hit));
+    ray.origin = vec3(-1e7,1,0);
+    assert_true("long tangent", studio_sphere_hit(&p, 9, 1, &ray, 0, 2e7, &hit) && hit.t==1e7);
+    ray.origin.y += 1e-8;
+    assert_true("long miss", !studio_sphere_hit(&p, 9, 1, &ray, 0, 2e7, &hit));
+}
 
 static int test_runtime_ray_3d_triangle_scale_invariance(void) {
     const double scales[] = {1e-5, 1.0, 1e5};
@@ -732,6 +766,7 @@ static int test_runtime_camera_projector_3d_zoom_contract(void) {
 }
 
 int run_test_runtime_scene_3d_geometry_trace_suite(void) {
+    test_studio_sphere_chords();
     RuntimeRay3D_SetTraceRouteForTests(RUNTIME_RAY_3D_TRACE_ROUTE_FLATTENED_BVH);
 
     int before = test_support_failures();

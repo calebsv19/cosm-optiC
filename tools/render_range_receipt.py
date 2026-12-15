@@ -112,6 +112,8 @@ def validated_range(root, rate, pin=None):
                     and summary['evaluated_scene_last_frame']==native+(group-1 if rendering else 0),
                     f'mismatched native receipt {name}')
             if studio:
+                require(record['inspection'].get('studio_spheres')==summary['inspection'].get('studio_spheres'),
+                        f'wrong studio geometry at {index}')
                 budget = summary['inspection']['glass_studio']
                 for key in ('studio_card_gain','studio_exposure_ev','studio_pixel_budget'):
                     if key in record['inspection']:

@@ -42,6 +42,7 @@ def main():
     parser.add_argument('--inspection', type=Path, help='JSON inspection object, passed unchanged')
     parser.add_argument('--render', action='store_true', help='render only after successful preflight')
     parser.add_argument('--studio-passes', type=int, choices=(1,2,3,4))
+    parser.add_argument('--studio-spheres', type=Path, help='JSON map of exact object IDs to local preview radii')
     parser.add_argument('--studio-exposure-ev', type=float, help='whole image exposure in stops (-6 to 6)')
     parser.add_argument('--studio-card-gain', type=float, help='glass card multiplier (0 to 8)')
     parser.add_argument('--studio-pixel-budget', type=int, help='explicit film limit, up to 8294400 pixels')
@@ -57,6 +58,8 @@ def main():
     studio = args.mode == 'glass_studio'
     studio_options = {k: value for k, value in vars(args).items()
                       if k in ('studio_exposure_ev', 'studio_card_gain', 'studio_pixel_budget') and value is not None}
+    if args.studio_spheres:
+        studio_options['studio_spheres'] = read_strict(args.studio_spheres.read_text())
     if (args.studio_passes or studio_options) and not studio:
         parser.error('studio options require --mode glass_studio')
     for key, (low, high) in dict(studio_exposure_ev=(-6, 6), studio_card_gain=(0, 8),
@@ -76,7 +79,7 @@ def main():
         parser.error('expected a positive count and a nonnegative 32-bit frame range')
     scene = args.scene.resolve(strict=True)
     cli = args.cli.resolve(strict=True)
-    inspection = json.loads(args.inspection.read_text()) if args.inspection else None
+    inspection = read_strict(args.inspection.read_text()) if args.inspection else None
     if args.inspection and not isinstance(inspection, dict):
         parser.error('--inspection must contain a JSON object')
     out = args.out.resolve()
@@ -178,6 +181,9 @@ def main():
                         if not budget:
                             raise SystemExit('native CLI did not confirm glass_studio; refusing plain Direct Light')
                         requested = json.loads(request.read_text())['inspection']
+                        if ('studio_spheres' in requested and
+                                receipt['inspection'].get('studio_spheres') != requested['studio_spheres']):
+                            raise SystemExit('native CLI did not confirm analytic preview geometry')
                         for key in ('studio_exposure_ev', 'studio_card_gain', 'studio_pixel_budget'):
                             if key in requested and budget.get(key) != requested[key]:
                                 raise SystemExit(f'native CLI did not confirm {key}')

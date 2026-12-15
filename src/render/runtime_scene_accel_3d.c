@@ -1,4 +1,5 @@
 #include "render/runtime_scene_accel_3d_internal.h"
+#include "runtime_studio_sphere.h"
 
 #include "render/runtime_dynamic_geometry_accel_3d.h"
 #include "render/runtime_scene_curve_3d.h"
@@ -61,6 +62,8 @@ void RuntimeSceneAcceleration3D_MergeThreadStats(const RuntimeSceneAcceleration3
     total->tlasNodeTests += band->tlasNodeTests;
     total->tlasNodeHits += band->tlasNodeHits;
     total->tlasInstanceTests += band->tlasInstanceTests;
+    total->studioSphereTests += band->studioSphereTests;
+    total->studioSphereHits += band->studioSphereHits;
     total->blasTraceCalls += band->blasTraceCalls;
     total->blasTraceHits += band->blasTraceHits;
     total->curveBlasTraceCalls += band->curveBlasTraceCalls;
@@ -349,6 +352,11 @@ static uint64_t runtime_scene_accel_3d_geometry_signature_prefix(
     hash = runtime_scene_accel_3d_hash_int(hash, triangle_count);
     for (int i = 0; i < primitive_count; ++i) {
         const RuntimePrimitive3D* primitive = &scene->primitives[i];
+        double radius=studio_sphere_radius(scene,i);
+        if (radius>0) {
+            hash=runtime_scene_accel_3d_hash_vec3(hash,studio_sphere_center(primitive));
+            hash=runtime_scene_accel_3d_hash_bytes(hash,&radius,sizeof(radius));
+        }
         hash = runtime_scene_accel_3d_hash_int(hash, (int)primitive->kind);
         hash = runtime_scene_accel_3d_hash_int(hash, (int)primitive->source.kind);
         hash = runtime_scene_accel_3d_hash_int(hash, primitive->source.sceneObjectIndex);
@@ -921,6 +929,15 @@ static RuntimeSceneAcceleration3DTraceStatus runtime_scene_accel_3d_trace_instan
             return RUNTIME_SCENE_ACCEL_3D_TRACE_MISS;
         }
         trace_counters()->curveBlasTraceHits += 1u;
+        return RUNTIME_SCENE_ACCEL_3D_TRACE_HIT;
+    }
+    int index=instance->primitiveIndex;
+    double radius=studio_sphere_radius(scene,index);
+    if (radius>0) {
+        ++trace_counters()->studioSphereTests;
+        if (!studio_sphere_hit(&scene->primitives[index],index,radius,world_ray,t_min,t_max,out_hit))
+            return RUNTIME_SCENE_ACCEL_3D_TRACE_MISS;
+        ++trace_counters()->studioSphereHits;
         return RUNTIME_SCENE_ACCEL_3D_TRACE_HIT;
     }
     if (!instance->meshAccelerated || !instance->localMesh) {

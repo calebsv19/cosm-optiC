@@ -1,4 +1,5 @@
 #include "render/runtime_scene_accel_3d_internal.h"
+#include "runtime_studio_sphere.h"
 
 #include "render/runtime_dynamic_geometry_accel_3d.h"
 #include "render/runtime_mesh_blas_cache_3d.h"
@@ -124,6 +125,12 @@ bool RuntimeSceneAcceleration3D_CaptureInstanceBounds(
         if (instances[p].min.x > instances[p].max.x) {
             free(instances[p].sceneTriangleIndexByLocalTriangle);
             continue;
+        }
+        double radius=studio_sphere_radius(scene,p);
+        if (radius>0) {
+            Vec3 center=studio_sphere_center(&scene->primitives[p]), extent=vec3(radius,radius,radius);
+            instances[p].min=vec3_sub(center,extent);
+            instances[p].max=vec3_add(center,extent);
         }
         if (p != instance_count) instances[instance_count] = instances[p];
         ++instance_count;

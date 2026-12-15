@@ -525,6 +525,29 @@ bool ray_tracing_agent_render_request_load_file(const char *request_path,
         if (RayTracingJsonGetString(inspection, "preset", &value)) {
             request.inspection_preset = agent_render_request_parse_inspection_preset(value);
         }
+        json_object *spheres=NULL;
+        if (json_object_object_get_ex(inspection,"studio_spheres",&spheres)) {
+            const char *text=json_object_to_json_string_ext(spheres,JSON_C_TO_STRING_PLAIN);
+            if (request.inspection_preset!=RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO ||
+                !json_object_is_type(spheres,json_type_object) || !json_object_object_length(spheres) ||
+                !text || strlen(text)>=sizeof(request.studio_spheres_json)) {
+                agent_render_request_set_diagf(out_diagnostics,out_diagnostics_size,
+                    "studio_spheres needs glass_studio and a nonempty ID to local radius map below 4096 bytes");
+                json_object_put(root);
+                return false;
+            }
+            json_object_object_foreach(spheres,id,entry) {
+                (void)entry;
+                if (!id[0] || strlen(id)>=RUNTIME_SCENE_3D_MAX_OBJECT_ID ||
+                    !RayTracingJsonGetDouble(spheres,id,&double_value) || !isfinite(double_value) || double_value<=0) {
+                    agent_render_request_set_diagf(out_diagnostics,out_diagnostics_size,
+                        "studio_spheres needs a valid object ID and positive local radius for %s",id);
+                    json_object_put(root);
+                    return false;
+                }
+            }
+            strcpy(request.studio_spheres_json,text);
+        }
         const char *keys[]={"studio_exposure_ev","studio_card_gain","studio_pixel_budget"};
         const double low[]={-6,0,1}, high[]={6,8,8294400};
         for (int i=0;i<3;++i) {

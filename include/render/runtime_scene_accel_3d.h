@@ -61,6 +61,7 @@ typedef struct RuntimeSceneAcceleration3DTraceStats {
     uint64_t tlasNodeTests;
     uint64_t tlasNodeHits;
     uint64_t tlasInstanceTests;
+    uint64_t studioSphereTests, studioSphereHits;
     uint64_t blasTraceCalls;
     uint64_t blasTraceHits;
     uint64_t curveBlasTraceCalls;
