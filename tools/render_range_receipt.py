@@ -5,6 +5,7 @@ import pinned_render_context as contexts
 from pathlib import Path
 import struct
 
+from authored_poses import AuthoredPoses
 from render_scene_frames import digest, mesh_pins
 from spectral_scene_inputs import PINNED_RGB, Observations, check_rgb, check_camera, read_strict, require
 
@@ -36,8 +37,12 @@ def validated_range(root, rate, pin=None):
     inputs = read_strict(checked('inputs.json',marker['inputs_sha256'])[0])
     require(inputs['range_id']==marker['range_id'],'mixed range IDs')
     context = inputs.get('render_context')
+    pairs = inputs.get('authored_poses')
+    if 'authored_poses' in inputs:
+        require(pairs and inputs['frames_pin'] is None and marker['schema']=='optic_render_range_v2',
+                'mixed or missing authored poses')
     if marker['schema'] == 'optic_render_range_v2':
-        require(inputs['frames_pin'] and context and marker['context_sha256'] == context['digest'],
+        require((inputs['frames_pin'] or pairs) and context and marker['context_sha256'] == context['digest'],
                 'missing or changed pinned render context')
         contexts.verify(context)
     else:
@@ -57,10 +62,16 @@ def validated_range(root, rate, pin=None):
     source = Path(inputs['scene'])
     mode = inputs['mode']
     studio = mode=='glass_studio'
-    rgb = inputs['frames_pin'] is not None and mode in PINNED_RGB
+    rgb = (inputs['frames_pin'] is not None or pairs is not None) and mode in PINNED_RGB
     group = 1 if rgb or studio or mode=='disney_v3_spectral' else count
     observations = None
-    if inputs['frames_pin'] is not None:
+    if pairs:
+        require(len(pairs)==count and start==0 and (rgb or studio or inputs['derive_glass']),
+                'invalid authored pose range')
+        observations = AuthoredPoses([(r['scene'],r['inspection']) for r in pairs], digest)
+        require(observations.rows == pairs and observations.pin == inputs['input_sha256']
+                and source == observations.paths[0][0], 'changed authored poses or assets')
+    elif inputs['frames_pin'] is not None:
         require((rgb or studio or mode=='disney_v3_spectral') and
                 inputs['frames_pin']==inputs['input_sha256'] and group==1,'inconsistent pinned range')
         observations = Observations(source,inputs['frames_pin'],digest)

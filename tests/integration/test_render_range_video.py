@@ -12,7 +12,7 @@ sys.path.insert(0,str(REPO/'tools'))
 from render_range_receipt import validated_range
 from render_range_video import deliver
 from render_scene_frames import digest
-from spectral_room_testbench import scene_root, plane
+from spectral_room_testbench import scene_root, plane, v
 
 
 def refuse(fn):
@@ -23,10 +23,45 @@ def refuse(fn):
     raise AssertionError('unexpected range admission')
 
 
+def pairs(root, cli, source, encoder):
+    a,b = root/'a.json',root/'b.json'
+    for i,path in enumerate((a,b)):
+        path.write_text(json.dumps(dict(camera_position=v(i*.4,-2,1),
+                                        camera_look_at=v(0,0,0),camera_zoom=1.3)))
+    args = [sys.executable,'-B',REPO/'tools/render_scene_frames.py','--cli',cli,
+            '--mode','direct_light','--size','80','48','--render',
+            '--pose',source,a,'--pose',source,b,'--pose',source,b]
+    dst = root/'pairs'
+    p = subprocess.run(args+['--out',dst],capture_output=True,timeout=60)
+    assert not p.returncode,(p.stdout,p.stderr)
+    movie = root/'pairs.mp4'
+    rate = Fraction(12)
+    proof = deliver(dst,movie,rate,digest(dst/'range.json'),encoder)
+    assert proof['all_pts_exact'] and proof['frame_count']==3
+    assert proof['source']['inputs']['frames_pin'] is None
+    requests = list(proof['source']['requests'].values())
+    assert all(r['origin']['kind']=='authored_still' and 'seconds' not in r['origin'] for r in requests)
+    assert requests[0]['first_camera'] != requests[1]['first_camera'] == requests[2]['first_camera']
+    assert [f['pts'] for f in proof['source']['frames']]==['0','1/12','1/6']
+    for file in (source,a,b):
+        raw = file.read_bytes()
+        file.write_bytes(raw+b' ')
+        refuse(lambda:validated_range(dst,rate))
+        file.write_bytes(raw)
+    for extra in (['--count','1'],['--frames-pin','0'*64],['--inspection',a]):
+        p = subprocess.run(args+extra+['--out',root/'invalid'],capture_output=True)
+        assert p.returncode and not (root/'invalid').exists()
+    a.write_text('{}')
+    p = subprocess.run(args+['--out',root/'invalid'],capture_output=True)
+    assert p.returncode and b'camera_position' in p.stderr and not (root/'invalid').exists()
+    print('PASS authored pairs, explicit hold, exact PTS, source and camera tamper, mixed input refusal')
+
+
 def check(root, cli, encoder):
     source = root/'source.json'
     doc = scene_root([plane('floor',(0,0,0),(1,0,0),(0,1,0),(0,0,1),3,3)])
     source.write_text(json.dumps(doc))
+    pairs(root,cli,source,encoder)
     folder = root/'ordered'
     helper = [sys.executable,'-B',REPO/'tools/render_scene_frames.py',source,'--cli',cli,
               '--mode','direct_light','--size','80','48','--start','2','--count','3','--out']

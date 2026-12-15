@@ -106,6 +106,36 @@ def project(scene, anchors, profile, replace_lights):
     return settings, provenance
 
 
+def pose_dependencies(scene, sealed, observation=None):
+    for obj in scene['objects']:
+        kind = obj.get('object_type')
+        if kind == 'mesh_asset_instance':
+            drawing = obj['extensions']['line_drawing']
+            sealed(drawing['runtime_mesh_path'])
+            if 'surface_field_source' in drawing:
+                sealed(drawing['surface_field_source']['path'])
+        elif kind == 'curve_asset_instance':
+            ref = obj['geometry_ref']
+            sealed(ref['runtime_path'], ref['sha256'])
+            if observation is not None:
+                binding = observation['objects'][obj['object_id']]
+                require(binding['evaluated'] == ref['sha256'] and binding['geometry_id'] == ref['id'],
+                        f"wrong evaluated curve {obj['object_id']}")
+        else:
+            # Same non-rendering layout helpers as the native mesh and curve loaders.
+            require(kind in {'plane_primitive','point_set','curve_path','edge_set'},
+                    f"unsupported pinned primitive {obj.get('object_id')}")
+        sampling = obj.get('extensions', {}).get('ray_tracing', {}).get('surface_sampling', {})
+        for channel in sampling.get('channels', {}).values():
+            sealed(channel['path'], channel['sha256'])
+    extensions = scene.get('extensions', {})
+    for draw in extensions.get('shared_objects', {}).get('draws', {}).values():
+        sample = draw.get('sample', {})
+        if 'payload_path' in sample:
+            sealed(sample['payload_path'], sample['payload_sha256'])
+    author = extensions.get('ray_tracing', {}).get('authoring', {})
+    require('sequence' not in author and 'camera_rig' not in author, 'expected a static pinned pose')
+
 class Observations:
     """Check the independent pin and all declared file digests without importing a workspace."""
     def __init__(self, root, pin, digest):
@@ -135,33 +165,7 @@ class Observations:
             require(actual == self.report['files'][name] and (expected is None or actual == expected),
                     f'stale pose asset {name}')
 
-        for obj in scene['objects']:
-            kind = obj.get('object_type')
-            if kind == 'mesh_asset_instance':
-                drawing = obj['extensions']['line_drawing']
-                sealed(drawing['runtime_mesh_path'])
-                if 'surface_field_source' in drawing:
-                    sealed(drawing['surface_field_source']['path'])
-            elif kind == 'curve_asset_instance':
-                ref = obj['geometry_ref']
-                sealed(ref['runtime_path'], ref['sha256'])
-                binding = observation['objects'][obj['object_id']]
-                require(binding['evaluated'] == ref['sha256'] and binding['geometry_id'] == ref['id'],
-                        f"wrong evaluated curve {obj['object_id']}")
-            else:
-                # Same non-rendering layout helpers as the native mesh and curve loaders.
-                require(kind in {'plane_primitive','point_set','curve_path','edge_set'},
-                        f"unsupported pinned primitive {obj.get('object_id')}")
-            sampling = obj.get('extensions', {}).get('ray_tracing', {}).get('surface_sampling', {})
-            for channel in sampling.get('channels', {}).values():
-                sealed(channel['path'], channel['sha256'])
-        extensions = scene.get('extensions', {})
-        for draw in extensions.get('shared_objects', {}).get('draws', {}).values():
-            sample = draw.get('sample', {})
-            if 'payload_path' in sample:
-                sealed(sample['payload_path'], sample['payload_sha256'])
-        author = extensions.get('ray_tracing', {}).get('authoring', {})
-        require('sequence' not in author and 'camera_rig' not in author, 'expected a static pinned pose')
+        pose_dependencies(scene, sealed, observation)
 
     def frame(self, index, rgb=False):
         row = self.report['frames'][index]

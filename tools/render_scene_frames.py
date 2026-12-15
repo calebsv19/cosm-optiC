@@ -2,6 +2,7 @@
 """Preflight an authored scene or render an ordered range with the native local CLI."""
 from spectral_scene_inputs import PINNED_RGB, Observations, check_rgb, check_camera, project, read_strict
 import argparse
+from authored_poses import AuthoredPoses
 import pinned_render_context as contexts
 import hashlib
 import json
@@ -33,13 +34,15 @@ def mesh_pins(scene):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('scene', type=Path)
+    parser.add_argument('scene', type=Path, nargs='?')
+    parser.add_argument('--pose', nargs=2, action='append', type=Path, metavar=('SCENE','CAMERA'),
+                        help='repeat in playback order instead of a single scene or sealed sequence')
     parser.add_argument('--cli', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True, help='new directory')
     parser.add_argument('--mode', required=True, help='native integrator label')
     parser.add_argument('--size', nargs=2, type=int, default=[320, 180], metavar=('WIDTH', 'HEIGHT'))
     parser.add_argument('--start', type=int, default=0)
-    parser.add_argument('--count', type=int, default=1)
+    parser.add_argument('--count', type=int)
     parser.add_argument('--inspection', type=Path, help='JSON inspection object, passed unchanged')
     parser.add_argument('--render', action='store_true', help='render only after successful preflight')
     parser.add_argument('--studio-passes', type=int, choices=(1,2,3,4))
@@ -58,6 +61,17 @@ def main():
     parser.add_argument('--frames-pin', help='SHA-256 of frames.json in the input directory')
     contexts.arguments(parser)
     args = parser.parse_args()
+    if args.pose:
+        if args.scene or args.frames_pin is not None or args.inspection or args.start or args.count is not None:
+            parser.error('--pose selects every listed pair and replaces scene, --frames-pin, --inspection, --start and --count')
+        if args.mode not in PINNED_RGB and args.mode != 'glass_studio' and not args.derive_glass:
+            parser.error('use direct_light, disney_v2, glass_studio or projected V3 with --pose')
+        args.scene = args.pose[0][0]
+        args.count = len(args.pose)
+    elif args.scene is None:
+        parser.error('provide a scene or ordered --pose SCENE CAMERA pairs')
+    elif args.count is None:
+        args.count = 1
     if args.frames_pin is not None and not args.frames_pin:
         parser.error('an independent frames.json digest is required')
     studio = args.mode == 'glass_studio'
@@ -96,6 +110,8 @@ def main():
     observations = Observations(scene, args.frames_pin, digest) if args.frames_pin else None
     if observations and (out.is_relative_to(scene) or args.start + args.count > len(observations.report['frames'])):
         parser.error('use an external output directory and an existing observation range')
+    if args.pose:
+        observations = AuthoredPoses(args.pose, digest)
     profile = args.profile.read_text() if args.profile else None
     if profile is not None and not isinstance(read_strict(profile), dict):
         parser.error('--profile must contain an object')
@@ -107,13 +123,15 @@ def main():
     rgb = observations is not None and args.mode in PINNED_RGB
     count = 1 if observations or spectral or studio else args.count
     end = args.start + args.count
-    source = args.frames_pin or digest(scene)
+    source = observations.pin if observations else digest(scene)
     batch = secrets.token_hex(8)
     report = dict(range_id=batch, scene=str(scene), input_sha256=source, frames_pin=args.frames_pin, cli_sha256=digest(cli),
                   mode=args.mode, start=args.start, count=args.count,
                   workers=args.workers, size=args.size, derive_glass=args.derive_glass,
                   rgb_anchors=args.rgb_anchors, replace_native_lights=args.replace_native_lights,
                   profile_sha256=hashlib.sha256(profile.encode()).hexdigest() if profile else None)
+    if args.pose:
+        report['authored_poses'] = observations.rows
     if context:
         report['render_context'] = context
     if args.render and not observations:

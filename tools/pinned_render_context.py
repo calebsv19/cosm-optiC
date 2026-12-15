@@ -93,8 +93,8 @@ def verify(context):
 
 
 def select(args):
-    if args.frames_pin is None:
-        require(args.defaults_dir is None and args.context_pin is None and not args.material_slot, 'render context requires --frames-pin')
+    if args.frames_pin is None and not getattr(args, 'pose', None):
+        require(args.defaults_dir is None and args.context_pin is None and not args.material_slot, 'render context requires --frames-pin or --pose')
         return None
     forced = os.environ.get('RAY_TRACING_PROGRAM_ROOT')
     require(not (forced and args.defaults_dir), 'choose --defaults-dir or RAY_TRACING_PROGRAM_ROOT')
