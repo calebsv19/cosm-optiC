@@ -443,6 +443,36 @@ recompute the producer's graph-to-texture conversion. Different key values
 can legitimately produce identical images. Retain every requested time
 and use the lossless RGB movie or native BMPs to compare small changes.
 
+#### Inspect multiple control tracks and draws
+
+Use the same pinned render, replay and movie commands for
+`named_history/v2`. A sealed `graph_keys.json` supplies `tracks`, ordered by
+draw ID and then control ID. Each track identifies a placement, part and
+draw, a directly assigned graph, a control and its numeric parameter path.
+Control IDs and paths must be unique within a draw. Controls on separate
+draws can have the same name. Use the producer to edit the plan and
+regenerate the sealed range.
+
+Each `keys_ms` list contains strictly increasing nonnegative integer times
+paired with finite absolute values. The first key must cover the earliest
+observation. Selection uses integer milliseconds even above 2^53. Every
+draw starts from its original graph and receives all its selected edits
+before the reader checks the active graph digest. A hold of one draw's
+complete set of values must preserve that draw's sampled response while
+other draws can change. A hold of all values must preserve the runtime
+scene. A later key can repeat an earlier value. Keep the separate key
+indices in the record even when the fields match.
+
+For a v2 movie inspect
+`source.requests["0"].origin.surface_history.named_tracks.channels`.
+There is one channel per selected draw in draw order. Its `controls` list
+records each control ID, path, selected key index and value. The v1
+`named_control` receipt stays unchanged. There is no v2 reader ceiling
+of 32 keys or 256 observations. The number of rendered frames and film
+size still determine render cost. The movie verifier accepts up to
+1,000,000 addresses and requires even dimensions. Check a small span with
+`--start` and `--count` before a long render.
+
 #### Animate the camera over material history
 
 For a sealed material shot range, use the ordinary pinned RGB commands
