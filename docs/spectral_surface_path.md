@@ -975,6 +975,18 @@ refracts or reflects the path, and an opaque blocker still blocks it.
 This experimental option can reduce noise in window-lit shadows while
 increasing variance where the source is a poor directional guide.
 
+With this single-emitter `area_mis` configuration, set
+`caustics.dielectric_interface_reserve` to an integer from 0 through 4.
+The default is zero. A positive reserve requires `max_depth` of at least 2,
+and their sum must be at most 12. For example, `max_depth` 7 with reserve 4
+allows a branch to reach 11 surface interactions if it encounters four
+glass interfaces. Each reflection or transmission earns one credit until the
+reserve runs out. An opaque-only path still stops at 7. Reflected and
+transmitted branches inherit credits used along their common prefix.
+Work admission charges the maximum possible depth. For a positive reserve,
+`spectral_transport.quality` reports `ordinary_surface_budget`,
+`dielectric_interface_reserve` and the total `max_surface_interactions`.
+
 A hollow globe may consume four surface interactions on the way to the
 background alone. Compare depth limits on the raw film before tuning opacity.
 For a constant-index reference use `"glass":"constant","ior":1.5168` on the
