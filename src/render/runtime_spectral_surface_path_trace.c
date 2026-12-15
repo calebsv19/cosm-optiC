@@ -105,22 +105,29 @@ static double thermal_light_contribution(const RuntimeSpectralThermalVolume *gri
     return value;
 }
 
-static bool glass_interface(const RuntimeSpectralPencil *profile,double nm,bool inside,
+static double extinction(const RuntimeSpectralGlass *g,double nm) {
+    if (!g->tinted) return g->absorption;
+    int i=nm<550 ? 0 : 1;
+    double t=fmin(1,fmax(0,(nm-450)/100-i));
+    return (1-t)*g->extinction[i]+t*g->extinction[i+1];
+}
+
+static bool glass_interface(const RuntimeSpectralGlass *profile,double nm,bool inside,
                             const HitInfo3D *hit,Vec3 direction,RuntimeDielectricTransport3D *event) {
     const RuntimeMaterialPayload3D material = {.hasGlassTransportOverride=true};
-    double ior=RuntimeSpectralPencil_Index(profile,nm);
+    double ior=profile->bk7 ? RuntimeSpectralBK7Index(nm) : profile->ior;
     double from=inside?ior:1,to=inside?1:ior;
     return RuntimeDielectricTransport3D_ResolveSmoothHit(&material,hit,direction,from,to,event)
         && event->entering!=inside;
 }
 
 typedef enum {GLASS_ROULETTE,GLASS_SPLIT_REFLECT,GLASS_SPLIT_TRANSMIT} GlassBranch;
-static bool glass_step(const RuntimeSpectralPencil *p,const HitInfo3D *hit,Vec3 normal,
+static bool glass_step(const RuntimeSpectralGlass *p,const HitInfo3D *hit,Vec3 normal,
     RuntimeDielectricTransport3D event,double nm,Ray3D *ray,PathRandom *rng,double *beta,bool *inside,
     int depth,int volume_events,GlassBranch branch,RuntimeSpectralSurfacePathReadout *stats,
     RuntimeSpectralSurfacePathReadout *trace) {
     double before = *beta;
-    double tr = *inside ? exp(-p->surface_path.caustic_absorption * hit->t) : 1;
+    double tr = *inside ? exp(-extinction(p,nm) * hit->t) : 1;
     *beta *= tr;
     bool reflected=event.totalInternalReflection || spectral_path_random(rng)<event.fresnel;
     if (branch!=GLASS_ROULETTE) {
@@ -139,7 +146,7 @@ static bool glass_step(const RuntimeSpectralPencil *p,const HitInfo3D *hit,Vec3 
     }
     double epsilon = (vec3_dot(next,normal)<0 ? -1 : 1)*boundary_epsilon(hit->position);
     *ray = RuntimeRay3D_Make(vec3_add(hit->position,vec3_scale(normal,epsilon)),next);
-    RuntimeSpectralPathEvent *e = spectral_path_event(trace,"dielectric",p->glass_id,
+    RuntimeSpectralPathEvent *e = spectral_path_event(trace,"dielectric",p->id,
         branch!=GLASS_ROULETTE?(reflected?"split_reflection":"split_transmission"):
         event.totalInternalReflection?"total_internal_reflection":reflected?"fresnel_reflection":"fresnel_transmission",
         hit->position,next,nm,before,*beta,depth,volume_events);
@@ -226,6 +233,8 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
     double beta=initial_beta,previous_pdf=state.previous_pdf;
     int depth=state.depth,previous_depth=state.previous_depth,volume_events=state.volume_events;
     bool inside_glass=state.inside_glass,delta_tail=state.delta_tail,after_diffuse=state.after_diffuse,last_nondelta_volume=state.last_nondelta_volume;
+    /* Only the single-object route admits recursive splits. */
+    const RuntimeSpectralGlass *interior=inside_glass ? context->optics[context->glass_primitive] : NULL;
     const int reserve=spectral_glass_reserve(context->profile);
     int gr=state.glass_reflections,gt=state.glass_transmissions;
     double sigma_a=p->medium ? RuntimeSpectralCurve_Value(&p->sigma_a,nm) : 0;
@@ -377,26 +386,32 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             }
             return signal;
         }
+        const RuntimeSpectralGlass *glass=found && !light_first ? context->optics[hit.primitiveIndex] : NULL;
+        if (inside_glass && glass && glass!=interior) {
+            signal.failure_object=glass->id;
+            signal.failure_reason="overlapping dielectric interiors";
+            signal.failed=true;return signal;
+        }
         if (inside_glass && !found && !light_first) {
-            signal.failure_object=context->profile->glass_id;
+            signal.failure_object=interior->id;
             signal.failure_reason="ray escaped closed dielectric";
             signal.failed=true;return signal;
         }
-        if (inside_glass && (light_first || hit.primitiveIndex != context->glass_primitive)) {
-            beta*=exp(-p->caustic_absorption*distance);
+        if (inside_glass && !glass) {
+            beta*=exp(-extinction(interior,nm)*distance);
         }
-        if (!scatter && found && !light_first && hit.primitiveIndex==context->glass_primitive) {
+        if (!scatter && glass) {
             ++stats->surface_events;
             if (!spectral_can_continue(p->max_depth,reserve,depth,gr+gt+1)) {
                 ++stats->limited;++stats->depth_limited;
-                spectral_path_event(trace,"terminated",context->profile->glass_id,"surface_depth_limit",
+                spectral_path_event(trace,"terminated",glass->id,"surface_depth_limit",
                                     hit.position,ray.direction,nm,beta,0,depth,volume_events);
                 return signal;
             }
             Vec3 normal=HitInfo3D_BoundaryNormal(&hit);
             RuntimeDielectricTransport3D crossing;
-            if (!glass_interface(context->profile,nm,inside_glass,&hit,ray.direction,&crossing)) {
-                signal.failure_object=context->profile->glass_id;
+            if (!glass_interface(glass,nm,inside_glass,&hit,ray.direction,&crossing)) {
+                signal.failure_object=glass->id;
                 signal.failure_reason=inside_glass?"expected dielectric exit":"expected dielectric entry";
                 signal.failed=true;return signal;
             }
@@ -407,7 +422,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
                 PathRandom reflected_rng=*rng;
                 bool reflected_inside=false;
                 double reflected_beta=beta;
-                glass_step(context->profile,&hit,normal,crossing,nm,&reflected_ray,&reflected_rng,
+                glass_step(glass,&hit,normal,crossing,nm,&reflected_ray,&reflected_rng,
                            &reflected_beta,&reflected_inside,depth,volume_events,GLASS_SPLIT_REFLECT,stats,trace);
                 ++stats->first_interface_splits;
                 spectral_path_random_fork(&reflected_rng,UINT64_C(0xe7037ed1a0b428db));
@@ -429,7 +444,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
                 --budget->glass;
                 Ray3D reflected_ray=ray;PathRandom child=*rng;
                 bool reflected_inside=inside_glass;double reflected_beta=beta;
-                glass_step(context->profile,&hit,normal,crossing,nm,&reflected_ray,&child,&reflected_beta,
+                glass_step(glass,&hit,normal,crossing,nm,&reflected_ray,&child,&reflected_beta,
                     &reflected_inside,depth,volume_events,GLASS_SPLIT_REFLECT,stats,trace);
                 spectral_path_random_fork(&child,UINT64_C(0x589965cc75374cc3)^((uint64_t)event<<32));
                 PathContinuation next={depth+1,depth,volume_events,event+1,previous_pdf,reflected_inside,true,after_diffuse,last_nondelta_volume,false,false,gr+1,gt};
@@ -439,8 +454,9 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
                 if(signal.failed)return signal;
                 branch=GLASS_SPLIT_TRANSMIT;
             }
-            bool reflected=glass_step(context->profile,&hit,normal,crossing,nm,&ray,rng,&beta,&inside_glass,
+            bool reflected=glass_step(glass,&hit,normal,crossing,nm,&ray,rng,&beta,&inside_glass,
                        depth,volume_events,branch,stats,trace);
+            interior=inside_glass ? glass : NULL;
             if(reflected)++gr;else ++gt;
             previous_depth=depth++;
             delta_tail=true;

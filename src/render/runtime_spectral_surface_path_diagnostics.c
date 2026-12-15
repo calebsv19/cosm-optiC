@@ -349,13 +349,28 @@ json_object *RuntimeSpectralSurfacePath_GlassReadoutJSON(const RuntimeSpectralPe
     S(o,"glass_id",p->glass_id);S(o,"glass_model",p->use_n_bk7?"schott_n_bk7":"constant");
     I(o,"passes",c->caustic_passes);I(o,"photons_per_pass",c->caustic_photons_per_pass);
     I(o,"seed",c->caustic_seed);I(o,"continuum_bins",c->caustic_bands);
-    N(o,"bulk_absorption_per_m",c->caustic_absorption);
+    if (p->glass_count>1 || p->glasses[0].tinted) {
+        json_object *rows=json_object_new_array();
+        for (int i=0;i<p->glass_count;++i) {
+            const RuntimeSpectralGlass *g=&p->glasses[i];
+            json_object *row=json_object_new_object();
+            S(row,"object_id",g->id);S(row,"glass",g->bk7?"schott_n_bk7":"constant");
+            if (!g->bk7) { N(row,"ior",g->ior); }
+            if (g->tinted) {
+                json_object *a=json_object_new_array();
+                for (int j=0;j<3;++j) json_object_array_add(a,json_object_new_double(g->extinction[j]));
+                ADD(row,"absorption_450_550_650_per_m",a);
+            } else { N(row,"absorption_per_m",g->absorption); }
+            json_object_array_add(rows,row);
+        }
+        ADD(o,"objects",rows);
+    } else { N(o,"bulk_absorption_per_m",c->caustic_absorption); }
     S(o,"photon_launch",c->caustic_guided?"glass_guided":"cosine");
     if(c->area_continuation) S(o,"continuation","area_mis");
     S(o,"camera_fresnel",c->glass_split_camera_exit?"split_camera_exit":c->glass_split_bounded?"split_bounded":c->glass_split_first?"split_first":"roulette");
     S(o,"launch_power_measure",c->caustic_guided?"importance_weighted_estimate":"emitted_flux");
-    S(o,"pass_policy","one cumulative photon map with deterministic launch prefix");
-    S(o,"ownership",c->medium ?
+    S(o,"pass_policy",c->caustic_passes?"one cumulative photon map with deterministic launch prefix":"camera continuation only");
+    S(o,"ownership",!c->caustic_passes?"camera paths; no photon map":c->medium ?
       "area to delta chain to first matte plane or first fog scatter; camera continues from both" :
       "area to delta chain to first matte plane; camera continues from the gather");
     if (r) {

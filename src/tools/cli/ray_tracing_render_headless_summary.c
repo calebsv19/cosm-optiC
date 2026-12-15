@@ -137,9 +137,9 @@ void ray_tracing_render_headless_write_summary(
         cache->source_rate.frames_per_second_denominator);
     RayTracingJsonWriteString(file,cache->content_digest);fprintf(file,"},\n");
     const RayEvaluatedLight* light = &preflight->evaluated_light;
-    fprintf(file, "  \"evaluated_camera\": {\"valid\": %s, \"position\": [%.17g, %.17g, %.17g], \"yaw\": %.17g, \"pitch\": %.17g, \"fov_y\": %.17g},\n",
+    fprintf(file, "  \"evaluated_camera\": {\"valid\": %s, \"position\": [%.17g, %.17g, %.17g], \"yaw\": %.17g, \"pitch\": %.17g, \"fov_y\": %.17g, \"zoom\": %.17g},\n",
             camera->valid ? "true" : "false", camera->position.x, camera->position.y,
-            camera->position.z, camera->yaw_radians, camera->pitch_radians, camera->fov_y_degrees);
+            camera->position.z, camera->yaw_radians, camera->pitch_radians, camera->fov_y_degrees, camera->zoom);
     fprintf(file, "  \"evaluated_light\": {\"valid\": %s, \"position\": [%.17g, %.17g, %.17g], \"progress\": %.17g, \"intensity\": %.17g},\n",
             light->valid ? "true" : "false", light->position.x, light->position.y,
             light->position.z, light->progress, light->intensity);

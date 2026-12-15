@@ -16,7 +16,17 @@
 #include <string.h>
 
 static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D *scene,
-    int *mapping,int *glass,char *diag,size_t size) {
+    RuntimeSpectralSurfacePath *state,char *diag,size_t size) {
+    int *mapping=state->mapping, *glass=&state->glass_primitive;
+    int count=profile->glass_count;
+    const RuntimeSpectralGlass *rows=profile->glasses;
+    if (!count && profile->glass_id[0]) {
+        state->fallback=(RuntimeSpectralGlass){.bk7=profile->use_n_bk7,.ior=profile->constant_ior,
+            .absorption=profile->surface_path.caustic_absorption};
+        strcpy(state->fallback.id,profile->glass_id);
+        rows=&state->fallback; count=1;
+    }
+    bool bound[SPECTRAL_PATH_MATERIALS]={0};
     const RuntimeSpectralSurfacePathConfig *p=&profile->surface_path;
     bool hybrid=profile->glass_id[0]!=0;
     bool allow_native_fallback = hybrid;
@@ -42,12 +52,18 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
            prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH) {
             snprintf(diag,size,"surface_path_v1: unsupported primitive %s",prim->source.objectId);return false;
         }
-        if (hybrid && !strcmp(prim->source.objectId,profile->glass_id)) {
-            if (*glass>=0 || prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH ||
-                !RuntimeSpectralFilm_IsClosedMesh(profile->glass_id)) {
-                snprintf(diag,size,"surface_path_v1: glass %s requires one closed runtime mesh",profile->glass_id);return false;
+        int slot=0;
+        while (slot<count && strcmp(prim->source.objectId,rows[slot].id)) ++slot;
+        if (slot<count) {
+            if (bound[slot] || prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH ||
+                !RuntimeSpectralFilm_IsClosedMesh(rows[slot].id)) {
+                snprintf(diag,size,"surface_path_v1: glass %s requires one closed runtime mesh",rows[slot].id);
+                return false;
             }
-            *glass=i;mapping[i]=-1;continue;
+            bound[slot]=true;
+            state->optics[i]=&rows[slot];
+            if (!slot) *glass=i;
+            mapping[i]=-1;continue;
         }
         if (hybrid && p->caustic_passes && prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_PLANE) {
             snprintf(diag,size,"surface_path_v1: caustic map for %s requires a matte plane receiver; %s is not a plane",profile->glass_id,prim->source.objectId);return false;
@@ -66,7 +82,7 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
             if(!RuntimeMaterialPayload3D_ResolveFromSceneObjectIndex(prim->source.sceneObjectIndex,&payload) ||
                !payload.valid || payload.transparency>0 || payload.emissive>0 ||
                payload.hasGlassTransportOverride) {
-                snprintf(diag,size,"surface_path_v1: object %s needs an explicit supported opaque material; glass and emission require another qualified route",prim->source.objectId);return false;
+                snprintf(diag,size,"surface_path_v1: object %s needs opaque material or explicit smooth_glass on a closed mesh (multiple glasses require caustics.passes=0)",prim->source.objectId);return false;
             }
             const double *f0 = dielectric ? &p->materials[j].dielectric_f0 : NULL;
             RuntimeOpaqueResponse3D response;
@@ -86,8 +102,8 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
         }
         used[j]=true;mapping[i]=j;
     }
-    if (hybrid && *glass<0) {
-        snprintf(diag,size,"surface_path_v1: missing glass object %s", profile->glass_id);return false;
+    for (int k=0;k<count;++k) if (!bound[k]) {
+        snprintf(diag,size,"surface_path_v1: missing glass object %s", rows[k].id);return false;
     }
     for(int j=0;j<p->material_count;++j)if(!used[j]) {
         snprintf(diag,size,"surface_path_v1: unused spectral material %s",p->materials[j].object_id);return false;
@@ -109,9 +125,34 @@ void RuntimeSpectralSurfacePath_SetPixelConsumer(RuntimeSpectralSurfacePath *sta
 }
 
 void RuntimeSpectralSurfacePath_Defaults(RuntimeSpectralPencil *p) {
+    p->glass_count=0;
+    p->glass_id[0]=0;
+    memset(p->glasses,0,sizeof(p->glasses));
     p->surface_path=(RuntimeSpectralSurfacePathConfig){.enabled=true,.native_sources=true,.native_materials=true,.linear_components=true,
         .samples=512,.max_depth=12,.seed=19,.caustic_cell_m=.04,.knot_count=2,.knots={{380,1},{780,1}}};
     p->exposure=1;p->soft_display=true;
+}
+
+/* A positive interval gap separates the convex hulls, hence all triangles.
+ * A failed projection proves nothing, so refuse instead of assuming contact. */
+static bool separated_meshes(const RuntimeScene3D *scene,int a,int b,Vec3 direction) {
+    double length=vec3_length(direction);
+    if (!(length>0) || !isfinite(length)) return false;
+    Vec3 axis=vec3_scale(direction,1/length);
+    double upper=-DBL_MAX,lower=DBL_MAX,scale=1;
+    for (int i=0;i<scene->triangleMesh.triangleCount;++i) {
+        const RuntimeTriangle3D *t=&scene->triangleMesh.triangles[i];
+        if (t->primitiveIndex!=a && t->primitiveIndex!=b) continue;
+        Vec3 vertices[]={t->p0,t->p1,t->p2};
+        for (int k=0;k<3;++k) {
+            double x=vec3_dot(vertices[k],axis);
+            if (!isfinite(x)) return false;
+            scale=fmax(scale,vec3_length(vertices[k]));
+            if (t->primitiveIndex==a) upper=fmax(upper,x);
+            else lower=fmin(lower,x);
+        }
+    }
+    return upper!=-DBL_MAX && lower!=DBL_MAX && lower-upper>1e-6+256*DBL_EPSILON*scale;
 }
 
 static double glass_bounds(const RuntimeScene3D *scene,int glass,Vec3 *lo,Vec3 *hi) {
@@ -248,7 +289,34 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
     RuntimeSpectralSurfacePath *state=calloc(1,sizeof(*state));
     if(!state) {snprintf(diag,size,"surface_path_v1: cannot allocate frame transport");return NULL;}
     state->profile=profile;state->scene=scene;
-    if(!supported(profile,scene,state->mapping,&state->glass_primitive,diag,size)) {free(state);return NULL;}
+    if(!supported(profile,scene,state,diag,size)) {free(state);return NULL;}
+    if (profile->glass_count>1 || profile->glasses[0].tinted) {
+        Vec3 lo[SPECTRAL_PATH_MATERIALS],hi[SPECTRAL_PATH_MATERIALS];
+        for (int i=0;i<scene->primitiveCount;++i) if (state->optics[i]) {
+            if (!(glass_bounds(scene,i,&lo[i],&hi[i])>0)) {
+                snprintf(diag,size,"missing bounds for glass %s",state->optics[i]->id);
+                free(state);return NULL;
+            }
+            Vec3 eye=scene->camera.position;
+            double margin=.5*p->lens_aperture_diameter_m+1e-6;
+            if (eye.x>=lo[i].x-margin && eye.x<=hi[i].x+margin &&
+                eye.y>=lo[i].y-margin && eye.y<=hi[i].y+margin &&
+                eye.z>=lo[i].z-margin && eye.z<=hi[i].z+margin) {
+                snprintf(diag,size,"camera aperture must start outside glass bounds for %s",state->optics[i]->id);
+                free(state);return NULL;
+            }
+            for (int j=0;j<i;++j) if (state->optics[j]) {
+                double gap=fmax(fmax(lo[i].x-hi[j].x,lo[j].x-hi[i].x),
+                    fmax(fmax(lo[i].y-hi[j].y,lo[j].y-hi[i].y),fmax(lo[i].z-hi[j].z,lo[j].z-hi[i].z)));
+                Vec3 direction=vec3_sub(vec3_add(lo[i],hi[i]),vec3_add(lo[j],hi[j]));
+                if (!(gap>1e-6) && !separated_meshes(scene,j,i,direction)) {
+                    snprintf(diag,size,"glass %s and %s require proven separation > 1e-6 m (bounds or mesh center axis)",
+                             state->optics[j]->id,state->optics[i]->id);
+                    free(state);return NULL;
+                }
+            }
+        }
+    }
     if (p->area_continuation && !(glass_bounds(scene,state->glass_primitive,&state->guide_lo,&state->guide_hi)>0)) {
         snprintf(diag,size,"surface_path_v1: missing glass bounds for window guidance");
         free(state);return NULL;
@@ -310,7 +378,7 @@ void RuntimeSpectralSurfacePath_GetMetadata(const RuntimeSpectralSurfacePath *st
     for (int i = 0; i < scene->primitiveCount; ++i) {
         double f0;
         const RuntimePrimitive3D *prim = &scene->primitives[i];
-        if (state->mapping[i] >= 0 || i == state->glass_primitive ||
+        if (state->mapping[i] >= 0 || state->optics[i] ||
             !RuntimeSurfaceGraphDielectricF0(prim->source.sceneObjectIndex, &f0)) continue;
         int slot = s->authored_dielectric_count++;
         snprintf(s->authored_dielectrics[slot].id, sizeof(s->authored_dielectrics[slot].id),

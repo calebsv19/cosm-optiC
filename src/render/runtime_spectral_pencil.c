@@ -18,7 +18,9 @@ double RuntimeSpectralCurve_Value(const RuntimeSpectralCurve *curve, double nm) 
     return 1; /* empty curve denotes a neutral response */
 }
 double RuntimeSpectralPencil_Index(const RuntimeSpectralPencil *p, double vacuum_nm) {
-    if (!p->use_n_bk7) return p->constant_ior;
+    return p->use_n_bk7 ? RuntimeSpectralBK7Index(vacuum_nm) : p->constant_ior;
+}
+double RuntimeSpectralBK7Index(double vacuum_nm) {
     /* SCHOTT N-BK7, relative to standard air. Dispersion constants use um^2. */
     double um = RuntimeSpectral_StandardAirNm(vacuum_nm) * 0.001;
     double l2 = um * um;

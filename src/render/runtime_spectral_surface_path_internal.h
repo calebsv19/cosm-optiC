@@ -94,6 +94,8 @@ struct RuntimeSpectralSurfacePath {
     double thermal_light_radius;
     double native_normalization;
     int glass_primitive;
+    const RuntimeSpectralGlass *optics[SPECTRAL_PATH_MATERIALS];
+    RuntimeSpectralGlass fallback;
     Vec3 guide_lo,guide_hi;
     bool volume_caustics;
     RuntimeSpectralPencil *photon_profile;

@@ -4,6 +4,7 @@
 #include "import/runtime_scene_bridge.h"
 
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <unistd.h>
@@ -180,12 +181,30 @@ void ray_tracing_headless_audit_prepared_frame(
         ray_tracing_headless_object_audit_note_primitive_center(entry, primitive);
     }
 
+    Vec3 lo[RAY_TRACING_HEADLESS_OBJECT_AUDIT_MAX], hi[RAY_TRACING_HEADLESS_OBJECT_AUDIT_MAX];
     for (int i = 0; i < frame->scene.triangleMesh.triangleCount; ++i) {
         const RuntimeTriangle3D *triangle = &frame->scene.triangleMesh.triangles[i];
         RayTracingHeadlessObjectAuditEntry *entry =
             ray_tracing_headless_object_audit_ensure_entry(preflight,
                                                            triangle->sceneObjectIndex);
         if (!entry) continue;
+        /* Mesh primitives have no plane origin. Project the evaluated world bounds. */
+        if (entry->primitive_count==1 && triangle->primitiveIndex>=0 &&
+            triangle->primitiveIndex<frame->scene.primitiveCount &&
+            frame->scene.primitives[triangle->primitiveIndex].kind==RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH) {
+            int index=(int)(entry-preflight->object_audit);
+            Vec3 *l=&lo[index], *h=&hi[index];
+            if (!entry->triangle_count) *l=*h=triangle->p0;
+            Vec3 points[]={triangle->p0,triangle->p1,triangle->p2};
+            for (int k=0;k<3;++k) {
+                Vec3 v=points[k];
+                *l=vec3(fmin(l->x,v.x),fmin(l->y,v.y),fmin(l->z,v.z));
+                *h=vec3(fmax(h->x,v.x),fmax(h->y,v.y),fmax(h->z,v.z));
+            }
+            entry->center_x=(l->x+h->x)*.5;
+            entry->center_y=(l->y+h->y)*.5;
+            entry->center_z=(l->z+h->z)*.5;
+        }
         entry->triangle_count += 1;
     }
 

@@ -18,18 +18,37 @@ static bool surface_opaque_dielectric_parse(json_object *row, RuntimeSpectralPat
 }
 static bool surface_glass_parse(json_object *m, RuntimeSpectralPencil *out) {
     const char *model = "schott_n_bk7";
-    if (out->glass_id[0] || !ONLY(m, "object_id", "model", "glass", "ior", "absorption_per_m") ||
-        !object_id(m, "object_id", out->glass_id) ||
-        (json_object_object_get_ex(m, "glass", NULL) && !RayTracingJsonGetString(m, "glass", &model)) ||
-        (json_object_object_get_ex(m, "absorption_per_m", NULL) &&
-         !number(json_object_object_get(m, "absorption_per_m"), 0, 10000, &out->surface_path.caustic_absorption)))
+    if (out->glass_count >= SPECTRAL_PATH_MATERIALS) return false;
+    RuntimeSpectralGlass *g = &out->glasses[out->glass_count];
+    json_object *curve = NULL;
+    if (!ONLY(m, "object_id", "model", "glass", "ior", "absorption_per_m", "absorption_450_550_650_per_m") ||
+        !object_id(m, "object_id", g->id) ||
+        (json_object_object_get_ex(m, "glass", NULL) && !RayTracingJsonGetString(m, "glass", &model)))
         return false;
-    if (!strcmp(model, "schott_n_bk7")) {
-        out->use_n_bk7 = true;
-        return !json_object_object_get_ex(m, "ior", NULL);
+    for (int i=0; i<out->glass_count; ++i)
+        if (!strcmp(g->id, out->glasses[i].id)) return false;
+    if (json_object_object_get_ex(m, "absorption_450_550_650_per_m", &curve)) {
+        if (json_object_object_get_ex(m, "absorption_per_m", NULL) ||
+            !json_object_is_type(curve,json_type_array) || json_object_array_length(curve)!=3) return false;
+        for (int i=0;i<3;++i)
+            if (!number(json_object_array_get_idx(curve,i),0,10000,&g->extinction[i])) return false;
+        g->tinted=true;
+    } else if (json_object_object_get_ex(m,"absorption_per_m",NULL) &&
+               !number(json_object_object_get(m,"absorption_per_m"),0,10000,&g->absorption)) return false;
+    g->bk7 = !strcmp(model, "schott_n_bk7");
+    if (g->bk7) {
+        if (json_object_object_get_ex(m,"ior",NULL)) return false;
+    } else if (strcmp(model,"constant") || !number(json_object_object_get(m,"ior"),1.0001,3,&g->ior))
+        return false;
+    if (out->glass_count == 0) {
+        /* Preserve the single-object map and calibration interface. */
+        strcpy(out->glass_id,g->id);
+        out->use_n_bk7=g->bk7;
+        out->constant_ior=g->ior;
+        out->surface_path.caustic_absorption=g->absorption;
     }
-    return !strcmp(model, "constant") &&
-        number(json_object_object_get(m, "ior"), 1.0001, 3, &out->constant_ior);
+    ++out->glass_count;
+    return true;
 }
 
 static bool surface_sampling_choice(json_object *options,const char *key,
@@ -282,7 +301,8 @@ static bool surface_path_parse(json_object *s, const char *dir, int width, int h
         ++p->material_count;
     }
     for (int i = 0; i < p->material_count; ++i)
-        if (!strcmp(p->materials[i].object_id, out->glass_id)) return false;
+        for (int j=0;j<out->glass_count;++j)
+            if (!strcmp(p->materials[i].object_id,out->glasses[j].id)) return false;
     if (probes) {
         if (!json_object_is_type(probes, json_type_array) ||
             json_object_array_length(probes) > SPECTRAL_PATH_PROBES) return false;

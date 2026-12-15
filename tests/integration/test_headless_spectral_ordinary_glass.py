@@ -91,6 +91,40 @@ def qualify(root, cli, *, package_config=None):
     if package_config is not None:
         print('PASS staged worker launcher ordinary V3 glass, photon map and verified raw XYZ film')
         return
+    def pair(document, settings, *, offset=.42, absorption=(3, .2, .01),
+             second_id='bead', passes=0, reverse=False):
+        first = document['objects'][-1]
+        first['transform']['position']['x'] = -offset/2
+        second = copy.deepcopy(first)
+        second['object_id'] = 'bead'
+        second['transform']['position']['x'] = offset/2
+        document['objects'].append(second)
+        settings.update(samples=12, caustics={'passes':passes})
+        settings['materials'].append(dict(object_id=second_id, model='smooth_glass',
+            glass='constant', ior=1.32, absorption_450_550_650_per_m=absorption))
+        if reverse:
+            settings['materials'].reverse()
+
+    twin = run('twin', pair)
+    optics = twin['smooth_glass']
+    assert [row['object_id'] for row in optics['objects']] == ['lens', 'bead']
+    assert optics['camera_transmissions'] > 0 and not twin['photon_maps_used']
+    flipped = run('swapped', lambda d,p: pair(d,p,reverse=True))
+    assert flipped['film_components_xyz'] == twin['film_components_xyz']
+    dry = run('dry_pair', lambda d,p: pair(d,p,absorption=[0,0,0]))
+    assert dry['film_components_xyz']['total'][1] > twin['film_components_xyz']['total'][1]
+    for case, options in [('touch', dict(offset=.366)), ('overlap', dict(offset=.31)),
+                          ('nested', dict(offset=0)), ('stale', dict(second_id='gone')),
+                          ('duplicate', dict(second_id='lens')), ('mapped_pair', dict(passes=1)),
+                          ('negative_curve', dict(absorption=[1,-1,0])),
+                          ('short_curve', dict(absorption=[1,2]))]:
+        run(case, lambda d,p: pair(d,p,**options), valid=False)
+    run('eye_inside', pair, valid=False, view={'camera_position':v(.21,0,.28)})
+    def diagonal(document, settings):
+        pair(document, settings, offset=.30)
+        document['objects'][-1]['transform']['position']['y'] = .25
+    assert run('diagonal',diagonal)['smooth_glass']['camera_transmissions'] > 0
+    print('PASS separate closed glasses, order, extinction and conservative refusals')
     disabled = run('export_disabled', lambda _,p:p.update(linear_components=False))
     assert (root/'default/frames/frame_0000.bmp').read_bytes() == (root/'export_disabled/frames/frame_0000.bmp').read_bytes()
     assert full['film_components_xyz'] == disabled['film_components_xyz']

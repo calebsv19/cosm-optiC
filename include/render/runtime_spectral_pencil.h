@@ -330,6 +330,16 @@ typedef struct {
     RuntimeSpectralPathProbe probes[SPECTRAL_PATH_PROBES];
 } RuntimeSpectralSurfacePathReadout;
 typedef struct {
+    char id[64];
+    double ior, absorption;
+    bool bk7;
+    /* Optional piecewise linear extinction at 450, 550 and 650 nm. */
+    bool tinted;
+    double extinction[3];
+} RuntimeSpectralGlass;
+typedef struct {
+    int glass_count;
+    RuntimeSpectralGlass glasses[SPECTRAL_PATH_MATERIALS];
     RuntimeSpectralSurfacePathConfig surface_path;
     bool legacy_direct; /* Explicit opt-out; omission resolves ordinary V3 surface transport. */
     RuntimeSpectralSamplingConfig sampling;
@@ -420,6 +430,7 @@ bool RuntimeSpectralLamp_PrepareModel(RuntimeSpectralLamp *lamp, double watts, d
                                       const double weight[4]);
 double RuntimeSpectral_Uniform64(uint64_t id);
 double RuntimeSpectralCurve_Value(const RuntimeSpectralCurve *curve, double nm);
+double RuntimeSpectralBK7Index(double vacuum_nm);
 double RuntimeSpectralPencil_Index(const RuntimeSpectralPencil *p, double vacuum_nm);
 bool RuntimeSpectralPencil_Trace(const RuntimeScene3D *scene, const RuntimeSpectralPencil *p,
                                  const RuntimeSpectralPencilLine *line, double index, Ray3D ray,

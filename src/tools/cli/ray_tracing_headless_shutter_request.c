@@ -252,6 +252,8 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
             return refuse(diag, size, "shutter supports inline planes and boxes plus one pinned smooth-glass mesh");
         }
     }
+    if (q->profile.glass_count>1 || q->profile.glasses[0].tinted)
+        return refuse(diag,size,"multiple or spectrally absorbing glasses require sharp V3 frames");
     if (q->override_lens) {
         if (recorded_volume || !q->profile.surface_path.enabled)
             return refuse(diag, size, "camera_lens override requires ordinary V3 surface transport");

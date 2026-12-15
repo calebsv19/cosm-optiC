@@ -39,7 +39,7 @@ static bool prepare_thermal_plane(RuntimeSpectralSurfacePath *state, int index, 
         const RuntimePrimitive3D *primitive = &state->scene->primitives[i];
         if (strcmp(primitive->source.objectId, emission->object_id)) continue;
         if (thermal->primitive < 0 && primitive->kind==RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH &&
-            !p->growth[index].width && i!=state->glass_primitive) {
+            !p->growth[index].width && !state->optics[i]) {
             if (!prepare_mesh_faces(thermal,state->scene,i,emission->object_id,diag,size)) return false;
             thermal->primitive=i;
             continue;
