@@ -813,10 +813,14 @@ Camera event counts combine all bodies.
 The multi-object and three-coefficient options require closed meshes, exterior
 camera and emitter, ordinary roulette and camera continuation. They exclude
 photon maps, area guidance, media, thermal emitters, split branches and physical
-shutter. The camera aperture must clear each world bounding box. For each glass
-pair the renderer requires a gap greater than one micrometer on a world axis
-or along the axis between box centers projected against all triangle vertices.
-This conservative check can reject separated shapes. Tangency, overlapping
+shutter. The camera aperture and each glass pair must clear a one-micrometer
+margin. Overlapping world bounds trigger a separating-plane search that
+projects every relevant triangle vertex. It starts along the center axis,
+then uses extreme vertices to refine the direction. The aperture uses an
+enclosing ball. The search stops after 24 directions per pair or 16 million
+triangle visits across unresolved pairs per admission. This conservative
+check can reject separated shapes, particularly with overlapping convex
+hulls. Tangency, overlapping
 interiors and nesting remain unsupported. A faceted sphere can have clearance
 where ideal spheres touch. Verify admission on every evaluated pose.
 

@@ -98,12 +98,37 @@ set `inspection.preset` to `glass_studio`, `render.integrator_3d` to
 `inspection.glass_studio` budget in the summary. The helper refuses to
 continue without that receipt.
 
-Use at most 32 primitives and 2,073,600 pixels. Transparent objects require
-closed triangle meshes, an explicit solid glass transport override, full
-transmission, zero roughness and IOR above one. Start outside their bounding
-boxes. Each pair needs more than one micrometer of proven separation along a
-world axis or the line between bounds centers. Tangencies and some disjoint
-meshes fail this conservative test. Opaque receivers use Direct Light.
+The default film budget is 2,073,600 pixels. For a larger film, supply
+`--studio-pixel-budget` explicitly. Width × height × passes must fit
+8,294,400 camera samples per request. For example, a 2560 × 1440 preflight
+can use `--size 2560 1440 --studio-passes 2 --studio-pixel-budget 3686400`.
+This trades passes for resolution. The summary reports camera samples and
+the maximum number of glass continuations. These exclude light visibility
+rays and acceleration work. Larger films also require more memory. Preflight
+does not guarantee enough memory for rendering.
+
+Try `--studio-exposure-ev 1.5 --studio-card-gain 1.35` to brighten a dark
+preview. Exposure scales linear RGB across the whole image before display
+mapping (−6 to +6 stops, default zero). Card gain scales the two fixed
+studio patterns on glass escape rays (0–8, default one, zero disables).
+Cards also follow the main light intensity clamped to [0,1]. To change
+receiver lighting, edit the native lights. The helper accepts these controls
+with pinned inputs and verifies their receipts. Raw inspection keys are
+`studio_exposure_ev`, `studio_card_gain` and `studio_pixel_budget`.
+
+Opaque objects use Direct Light and consume no glass slots. The native input
+loader still limits mesh assets and instances to 128 each. Transparent
+objects require closed triangle meshes, an explicit solid glass transport
+override, full transmission, zero roughness and IOR above one. Keep the
+camera outside glass. When world bounds overlap, a bounded search checks
+candidate separating planes against all mesh vertices. Every glass pair
+and the camera must clear a one-micrometer margin. Touching, nesting and
+overlaps are unsupported. Disjoint concave meshes or exhausted searches
+can still fail. Simplify meshes or increase clearance for inspection.
+For opaque framing checks, omit the preset and use plain Direct Light.
+For spectral transport see the V3 workflow below, which has its own
+32-primitive tables and additional material constraints.
+
 Exclude curves, volumes, emissive geometry, compound ingestion, adaptive
 sampling, denoising, sampling windows, checkpoints and lobe sample overrides.
 
