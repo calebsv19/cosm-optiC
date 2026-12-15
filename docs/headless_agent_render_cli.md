@@ -218,6 +218,31 @@ receiver lighting, edit the native lights. The helper accepts these controls
 with pinned inputs and verifies their receipts. Raw inspection keys are
 `studio_exposure_ev`, `studio_card_gain` and `studio_pixel_budget`.
 
+For smooth round glass, optionally add `--studio-spheres spheres.json`
+to either preview command. The file maps exact mesh object IDs to positive
+**local** radii about the mesh pivot, for example `{"amber":1,"clear":0.5}`.
+Raw requests use the same map in `inspection.studio_spheres` (nonempty,
+under 4096 bytes in compact JSON). A local unit sphere uniformly scaled
+by 0.18 has world radius 0.18. Translation and rotation use the evaluated
+placement. This explicit approximation replaces facets and normals during
+native TLAS tracing only. It can move silhouettes and reflections. The
+editor, picking, saved assets and unlisted objects keep their original
+geometry. Scene loading, world mesh preparation and BLAS setup still run.
+
+Each selected ID must resolve to one closed, outward-facing plain glass
+mesh with positive uniform scale. Avoid face materials, texture bindings,
+material stacks and graphs. World radius must be in [0.0001, 100000] and
+center distance from the world origin below 100 million radii. Vertex radii
+must agree within one part per million, facet planes must lie at least
+99% of the radius from center and the signed solid angle must match 4π
+within 0.00001 steradians. Camera and pair clearance use the ideal sphere.
+If preflight refuses an entry, omit that ID to keep the mesh. No inference
+uses filenames or collision shapes. Verify `inspection.studio_spheres` and
+`scene_acceleration_trace_summary` counters `studio_sphere_tests`,
+`studio_sphere_hits` and `blas_calls`. Hits count candidate intersections
+before final visibility. Analytic hits retain object and primitive identity
+and have no triangle index or face attributes.
+
 Opaque objects use Direct Light and consume no glass slots. The native input
 loader still limits mesh assets and instances to 128 each. Transparent
 objects require closed triangle meshes, an explicit solid glass transport
