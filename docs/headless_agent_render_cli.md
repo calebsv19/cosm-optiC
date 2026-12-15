@@ -1,6 +1,38 @@
 # RayTracing Headless Agent Render CLI
 
 
+## Render an authored scene or frame range
+
+From the checkout root, select a freshly built CLI and an unused output directory.
+
+```sh
+python3 tools/render_scene_frames.py path/to/scene.json \
+  --cli path/to/ray_tracing_render_headless --out new-range \
+  --mode disney_v3_spectral --size 320 180 --start 2 --count 3 --render
+```
+
+Omit `--render` for preflight alone. The helper keeps the original scene location
+for relative assets. Supply `--inspection camera.json` for an inspection object
+with camera position, look-at and zoom. The native validator decides admission.
+The helper passes the selected integrator through unchanged. It stops on a refusal,
+records native diagnostics and leaves completed frames in place. Use a new output
+directory for a retry. Keep inputs and their dependencies stable throughout.
+The helper checks the scene and generated requests between calls. It does not
+seal external assets.
+
+Direct Light (`direct_light`) and RGB Disney (`disney`, `disney_v2`) use the
+native multi-frame loop. Direct Light can accept a glass scene and display opaque
+shading. Verify transmission separately. For ordinary V3 the helper preflights
+every address and then invokes one sharp render per address. A static scene
+repeats its pose unless the scene itself supplies time-varying inputs.
+`events.jsonl` contains ordered absolute indices, relative BMP paths, hashes
+and invocation timings. No frame rate, motion interpolation or encoding is implied.
+
+The summary reports `evaluated_camera.zoom` with the evaluated vertical field
+of view. For a single mesh primitive the object audit projects the midpoint
+of the evaluated world bounds. A center inside the film can still be occluded.
+Inspect primary hit counts and the rendered pixels as well.
+
 ## Selecting a qualified renderer
 
 For opt-in, single-image physical exposure using an authored continuous timeline, see

@@ -750,6 +750,43 @@ translation, see [V3 physical shutter](v3_physical_shutter.md).
 
 ## Smooth glass and surface caustics
 
+### Separate closed glass objects in sharp camera paths
+
+For multiple glass bodies set `caustics.passes` to zero and include one row per
+stable mesh object ID in the saved `surface_path_v1` profile. This fragment
+uses two instances that may share the same mesh asset.
+
+```json
+{
+  "caustics": {"passes": 0},
+  "materials": [
+    {"object_id": "lens", "model": "smooth_glass", "absorption_per_m": 0.2},
+    {"object_id": "bead", "model": "smooth_glass", "glass": "constant", "ior": 1.39,
+     "absorption_450_550_650_per_m": [8, 2, 0.1]}
+  ]
+}
+```
+
+The three coefficients give Beer–Lambert extinction per meter at 450, 550
+and 650 nm. The renderer interpolates linearly and holds the endpoint values
+outside that range. Supply either the scalar or the three coefficients.
+Native opaque objects can remain unlisted. Use native lighting or one explicit
+area source. Inspect `spectral_transport.smooth_glass.objects` for the full
+binding list. The legacy glass ID and model describe its first row.
+Camera event counts combine all bodies.
+
+The multi-object and three-coefficient options require closed meshes, exterior
+camera and emitter, ordinary roulette and camera continuation. They exclude
+photon maps, area guidance, media, thermal emitters, split branches and physical
+shutter. The camera aperture must clear each world bounding box. For each glass
+pair the renderer requires a gap greater than one micrometer on a world axis
+or along the axis between box centers projected against all triangle vertices.
+This conservative check can reject separated shapes. Tangency, overlapping
+interiors and nesting remain unsupported. A faceted sphere can have clearance
+where ideal spheres touch. Verify admission on every evaluated pose.
+
+### Single glass with photon mapping
+
 Add one smooth glass material to the saved `surface_path_v1.materials` list.
 Its object must be a closed runtime mesh. The other objects in this profile
 are matte planes. Use an explicit rectangular spectral area light and start
