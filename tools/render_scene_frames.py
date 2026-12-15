@@ -51,7 +51,7 @@ def main():
         if key in studio_options and not low <= studio_options[key] <= high:
             parser.error(f'{key} must be in [{low}, {high}]')
     if (args.profile or args.rgb_anchors or args.replace_native_lights or
-            (args.frames_pin and not studio)) and not args.derive_glass:
+            (args.frames_pin and args.render and not studio)) and not args.derive_glass:
         parser.error('glass projection options require --derive-glass')
     if args.workers is not None and (args.mode != 'disney_v3_spectral' or not 1 <= args.workers <= 64):
         parser.error('--workers requires V3 and a value from 1 through 64')
@@ -120,6 +120,11 @@ def main():
                         if observations:
                             print(json.dumps(dict(start=start, origin=origin, lighting='native',
                                                   preset='glass_studio')), file=events, flush=True)
+                    if observations and not studio and not args.derive_glass:
+                        # Discovery can inspect raw native routes on the same pinned pose.
+                        # Rendering pinned sequences still requires an admitted optical route.
+                        print(json.dumps(dict(start=start, origin=origin, lighting='native')),
+                              file=events, flush=True)
                     if args.workers is not None:
                         payload['resources'] = dict(max_workers=args.workers)
                     if inspection is not None and not studio:

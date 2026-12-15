@@ -79,6 +79,23 @@ def check(root, cli):
     g=json.loads((out/'render_0.json').read_text())['spectral_transport']['smooth_glass']
     assert g['camera_transmissions']>0 and [r['object_id'] for r in g['objects']]==['violet','honey']
     assert json.loads(scene_path.read_text())==scene
+    compare=[sys.executable,'-B',REPO/'tools/preflight_scene_modes.py',scene_path,
+             '--cli',cli,'--size','96','64','--inspection',view]
+    def probe(name, options, expected):
+        target=root/name
+        result=subprocess.run(compare+['--out',target]+options,capture_output=True,timeout=60)
+        assert result.returncode==expected, result.stderr
+        report=json.loads(result.stdout)
+        assert report==json.loads((target/'modes.json').read_text()) and not list(target.rglob('*.bmp'))
+        return report['results']
+    success=probe('native',['--modes','direct_light','glass_studio'],0)
+    assert success[1]['budget']['max_interface_depth']==8 and success[1]['approximations']
+    probes=probe('compare',['--modes','invalid_mode','disney_v3_spectral','--derive-glass','--rgb-anchors'],1)
+    assert probes[0]['stage']=='native' and not probes[0]['admitted']
+    assert probes[-1]['admitted'] and probes[-1]['bindings']==sources and probes[-1]['approximations']
+    rejected=probe('refusal',['--modes','disney_v3_spectral','--derive-glass'],1)
+    assert rejected[-1]['stage']=='helper' and 'honey' in rejected[-1]['reason']
+    print('PASS receipt-backed mode probes, explicit projection and refusal stages')
     def sha(path):
         return hashlib.sha256(path.read_bytes()).hexdigest()
     report=root/'frames.json'
