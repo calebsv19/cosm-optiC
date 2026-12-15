@@ -495,6 +495,13 @@ Control IDs and paths must be unique within a draw. Controls on separate
 draws can have the same name. Use the producer to edit the plan and
 regenerate the sealed range.
 
+A selected draw can share its original mesh with an unedited plain indexed
+peer. Keep the peer's original geometry reference, path, digest and material
+row. Omit graph assignments, graph defaults and sampled surface fields on
+plain peers, including empty aliases. The reader rejects competing
+`objectGraph` or `graphBindings` entries and checks each material sample
+against the source before applying any separately recorded placement.
+
 Each `keys_ms` list contains strictly increasing nonnegative integer times
 paired with finite absolute values. The first key must cover the earliest
 observation. Selection uses integer milliseconds even above 2^53. Every
