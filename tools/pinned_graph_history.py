@@ -36,7 +36,7 @@ def assignment(scene, plan):
     catalog = layout(scene)
     mesh = one(catalog['objects3d'], 'persistentId', draw)['meshAssetInstance']
     owners = [obj['persistentId'] for obj in catalog['objects3d']
-              if obj['meshAssetInstance']['namedGraph'] == plan['graph']]
+              if obj['meshAssetInstance'].get('namedGraph') == plan['graph']]
     check(owners == [draw] and not mesh.get('graphBindings')
           and [member['placement'], member['part']] == [placement,part], 'wrong or shared graph assignment')
     doc = catalog['namedGraphs'][plan['graph']]
@@ -80,7 +80,44 @@ def selection(track, tick):
     return dict(control=track['control'],path=track['path'],key_index=i,value=keys[i][1])
 
 
+def check_mesh_assignments(scene):
+    # Only a direct named assignment participates in an edit. A plain mesh
+    # keeps its original geometry, ordinary material row and exact asset path.
+    snapshot = layout(scene)
+    index = scene['extensions']['shared_objects']
+    runtime = {obj['object_id']:obj for obj in scene['objects']}
+    meshes = {obj['persistentId']:obj['meshAssetInstance'] for obj in snapshot['objects3d']}
+    rows = scene['extensions']['ray_tracing']['authoring']['object_materials']
+    materials = {row['object_id']:row for row in rows}
+    check(len(meshes)==len(snapshot['objects3d']) and len(runtime)==len(scene['objects'])
+          and len(materials)==len(rows) and meshes.keys()==runtime.keys()==index['draws'].keys()==materials.keys(),
+          'expected unique indexed mesh assignments')
+    for key,mesh in meshes.items():
+        obj = runtime[key]
+        ext = obj['extensions']
+        line = ext['line_drawing']
+        ray = ext.get('ray_tracing',{})
+        check(obj['object_type']=='mesh_asset_instance' and not {'objectGraph','graphBindings'} & mesh.keys(),
+              f'{key}: expected direct graph assignment or plain mesh')
+        if 'namedGraph' in mesh:
+            name = mesh['namedGraph']
+            check(isinstance(name,str) and name and name in snapshot['namedGraphs']
+                  and ray.get('surface_sampling',{}).get('channels')
+                  and ray.get('surface_mapping') and line.get('surface_field_source'), f'{key}: incomplete named graph assignment')
+            continue
+        ref = obj['geometry_ref']
+        path = line['runtime_mesh_path']
+        member = index['draws'][key]
+        part = snapshot['objectFramework']['definitions'][member['definition']]['parts'][member['part']]
+        check(not {'surface_sampling','surface_mapping'} & ray.keys() and 'surface_field_source' not in line
+              and 'surface_graph' not in materials[key] and mesh['runtimePath']==path
+              and 'sample' not in member and not part.get('graph_defaults')
+              and mesh['assetId']==ref['id']==member['geometry_id'] and ref['kind']=='mesh_asset'
+              and index['assets'][path]==part['source_sha256']==ref.get('sha256',part['source_sha256']), f'{key}: inconsistent plain mesh')
+
+
 def validate_plan(report, plan, source):
+    check_mesh_assignments(source)
     files = report['files']
     check(report['origin']['profile']==plan['profile'] and plan['profile'] in PROFILES
           and plan['source']==report['source']==report['parent']==files['scenes/source.json']
@@ -152,7 +189,7 @@ def bind_sample(trial, scene, draw, baseline):
         check(identity(initial)==identity(sampled), f'{draw}: changed source response')
     assets = trial['extensions']['shared_objects']['assets']
     peers = {channel['path'] for obj in trial['objects'] if obj['object_id']!=draw
-             for channel in obj['extensions']['ray_tracing']['surface_sampling']['channels'].values()}
+             for channel in obj['extensions'].get('ray_tracing',{}).get('surface_sampling',{}).get('channels',{}).values()}
     for key,prior in original.items():
         field = selected[key]
         check(assets[prior['path']]==prior['sha256'], f'{draw}: wrong source field')
