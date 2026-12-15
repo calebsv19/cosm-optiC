@@ -725,6 +725,41 @@ The cap is uniform radiance inside its cone and dark outside; 180 degrees gives
 an all-sphere reference environment. It is prescribed spectral illumination,
 not an atmospheric sunset simulation.
 
+For sharp surface paths, `studio_disks_v1` combines distant circular sources.
+Use this object as `surface_path_v1.light`. All disks share one spectrum.
+With smooth glass set `caustics.passes` to zero. Omit the caustics block on
+opaque-only scenes.
+
+```json
+{
+  "type": "studio_disks_v1",
+  "spectrum": {"continuum": [[380, 0.007], [780, 0.007]]},
+  "disks": [
+    {"axis": [0, 0, 1], "half_angle_deg": 90, "gain": 0.024},
+    {"axis": [-0.45, 0.6, 1], "half_angle_deg": 39, "gain": 0.57},
+    {"axis": [0.95, -0.15, 0.45], "half_angle_deg": 26, "gain": 0.14}
+  ]
+}
+```
+
+Supply 1–8 nonzero world directions pointing toward sources. Angular radii
+span 1–180 degrees and radiance gains span 0.000001–10000. Radiance adds in
+overlaps. Camera, reflected, transmitted and shadow rays see the same angular
+field. Sources have no finite position, distance falloff or parallax.
+The sampler selects a disk in proportion to gain times solid angle and samples
+uniformly within it. At any direction the density is the sum of gains of all
+covering disks divided by `studio_integrated_gain_sr`. Both direct sampling
+and continuation use this density for multiple importance sampling.
+The receipt groups disks as one environment source and reports
+`environment_policy`, `studio_disk_count` and the integrated gain.
+
+Use this lighting with vacuum surface paths and ordinary roulette. Media,
+thermal sources, photon maps, guided continuation, optical splitting and
+physical shutter are excluded. Compare a few poses before committing to a
+sequence. Broad fill can soften highlights and reduce color separation.
+For a matched comparison keep exposure, sample count, camera sampler and
+wavelength sampler fixed across profiles.
+
 Source `lines` are up to 16 `[vacuum_nm, integrated_radiance]` pairs, in
 W/(m² sr) per line. `continuum` is 2–32 piecewise-linear
 `[vacuum_nm, radiance_per_nm]` knots, in W/(m² sr nm). Both may coexist.
