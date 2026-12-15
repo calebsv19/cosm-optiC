@@ -10,6 +10,7 @@ import subprocess
 import pinned_render_context as contexts
 from pinned_surface_history import identity
 from pinned_placement_material import COUPLED, WITH_PLAIN
+from pinned_graph_history import baked_history_identity
 from pinned_material_shots import ratio, verify_presentation
 from render_range_video import RANGE_PROFILES, deliver
 from render_scene_frames import digest, main as run_range, projection_arguments
@@ -86,8 +87,16 @@ def check_bake(base, obs, settings):
                 and ('plain_motion' in plan)==('plain_motion' in composition)
                 and plan.get('plain_motion')==composition.get('plain_motion'), 'stale bake composition profile or motion')
         require(plan['pin']==files['scenes/source.json'] and plan['placement_pin']==files['poses/recording.json']
-                and identity(plan['history'])==files['graph_keys.json'] and identity(plan['mapping'])==files['composition.json'],
-                'stale bake plan source or history')
+                and baked_history_identity(plan['history'])==files['graph_keys.json'], 'stale bake plan source or history')
+        mapping = plan['mapping']
+        if isinstance(mapping,dict):
+            require(set(mapping)=={'hold'}, 'expected one compact hold')
+            rows = read_strict(obs.path('composition.json').read_bytes())
+            hold = identity(mapping['hold'])
+            require(isinstance(rows,list) and len(rows)==settings['count']
+                    and all(identity(row)==hold for row in rows), 'stale expanded hold')
+        else:
+            require(isinstance(mapping,list) and identity(mapping)==files['composition.json'], 'stale bake plan mapping')
         require(Fraction(plan['fps'])==Fraction(settings['rate']) and plan['size']==settings['size'],
                 'stale bake plan rate or dimensions')
 

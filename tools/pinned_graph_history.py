@@ -73,6 +73,25 @@ def tracks_by_draw(plan):
     return groups
 
 
+def baked_history_identity(history):
+    """Mirror the producer's value conversion and track ordering on a private copy."""
+    plan = deepcopy(history)
+    check(plan['profile']==MULTI and isinstance(plan['tracks'],list), 'expected named_history/v2 tracks')
+    for track in plan['tracks']:
+        keys = track['keys_ms']
+        check(isinstance(keys,list) and keys, 'missing graph keys')
+        previous = -1
+        for pair in keys:
+            check(isinstance(pair,list) and len(pair)==2, 'expected time and control value')
+            tick,value = pair
+            check(type(tick) is int and tick>previous and number(value), 'invalid bake key order or value')
+            previous = tick
+            pair[1] = float(value)
+    plan['tracks'].sort(key=lambda track:(track['target'][2],track['control']))
+    tracks_by_draw(plan)
+    return identity(plan)
+
+
 def selection(track, tick):
     keys = track['keys_ms']
     i = bisect_right(keys,tick,key=lambda pair:pair[0])-1
