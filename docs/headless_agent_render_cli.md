@@ -1381,7 +1381,7 @@ accepted and candidate media in a scene-specific `.optic-preview-*` directory.
 
 Use the local Direct Light preview to review framing, camera motion and moving
 objects from a saved authored timeline. It outputs a small MP4 and a JSON
-receipt for review. This mode samples sharp poses with one Direct Light pass.
+receipt for review. The default samples sharp poses with one Direct Light pass.
 Use the Lens and Physical shutter still routes for depth of field and optical
 motion blur.
 
@@ -1410,10 +1410,71 @@ The default is 256 × 144, a three-frame sample step and H.264 with `libx264`.
 Set even `--width` and `--height` to match the intended aspect.
 `--ambient 0.65` can supply temporary RGB ambient fill for a spectral-only
 scene. The optional `--encoder mpeg4` is an explicit format choice. Encoder
-admission runs before rendering. The first version supports nonnegative authored frame addresses, inline
+admission runs before rendering. The default supports nonnegative authored frame addresses, inline
 primitives and self-contained authored motion, including authored camera rigs and shot
-edits. External assets and recorded simulation attachments use their own
-delivery paths.
+edits. For portable runtime meshes, use a studio profile as described below.
+
+#### Studio lighting on an authored timeline
+
+Use one saved runtime scene for the whole clip. Under
+`extensions.ray_tracing.authoring`, give `scene_timeline` and `camera_rig`
+the same rate and range. Camera shots start at offsets relative to that
+range. Track keys use absolute frame addresses. For a moving mesh or box,
+target `object/<object_id>` with all three enabled scalar channels
+`object/transform/position_x`, `object/transform/position_y` and
+`object/transform/position_z`. Values are absolute scene coordinates.
+Use `camera/position` (vec3), `camera/yaw` and `camera/pitch` (radians)
+on the selected camera ID. Unwrap yaw across ±π before linear interpolation.
+See [native channels](../src/animation/README.md#d1-retained-object-position-authoring)
+and [a two-camera example](../tests/integration/test_animation_preview_studio.py).
+
+For a 20-frame scene starting at zero, run from the checkout with a built CLI
+and a fresh review directory. This example loads the supplied cove lights.
+
+```sh
+python3 -B - <<'PY' > studio.json
+import json
+from pathlib import Path
+cove = json.loads(Path("tests/fixtures/studio_environment/cove.json").read_text())
+print(json.dumps(dict(studio_environment=cove, studio_exposure_ev=1.25,
+                      studio_shadow_mode="stable_chord")))
+PY
+python3 -B tools/animation_preview.py plan --scene scene.json --first 0 --last 19 \
+  --step 1 --width 320 --height 180 --studio-profile studio.json \
+  --studio-passes 4 > studio-plan.json
+python3 -B tools/animation_preview.py render --plan studio-plan.json \
+  --cli /path/to/ray_tracing_render_headless --review studio-preview
+```
+
+The profile is an inspection object containing only `studio_environment`,
+`studio_shadow_mode`, `studio_exposure_ev`, `studio_card_gain`, `studio_spheres`
+or `studio_pixel_budget`. Use `{}` for stock studio settings. See
+[Fast RGB glass inspection](#fast-rgb-glass-inspection) for admission,
+cost and lighting approximations. Keep camera controls in the scene. Omit
+`--ambient`. Each sampled address gets native preflight and one sharp Direct
+Light render with 1–4 passes of that pose. These passes add spatial samples.
+The camera clock can interpolate between keys independently of object time.
+A larger `--step` repeats encoded playback slots between evaluated poses.
+Use `--step 1` to see every authored frame.
+
+Studio plans also accept `mesh_asset_instance` with
+`extensions.line_drawing.runtime_mesh_path` relative to the scene under
+`assets/`. Use self-contained `mesh_asset_runtime_v1` JSON without symlinks
+or parent traversal. The local JSON reader limits each document, including
+the complete receipt, to 4 MiB. Keep all inputs outside the review directory.
+Each distinct mesh path is copied once. Scene, profile or mesh edits require
+a new plan. Simulation attachments, V3 optical checks and final shutter
+handoffs use separate workflows.
+
+The motion receipt records camera, light, animated transforms, object centers,
+sampled primary hit estimates with audit stride, studio budget and frame hashes.
+Native `evaluated_scene_source` 2 indicates the compatibility lighting route
+when the scene has no authored light timeline. Object source 3 identifies
+scene timeline transforms on that route. The clip uses the authored frame
+clock and carries no solver timestamps. Use the verified MP4 for editorial
+review and keep its sibling receipt with the editable sources.
+
+#### Managing review results
 
 Review directories keep one accepted result, one current candidate, and any
 older accepted results explicitly kept for comparison or held by a handoff. After a
