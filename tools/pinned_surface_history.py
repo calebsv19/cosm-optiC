@@ -25,12 +25,16 @@ def exposure_origin(report, record):
           'stale exposure origin')
 
 
-def scheduled_origin(report, record, plan, index, obs):
+def scheduled_origin(report, record, plan, index, obs, ages=None):
     """Bind the presentation address to the separately sealed millisecond observation."""
     origin = report['origin']
     view = origin['revision_view']
-    check(report['recording'] == report['revision'] == view['pin'] == report['files']['plan.json']
-          and report['parent'] == origin['library'] == plan['source']
+    projected = report['files']['plan.json']
+    if not ages:
+        check(report['parent'] == origin['library'] and 'age_responses' not in origin, 'wrong exposure schedule origin')
+    check(report['recording'] == report['revision'] == view['pin']
+          == (report['files']['ages.json'] if ages else projected)
+          and origin['library'] == plan['source']
           and report['source'] == record['runtime_sha256']
           and origin['exposure'] == report['files']['exposure.json']
           and origin['face_table'] == identity(record['faces']), 'wrong exposure schedule origin')
@@ -47,13 +51,17 @@ def scheduled_origin(report, record, plan, index, obs):
     steps = {0: [], plan['duration_ms']: []}
     for b, c, assignment, target in zip(bindings, obs['channels'], plan['assignments'], view['targets']):
         key = b['target'][2]
+        keyed = ages is not None and b['target'][0] == ages['placement']
+        stamp = identity([projected, b])
+        if keyed:
+            stamp = identity([report['recording'], stamp, ages['responses']])
         check(c['profile'] == 'scheduled_exposure' and c['tick'] == tick and c['rate'] == [1000, 1]
               and c['sample_index'] == sample and all(c[k] == b[k] for k in
-              ('target', 'graph', 'authored_graph', 'age', 'support'))
+              ('target', 'graph', 'support'))
               and b['target'][:2] == [target['placement'], target['part']]
               and assignment['placement'] == target['placement'] and assignment['graph'] == b['graph']
               and assignment.get('age') == b['age'] and target['support_sha256'] == b['support']
-              and target['state_sha256'] == identity([report['recording'], b]),
+              and target['state_sha256'] == stamp,
               f'{key}: stale scheduled binding')
         expected = []
         if 'wet_ms' in assignment:
@@ -64,9 +72,28 @@ def scheduled_origin(report, record, plan, index, obs):
         for ms, op in expected:
             steps.setdefault(ms, []).append([target['placement'], op])
         ops = [op for ms, op in expected if ms <= tick]
+        selected = ages['selected'] if keyed else b['age']
+        check(c['age'] == selected, f'{key}: wrong selected age')
+        if keyed and selected is not None:
+            response = ages['response']
+            check(c['face_table'] == response['face_table'] and c['sampling'] == response['sampling']
+                  and c['response_sha256'] == response['response'] == identity(
+                      [plan['source'], selected, c['authored_graph'], c['sampling'], c['face_table']]),
+                  f'{key}: stale selected age response')
+            if 'oxidize' not in ops:
+                ops.append('oxidize')
+        else:
+            check(c['authored_graph'] == b['authored_graph'], f'{key}: stale scheduled graph')
         check(c['state']['events'] == ops and c['age_applied'] is ('oxidize' in ops)
               and c['sha256'] == identity([b['target'], b['support'], c['active_graph'], c['state']]),
               f'{key}: stale scheduled state')
+    if ages:
+        for ms, value in ages['keys']:
+            events = steps.setdefault(ms, [])
+            terminal = [ages['placement'], 'oxidize']
+            if terminal in events:
+                events.remove(terminal)
+            events.append([ages['placement'], 'set_age', value])
     check([s['time_ms'] for s in origin['accepted_steps']] == sorted(steps), 'missing scheduled step')
     for step in origin['accepted_steps']:
         check(step['events'] == steps[step['time_ms']], 'mismatched scheduled events')
@@ -130,9 +157,14 @@ def check_exposure(scene, obs, record, channel, scheduled):
     check(identity(doc) == channel['authored_graph'] and state['events'] == events
           and record['support_sha256'] == channel['support'], f'{key}: stale exposure history')
     graph = doc['graph']
-    node = graph['nodes'][1]
-    check(node['kind'] == 'surface_history' and (scheduled or channel['sha256'] ==
-          identity([channel['support'], identity(record['faces']), node, state])),
+    histories = [i for i, n in enumerate(graph['nodes']) if n['kind'] == 'surface_history']
+    check(len(histories) == 1, f'{key}: expected one surface history node')
+    index = histories[0]
+    node = graph['nodes'][index]
+    if scheduled and channel['age_applied']:
+        check(node['age'] == channel['age'], f'{key}: wrong active graph age')
+    check(scheduled or channel['sha256'] ==
+          identity([channel['support'], identity(record['faces']), node, state]),
           f'{key}: stale exposure state')
     # The v1 display graph retains the coat plus material operations in authored order.
     history = node['history']
@@ -140,7 +172,7 @@ def check_exposure(scene, obs, record, channel, scheduled):
     nodes = history['nodes'][:len(kinds)]
     check([n['kind'] for n in nodes] == kinds, f'{key}: wrong exposure operation order')
     active = dict(node, history=dict(history, nodes=nodes, output=nodes[-1]['id']))
-    check(identity(dict(graph, nodes=[graph['nodes'][0], active, *graph['nodes'][2:]]))
+    check(identity(dict(graph, nodes=[*graph['nodes'][:index], active, *graph['nodes'][index+1:]]))
           == channel['active_graph'], f'{key}: stale active graph')
 
 

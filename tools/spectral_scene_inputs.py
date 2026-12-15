@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 
+from pinned_age_samples import age_projection
 from pinned_surface_history import check_history, exposure_origin, identity, scheduled_origin
 
 
@@ -248,7 +249,11 @@ class Observations:
                 f'wrong camera binding at {index}')
         scene = read_strict(path.read_text())
         self.dependencies(path, scene, observation)
-        record = plan = None
+        record = plan = ages = None
+        files = self.report['files']
+        if 'ages.json' in files or 'age_responses' in (self.report.get('origin') or {}):
+            require({'ages.json','parent.json','plan.json','exposure.json'} <= files.keys(),
+                    'missing age projection inputs')
         if 'exposure.json' in self.report['files']:
             def sealed_doc(name):
                 data = self.path(name).read_bytes()
@@ -257,7 +262,9 @@ class Observations:
             record = sealed_doc('exposure.json')
             if 'plan.json' in self.report['files']:
                 plan = sealed_doc('plan.json')
-                scheduled_origin(self.report, record, plan, index, observation)
+                if 'ages.json' in files:
+                    ages = age_projection(self.report, plan, record, sealed_doc, plan['observations_ms'][index])
+                scheduled_origin(self.report, record, plan, index, observation, ages)
             else:
                 require(self.report['recording'] == self.report['files']['exposure.json'], 'wrong exposure recording')
                 exposure_origin(self.report, record)
@@ -266,6 +273,10 @@ class Observations:
                       request=row['request_sha256'], runtime=observation['runtime'],
                       replaced_inspection=sorted(set(template['inspection'])-set(camera)))
         if history:
+            if ages:
+                response = ages['response']
+                history['age_sample'] = dict(placement=ages['placement'], age=ages['selected'],
+                                             response_sha256=response['response'] if response else None)
             origin['surface_history'] = history
         if 'presentation' in self.report:
             timeline = self.report['presentation']
