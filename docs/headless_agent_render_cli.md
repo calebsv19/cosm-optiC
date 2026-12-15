@@ -78,6 +78,49 @@ of view. For a single mesh primitive the object audit projects the midpoint
 of the evaluated world bounds. A center inside the film can still be occluded.
 Inspect primary hit counts and the rendered pixels as well.
 
+### Render ordered scene and camera pairs
+
+For separately authored stills, pass one `--pose SCENE CAMERA` for each
+playback frame, in order. Use a standalone inspection JSON object for each
+camera file. For example, save this as `view-a.json` and adjust the position
+or zoom for `view-b.json`.
+
+```json
+{
+  "camera_position": {"x": -1.25, "y": -1.4, "z": 1.28},
+  "camera_look_at": {"x": 0, "y": 0, "z": 0.41},
+  "camera_zoom": 1.36
+}
+```
+
+This example takes two editable glass poses and holds the second for an
+additional frame. Set CLI to your current headless executable. Omit
+`--render` for a preflight of the entire list. Use a fresh output path for
+each run and use the returned range_sha256 as RANGE_PIN.
+
+```sh
+python3 -B tools/render_scene_frames.py \
+  --pose opening.json view-a.json --pose lifted.json view-b.json --pose lifted.json view-b.json \
+  --mode glass_studio --studio-environment tests/fixtures/studio_environment/cove.json \
+  --studio-passes 4 --studio-shadow-mode stable_chord --studio-exposure-ev 1.25 \
+  --size 320 180 --cli "$CLI" --out ordered --render
+python3 -B tools/render_range_video.py --range ordered --range-pin "$RANGE_PIN" \
+  --rate 12 --output ordered.mp4
+python3 -B tools/render_range_video.py --range ordered --range-pin "$RANGE_PIN" \
+  --rate 12 --output ordered.mp4 --verify
+```
+
+Use the same scene repeatedly for a camera-only move. Keep the files in
+place. Each output has a distinct index, even if two images are identical.
+The helper checks scene, camera and supported asset hashes and uses the
+[isolated defaults](#select-reproducible-defaults-for-pinned-poses).
+The camera file takes exactly the three fields above. The list supplies
+the count and replaces positional scene, inspection and range selection.
+Use Direct Light, Disney V2, studio or explicitly projected V3. All poses
+run at native frame zero. Receipts identify authored stills and omit solver
+times. Use the authored timeline workflow for camera rigs, motion blur or
+sequence clocks, and `--frames-pin` for producer-sealed observations.
+
 ### Deliver a still range to Capture
 
 Use this local workflow for successful `render_scene_frames.py --render`
@@ -143,12 +186,13 @@ With `--frames-pin`, both discovery and rendering default to the checkout
 `config/` beside the tools. The working directory and its runtime settings
 are ignored. Each native invocation runs in a fresh private directory with a
 temporary copy of the selected scene, animation and material defaults.
-Unpinned launches keep normal native lookup.
+Ordinary single-scene launches keep normal native lookup. The ordered
+`--pose` route uses the same isolation as sealed observations.
 
 - Use `--defaults-dir /absolute/path/to/config` on both commands to select
   your own `animation_config.json`, `scene_config.json` and `materials/`.
-  Supply the six named presets from the checkout. Additional JSON presets
-  have directory-order-dependent slot IDs and are refused.
+  Keep the six named presets from the checkout. For additional files
+  [specify the native material slots](#bind-additional-material-presets).
 - Alternatively set an absolute `RAY_TRACING_PROGRAM_ROOT` to use its
   `config/` and prefer each corresponding file in `data/runtime/` when
   present. Combining this with `--defaults-dir` is refused. Use a clean
@@ -165,6 +209,38 @@ Unpinned launches keep normal native lookup.
   `source.inputs.render_context`. No configuration documents are embedded.
   Verification checks current files and the context on every native event.
   Earlier v1 receipts remain verifiable with their original evidence only.
+
+### Bind additional material presets
+
+The six fixed filenames under `materials/` are `default.json` (0),
+`mirror.json` (1), `rough_metal.json` (2), `glossy.json` (3),
+`emissive.json` (4) and `transparent.json` (5). The native library has
+16 slots total. Ordinary app launches still append extra JSON files in
+directory enumeration order. For isolated `--frames-pin` and `--pose` runs,
+supply the intended existing numeric IDs. One additional file can only be
+slot 6. With two or more, specify every extra basename once, using consecutive
+slots starting at 6. Keep the same flags during discovery and rendering.
+
+```sh
+python3 -B tools/preflight_scene_modes.py observations --frames-pin "$PIN" \
+  --defaults-dir "$CONFIG" --material-slot 6 mint.json --material-slot 7 copper.json \
+  --modes direct_light disney_v2 --cli "$CLI" --out material-check
+python3 -B tools/render_scene_frames.py observations --frames-pin "$PIN" \
+  --defaults-dir "$CONFIG" --material-slot 6 mint.json --material-slot 7 copper.json \
+  --mode disney_v2 --size 320 180 --cli "$CLI" --out material-pass --render
+```
+
+Use a freshly built CLI. Confirm existing IDs from your original bindings
+before choosing the order. The helper never rewrites saved IDs. Each active
+custom assignment in `extensions.ray_tracing.authoring.object_materials`
+must identify one object with a numeric `material_id` confirmed in the
+native object audit. The usual object overrides still apply, including
+`object_color` over preset base color. A preset's display name is descriptive
+and can repeat. Case-equivalent filenames, conflicting numeric ID fields,
+missing or duplicate bindings and excess files are rejected. The selected
+slot mapping uses filename and content hashes in the context. A custom slot
+does not inherit the special native transport of mirror or transparent merely
+by copying its fields. Use the fixed transport slots for those effects.
 
 ### Render ordinary pinned RGB poses
 
