@@ -2,6 +2,7 @@
 from fractions import Fraction
 from pathlib import Path
 from pinned_macro import validate_macro
+from pinned_material_shots import material_shots
 import hashlib
 import json
 import math
@@ -209,6 +210,7 @@ class Observations:
         data = (root/'frames.json').read_bytes()
         require(hashlib.sha256(data).hexdigest() == pin, 'wrong frame report pin')
         self.report = read_strict(data)
+        self.material_shots = material_shots(self.report)
         self.parent = None
         self.macro = None
         has_macro = 'macro' in (self.report.get('origin') or {})
@@ -303,6 +305,8 @@ class Observations:
         if 'presentation' in self.report:
             timeline = self.report['presentation']
             shot = timeline['frames'][index]
+            if self.material_shots:
+                origin.update(material_shots=self.material_shots, camera_source=timeline['cameras'][shot['camera_id']])
             rate = Fraction(*timeline['rate'])
             require(rate > 0 and len(timeline['frames']) == len(self.report['frames'])
                     and shot['frame'] == timeline['frames'][0]['frame'] + index

@@ -227,29 +227,7 @@ def main():
                                             stdout=subprocess.PIPE if context else log,
                                             stderr=subprocess.STDOUT, **launch)
                     if context:
-                        # Native startup logs may contain local settings. Keep only
-                        # selection evidence and the separate native summary.
-                        messages = result.stdout.splitlines()
-                        for kind in ('scene','animation'):
-                            line = f'INFO: Loaded {kind} config from: config/{kind}_config.json'
-                            if not result.returncode and messages.count(line.encode()) != 1:
-                                raise SystemExit(f'unconfirmed pinned {kind} settings')
-                            if line.encode() in messages:
-                                print(line, file=log)
-                        slot_count = len(context.get('slot_filenames_sha256', {}))
-                        if slot_count and not result.returncode:
-                            line = f'INFO: Loaded {slot_count} pinned material slots'
-                            if messages.count(line.encode()) != 1:
-                                raise SystemExit('native CLI did not confirm additional presets, rebuild the headless CLI')
-                            print(line, file=log)
-                        if b'AddressSanitizer' in result.stdout or b'runtime error:' in result.stdout:
-                            raise SystemExit('native sanitizer diagnostic in pinned render')
-                        print('native exit', result.returncode, file=log)
-                        # Request parser failures precede LoadAllSettings.
-                        if result.returncode == 2:
-                            for message in messages:
-                                if message.startswith(b'ray_tracing_render_headless: '):
-                                    print(message.decode(errors='replace'), file=log)
+                        contexts.confirm_launch(context, result, log)
                 event = dict(operation=op, start=start, count=count, exit=result.returncode,
                              request_sha256=admitted[start],
                              seconds=time.monotonic()-before, log=log_path.name)

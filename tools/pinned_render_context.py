@@ -171,3 +171,29 @@ def confirm_bindings(expected, summary):
         for key, slot in expected.items():
             actual = [r['material_id'] for r in summary['object_audit'] if r['object_id'] == key]
             require(actual == [slot], f'{key}: native audit did not confirm material slot {slot}')
+
+
+def confirm_launch(context, result, log):
+    # Native startup logs may contain local settings. Keep only
+    # selection evidence and the separate native summary.
+    messages = result.stdout.splitlines()
+    for kind in ('scene','animation'):
+        line = f'INFO: Loaded {kind} config from: config/{kind}_config.json'
+        if not result.returncode and messages.count(line.encode()) != 1:
+            raise SystemExit(f'unconfirmed pinned {kind} settings')
+        if line.encode() in messages:
+            print(line, file=log)
+    slot_count = len(context.get('slot_filenames_sha256', {}))
+    if slot_count and not result.returncode:
+        line = f'INFO: Loaded {slot_count} pinned material slots'
+        if messages.count(line.encode()) != 1:
+            raise SystemExit('native CLI did not confirm additional presets, rebuild the headless CLI')
+        print(line, file=log)
+    if b'AddressSanitizer' in result.stdout or b'runtime error:' in result.stdout:
+        raise SystemExit('native sanitizer diagnostic in pinned render')
+    print('native exit', result.returncode, file=log)
+    # Request parser failures precede LoadAllSettings.
+    if result.returncode == 2:
+        for message in messages:
+            if message.startswith(b'ray_tracing_render_headless: '):
+                print(message.decode(errors='replace'), file=log)
