@@ -101,10 +101,12 @@ def scheduled_origin(report, record, plan, index, obs, ages=None):
             check(step['states'] == [c['sha256'] for c in obs['channels']], 'wrong scheduled step')
 
 
-def check_history(scene, obs, record, plan=None):
+def check_history(scene, obs, record, plan=None, edit=None):
     """Authenticate selected resources and preserve distinct events with identical pixels."""
     channels = obs.get('channels', [])
     selected = [c for c in channels if 'sampling' in c or 'active_graph' in c]
+    if any(c.get('profile')=='named_history/v1' for c in channels):
+        check(record is None and edit and len(selected)==len(channels)==1, 'unverified named history')
     if record is None:
         check(not any(c.get('profile') in ('foundry_exposure/v1', 'scheduled_exposure') for c in channels),
               'missing exposure recording')
