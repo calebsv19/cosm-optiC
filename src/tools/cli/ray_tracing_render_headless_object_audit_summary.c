@@ -2,11 +2,32 @@
 
 #include "app/ray_tracing_request_utils.h"
 
+#include "config/config_manager.h"
+#include "import/runtime_scene_bridge.h"
+#include "render/runtime_surface_sampling.h"
+
 #include <stdio.h>
+
+/* Inspect the current prepared bindings, independently of the capped pixel audit.
+ * Preparation does not imply that any ray hit this surface. */
+static void write_score_passes(FILE *file) {
+    int emitted = 0;
+    for (int i = 0; i < sceneSettings.objectCount && i < MAX_OBJECTS; ++i) {
+        const int count = RuntimeSurfaceSamplingPreparedScorePasses(i);
+        if (!count) continue;
+        char id[256] = {0};
+        if (!runtime_scene_bridge_get_last_object_id_for_scene_index(i, id, sizeof(id))) continue;
+        fprintf(file, "%s{\"object_id\":", emitted++ ? "," : "  \"prepared_score_v1\": [");
+        RayTracingJsonWriteString(file, id);
+        fprintf(file, ",\"passes\":%d}", count);
+    }
+    if (emitted) fprintf(file, "],\n");
+}
 
 void ray_tracing_headless_write_object_audit(
     FILE *file,
     const RayTracingHeadlessPreflight *preflight) {
+    if (preflight->prepared_frame) write_score_passes(file);
     fprintf(file, "  \"object_audit\": [\n");
     {
         int emitted = 0;

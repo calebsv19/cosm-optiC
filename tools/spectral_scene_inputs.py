@@ -4,6 +4,8 @@ import hashlib
 import json
 import math
 
+from pinned_surface_history import check_history, exposure_origin, identity
+
 
 def read_strict(text):
     def fields(pairs):
@@ -106,14 +108,73 @@ def project(scene, anchors, profile, replace_lights):
     return settings, provenance
 
 
+def check_draws(scene, observation):
+    """Recompute the SR13 draw identities consumed by this pose, including field resources."""
+    extensions = scene.get('extensions', {})
+    index = extensions.get('shared_objects')
+    bindings = observation.get('objects', {})
+    if index is None:
+        require(not any('material' in b or 'evaluated' in b for b in bindings.values()),
+                'missing shared draw index')
+        return
+    objects = unique(scene['objects'])
+    draws, assets = index['draws'], index['assets']
+    require(draws.keys() == bindings.keys() and draws.keys() <= objects.keys(),
+            'wrong observed draw set')
+    materials = scene.get('materials', [])
+    slots = {row['material_id']: row for row in materials}
+    require(len(slots) == len(materials), 'duplicate scene material ID')
+    author = extensions.get('ray_tracing', {}).get('authoring', {})
+    rows = unique(author.get('object_materials', []))
+    catalog = extensions.get('line_drawing', {}).get('layout_snapshot', {}).get('objectFramework')
+    for key, draw in draws.items():
+        obj, binding = objects[key], bindings[key]
+        ext = obj.get('extensions', {})
+        ref = obj['geometry_ref']
+        require(all(binding.get(k) == draw[k] for k in ('placement','part','definition','revision','geometry_id'))
+                and binding['geometry_id'] == ref['id'] and binding['transform'] == obj['transform']
+                and binding['flags'] == obj.get('flags'), f'{key}: stale geometry or placement binding')
+        material = slots[obj['material_ref']['id']] if 'material_ref' in obj else None
+        payload = [material, rows.get(key), ext.get('ray_tracing')]
+        require(binding.get('material') == identity(payload),
+                f'{key}: stale geometry/material binding')
+        if catalog is not None:
+            definition = catalog['definitions'][draw['definition']]
+            member = catalog['placements'][draw['placement']]['members'][draw['part']]
+            require(member == key and definition['parts'][draw['part']]['source_sha256'] == binding['support'],
+                    f'{key}: wrong source member')
+        if obj['object_type'] == 'mesh_asset_instance':
+            line = ext['line_drawing']
+            path = line['runtime_mesh_path']
+            field = line.get('surface_field_source')
+            require(line.get('mesh_asset_id', ref['id']) == ref['id'] and
+                    (field is None or field['baked_id'] == ref['id']), f'{key}: wrong field mesh')
+            support = assets[field['path'] if field else path]
+            require(support == binding['support'], f'{key}: wrong source mesh')
+        else:
+            require(obj['object_type'] == 'curve_asset_instance', f'{key}: unsupported draw')
+            path = ref['runtime_path']
+            # A deformed curve has a distinct rest support in the retained catalog.
+            if catalog is None:
+                require(binding['support'] == ref['sha256'], f'{key}: wrong curve support')
+        require(assets[path] == binding['evaluated'] == ref.get('sha256', assets[path]),
+                f'{key}: wrong evaluated geometry')
+        for channel in ext.get('ray_tracing', {}).get('surface_sampling', {}).get('channels', {}).values():
+            require(assets.get(channel['path']) == channel['sha256'], f'{key}: stale field index')
+
+
 def pose_dependencies(scene, sealed, observation=None):
+    if observation is not None:
+        check_draws(scene, observation)
+    assets = scene.get('extensions', {}).get('shared_objects', {}).get('assets', {}) if observation is not None else {}
     for obj in scene['objects']:
         kind = obj.get('object_type')
         if kind == 'mesh_asset_instance':
             drawing = obj['extensions']['line_drawing']
-            sealed(drawing['runtime_mesh_path'])
+            sealed(drawing['runtime_mesh_path'], assets.get(drawing['runtime_mesh_path']))
             if 'surface_field_source' in drawing:
-                sealed(drawing['surface_field_source']['path'])
+                source = drawing['surface_field_source']['path']
+                sealed(source, assets.get(source))
         elif kind == 'curve_asset_instance':
             ref = obj['geometry_ref']
             sealed(ref['runtime_path'], ref['sha256'])
@@ -185,10 +246,21 @@ class Observations:
         canonical = json.dumps(camera, sort_keys=True, separators=(',', ':'), allow_nan=False)
         require(hashlib.sha256(canonical.encode()).hexdigest() == row['camera'],
                 f'wrong camera binding at {index}')
-        self.dependencies(path, read_strict(path.read_text()), observation)
+        scene = read_strict(path.read_text())
+        self.dependencies(path, scene, observation)
+        record = None
+        if 'exposure.json' in self.report['files']:
+            exposure = self.path('exposure.json').read_bytes()
+            require(hashlib.sha256(exposure).hexdigest() == self.report['recording']
+                    == self.report['files']['exposure.json'], 'wrong exposure recording')
+            record = read_strict(exposure)
+            exposure_origin(self.report, record)
+        history = check_history(scene, observation, record)
         origin = dict(index=index, seconds=observation['seconds'], camera=row['camera'],
                       request=row['request_sha256'], runtime=observation['runtime'],
                       replaced_inspection=sorted(set(template['inspection'])-set(camera)))
+        if history:
+            origin['surface_history'] = history
         if 'presentation' in self.report:
             timeline = self.report['presentation']
             shot = timeline['frames'][index]
@@ -212,7 +284,7 @@ class Observations:
             require(set(origin['replaced_inspection']) <= {
                 'ambient_strength','background_brightness','environment_light_mode','environment_preset',
                 'light_intensity','light_radius','secondary_diffuse_samples_3d','transmission_samples_3d',
-                'top_fill_strength','forward_decay'}, 'unsupported pinned RGB inspection')
+                'top_fill_strength','forward_decay','trace_route'}, 'unsupported pinned RGB inspection')
             origin.update(replaced_inspection=[], source_integrator=film['integrator_3d'],
                           resources=template.get('resources'))
             return path, template['inspection'], origin
@@ -233,7 +305,13 @@ def check_rgb(summary, mode, inspection, rendering, resources):
     for key, value in inspection.items():
         if not key.startswith('camera_'):
             require(summary['inspection'].get('has_'+key+'_override')
-                    and summary['inspection'][key] == value, f'unconfirmed RGB control {key}')
+                    and summary['inspection'][key] == value, f"unconfirmed RGB control {key}: requested {value!r}, "
+                    f"native {summary['inspection'].get(key)!r}")
+    if 'trace_route' in inspection:
+        accel = summary['prepared_acceleration']
+        require(accel['active_trace_route'] == accel['requested_trace_route'] == inspection['trace_route']
+                and not accel['route_flattened_fallback_calls'] and not accel['route_acceleration_failure_calls']
+                and not accel['route_parity_mismatches'], 'unconfirmed pinned trace route')
     film = summary['render']
     require(summary['evaluated_scene_first_frame'] == summary['evaluated_scene_last_frame'] == 0
             and film['start_frame'] == 0 and film['frame_count'] == 1
@@ -243,6 +321,7 @@ def check_rgb(summary, mode, inspection, rendering, resources):
 
 def check_camera(summary, camera):
     value = summary['evaluated_camera']
+    require('zoom' in value, 'rebuild the native CLI for evaluated camera zoom readback')
     eye = [camera['camera_position'][k] for k in 'xyz']
     x, y, z = [camera['camera_look_at'][k]-v for k,v in zip('xyz',eye)]
     require(value['valid'] and value['position'] == eye and value['zoom'] == camera['camera_zoom']

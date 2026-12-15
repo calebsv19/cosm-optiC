@@ -5,6 +5,7 @@ import pinned_render_context as contexts
 from pathlib import Path
 import struct
 
+from pinned_surface_history import confirm_scores, score_passes
 from authored_poses import AuthoredPoses
 from render_scene_frames import digest, mesh_pins
 from spectral_scene_inputs import PINNED_RGB, Observations, check_rgb, check_camera, read_strict, require
@@ -83,6 +84,9 @@ def validated_range(root, rate, pin=None):
     booked_slots = {}
     integrator = 'direct_light' if studio else mode
     common = None
+    scored = {}
+    if 'score_readback' in inputs:
+        require(rgb and inputs['score_readback'] is True, 'invalid pinned score readback policy')
     for op in ('preflight','render'):
         rendering = op=='render'
         for index in range(start,start+count,group):
@@ -93,6 +97,8 @@ def validated_range(root, rate, pin=None):
                 if observations or inputs['derive_glass']:
                     require(meta['start']==index and meta.get('origin')==origin, f'wrong origin {index}')
                 doc = read_strict(scene.read_text())
+                if inputs.get('score_readback'):
+                    scored[index] = score_passes(doc)
                 if context and 'slot_filenames_sha256' in context:
                     booked_slots[index] = contexts.additional_bindings(context, doc)
                 author = doc.get('extensions',{}).get('ray_tracing',{}).get('authoring',{})
@@ -166,6 +172,8 @@ def validated_range(root, rate, pin=None):
                 if rgb:
                     require(event['diagnostics'] == summary['diagnostics'],
                             f'changed pinned RGB controls or diagnostics {index}')
+                    if index in scored:
+                        confirm_scores(scored[index], summary)
                     check_rgb(summary, mode, record['inspection'], rendering, record['origin']['resources'])
                     record[op+'_diagnostics'] = summary['diagnostics']
             if not rendering:

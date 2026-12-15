@@ -375,6 +375,10 @@ failure:
 bool RuntimeSurfaceSamplingActive(int i) {
     return RuntimeSurfaceMappingActive(i) && sampling[i].declared && sampling[i].valid;
 }
+int RuntimeSurfaceSamplingPreparedScorePasses(int index) {
+    return RuntimeSurfaceSamplingActive(index) && sampling[index].composition
+        ? sampling[index].score.count : 0;
+}
 bool RuntimeSurfaceSamplingNormalResponseActive(int index) {
     if (!RuntimeSurfaceSamplingActive(index)) return false;
     const SurfaceSampling *s = &sampling[index];

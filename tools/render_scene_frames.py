@@ -4,6 +4,7 @@ from spectral_scene_inputs import PINNED_RGB, Observations, check_rgb, check_cam
 import argparse
 from authored_poses import AuthoredPoses
 import pinned_render_context as contexts
+from pinned_surface_history import confirm_scores, score_passes
 import hashlib
 import json
 from pathlib import Path
@@ -130,6 +131,8 @@ def main():
                   workers=args.workers, size=args.size, derive_glass=args.derive_glass,
                   rgb_anchors=args.rgb_anchors, replace_native_lights=args.replace_native_lights,
                   profile_sha256=hashlib.sha256(profile.encode()).hexdigest() if profile else None)
+    if rgb:
+        report['score_readback'] = True
     if args.pose:
         report['authored_poses'] = observations.rows
     if context:
@@ -149,7 +152,10 @@ def main():
             for start in range(args.start, end, count):
                 if observations:
                     scene, inspection, origin = observations.frame(start, rgb=rgb)
-                    expected_slots = contexts.additional_bindings(context, read_strict(scene.read_text()))
+                    document = read_strict(scene.read_text())
+                    expected_slots = contexts.additional_bindings(context, document)
+                    if rgb:
+                        expected_scores = score_passes(document)
                 elif digest(scene) != source:
                     raise SystemExit('scene changed after admission')
                 target = out/f'output_{start}'
@@ -265,6 +271,8 @@ def main():
                                 raise SystemExit(f'native CLI did not confirm {key}')
                     if observations and not result.returncode:
                         contexts.confirm_bindings(expected_slots, receipt)
+                        if rgb:
+                            confirm_scores(expected_scores, receipt)
                         check_camera(receipt, inspection)
                         if rgb:
                             check_rgb(receipt, args.mode, inspection, op == 'render', origin['resources'])
