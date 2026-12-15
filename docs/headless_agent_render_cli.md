@@ -926,7 +926,7 @@ Exclude curves, volumes, emissive geometry, compound ingestion, adaptive
 sampling, denoising, sampling windows, checkpoints and lobe sample overrides.
 
 Glass uses native dielectric events and RGB absorption along each segment.
-Fixed bright cards appear on rays escaping through glass. They help reveal
+By default, fixed bright cards appear on rays escaping through glass. They help reveal
 edges and do not light opaque surfaces. This preview omits indirect light
 and photon caustics. Transmission runs first. Truncated branches contribute
 black at depth eight, after 20 secondary continuations per camera sample or
@@ -968,14 +968,14 @@ Start with [Cove](../tests/fixtures/studio_environment/cove.json) for
 narrow cyan and amber strips or [Pearl](../tests/fixtures/studio_environment/pearl.json)
 for broad warm highlights. Omit the profile to retain the original
 environment and cards. In raw requests, set `inspection.studio_environment`
-to the profile object. Include every field, use unique keys and keep
+to the profile object. Include the six required fields, use unique keys and keep
 compact JSON under 4096 bytes.
 
 | Profile field | Meaning |
 | --- | --- |
 | `lower`, `upper` | Linear RGB triples, each component 0–8. Camera and glass misses see a gradient from −Z to +Z, interpolated by (1 + direction.z) / 2. |
 | `receiver` | Linear RGB multiplier 0–4 for opaque direct and ambient shading including views through glass. Use [1,1,1] for unchanged receivers. |
-| `reflection`, `transmission` | Card gains 0–8 by the **last** glass event on an escaping ray. Zero hides cards on that path. |
+| `reflection`, `transmission` | Card gains 0–8 by the **last** reflection or transmission event on an escaping ray. Zero hides cards on that path. |
 | `cards` | Zero to eight distant cards. An empty array gives the gradient alone. |
 
 | Required card field | Meaning |
@@ -987,14 +987,57 @@ compact JSON under 4096 bytes.
 | `feather` | Fraction of half-extent fading smoothly to zero at the boundary, 0.01–1 |
 | `color`, `intensity` | Linear RGB triple 0–1 times scalar radiance 0–64 |
 
-The cards add on glass escape only, before dielectric weighting and
+Cards add when a secondary ray escapes, before dielectric weighting and
 camera exposure. Overlap adds radiance and can clip highlights. The
 global `--studio-card-gain` also applies. Authored cards use their own
 intensity independent of native lamp power. Direct camera misses show
 the gradient alone. Cards cast no shadows, supply no indirect light and
-do not illuminate opaque objects. Native lights and visibility still
+do not contribute to diffuse shading. Native lights and visibility still
 determine receiver shading. Receiver grading and separate card gains are
 artistic approximations. A floor covering the frame hides the camera sky.
+
+### Reflect objects and turn the studio cards
+
+Add optional fields to a copy of Cove or Pearl. For example, use
+`"receivers": {"plinth": 0.35, "panel": 0.8}` and
+`"rotation_degrees": [0, 5, 5, 9]`. Replace the example keys with stable
+object IDs from the scene. Supply the saved profile with
+`--studio-environment` on `render_scene_frames.py` or
+`deliver_scene_frames.py` in `glass_studio` mode. For authored animation,
+nest it under `studio_environment` in the `--studio-profile` file.
+
+* Each of 1–16 receiver IDs must resolve to one opaque primitive.
+  The weight from 0 to 1 mixes the tinted local result with an ideal
+  reflection in linear RGB. Zero retains local shading. One replaces it.
+  Unlisted objects keep their shading and can occlude reflected rays.
+  The same mix applies behind glass. It follows the hit normal, including
+  on tilted surfaces. Cards are hidden on direct opaque reflection
+  misses by default. Set `"receiver_cards": 0.001` with `receivers`
+  to introduce faint bands. This 0–1 multiplier scales only the card
+  contribution when the last bounce was opaque. The sky, reflected
+  objects and subsequent glass events retain their own gains. This inspection override leaves material roughness,
+  coating, authored lights, camera and saved scene unchanged.
+* Positive angles rotate all distant cards around world +Z from +X toward
+  +Y, preserving elevation and roll. The vertical gradient is invariant.
+  Use a single number or up to one million absolute degree samples within
+  ±360000. Array indices are zero-based source frame addresses, including
+  on a seek. The example holds at 5° on frames 1 and 2. Skipped timeline
+  frames hold the whole sampled picture. No interpolation or accumulation
+  occurs. Render each frame to sample every angle.
+* A raw native single-frame request takes a scalar angle. The 4096-byte
+  limit applies after evaluation. Retain the profile, plan or range inputs
+  with the original source pins. Check the resolved
+  `inspection.studio_environment` and `studio_receiver_model` in the
+  native summary. Range verification compares each angle against the
+  retained profile. Reuse the same profile and addresses to replay.
+
+Each path can reflect once off a selected opaque object. Reflected glass,
+light hits, visibility and sky use the existing studio continuation.
+Transmission runs first. Depth 8, 20 secondary rays per camera sample and
+the 0.002 throughput cutoff still apply across all branches. A large
+receiver can add a ray for nearly every sample plus glass branches and
+shadow work. Sharp cards can clip or alias. This RGB preview does not
+solve rough reflection, indirect diffuse illumination or caustics.
 
 ### Stabilize studio shadows
 
