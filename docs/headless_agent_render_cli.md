@@ -330,6 +330,45 @@ do not illuminate opaque objects. Native lights and visibility still
 determine receiver shading. Receiver grading and separate card gains are
 artistic approximations. A floor covering the frame hides the camera sky.
 
+### Stabilize studio shadows
+
+Omit `--studio-shadow-mode` for the original Direct Light shadow sampler.
+To try a fixed pattern, append `--studio-shadow-mode stable_disk` to
+either studio example above. Use `stable_chord` for the same sampling
+with distance-dependent glass shadows. In raw JSON set
+`inspection.studio_shadow_mode`. Confirm that field and
+`inspection.studio_shadow_model` in the native receipt. These options
+require `glass_studio` and are independent of the card and sphere maps.
+
+- `stable_disk` uses pairs of opposite points in equal-area radial strata
+  over the existing projected disk of a sphere lamp. A golden-angle spiral
+  fixes their orientation across camera motion and changes in hit or light
+  position. The projection rotates with the direction to the lamp and
+  has a basis seam near world −Z. It samples eight points at one pass
+  or four per pass for two to four passes, with no visibility-based early
+  stop for those lamps. Other source samplers retain their native behavior.
+  The original one-metre minimum absorption path through solid glass remains.
+- `stable_chord` also measures the straight segment inside each solid
+  on visibility rays for all lamps. It applies the existing RGB Beer
+  absorption using the resolved material distance and tint. It handles a
+  first exit from a flush receiver, checks matching entry and exit surfaces,
+  and excludes air between separate solids. A missing or mismatched exit
+  or exhausted 24-boundary walk blocks the connection. Use consistently
+  outward-wound closed shells, keep lamps outside glass and avoid details
+  near the 0.1 micrometre crossing tolerance. The native authoring importer
+  clamps glass absorption distance to 0.25–8 metres.
+
+These are direct visibility approximations. Glass shadows do not follow
+bent rays, include interface Fresnel losses or reconstruct caustics. Thin
+glass paths can look much lighter in `stable_chord`. Fixed samples can
+leave steps in hard penumbrae, especially with opaque blockers. Inspect
+moving frames as well as stills. For diagnostic runs set
+`inspection.render_trace_cost_ledger_enabled` to true. Compare
+`direct_light_visibility_policy.evaluated_samples` and
+`ray_class_counts.direct_light_visibility` in `render_trace_cost_ledger`.
+One sampled light position can require several visibility rays. Geometry
+traversal counters also include work outside this ledger.
+
 ## Selecting a qualified renderer
 
 For opt-in, single-image physical exposure using an authored continuous timeline, see
