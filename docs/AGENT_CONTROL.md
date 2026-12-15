@@ -279,3 +279,79 @@ stay with the new scene. A stale-baseline refusal preserves the externally
 changed file and the current working edits.
 
 [Import, scrub and save a ParticleSim density-grid recording](particle_recording.md).
+
+## Optional editor event journal for Capture
+
+Use a fresh directory per recording, owned by the current user with mode
+0700. Use 1–80 ASCII letters, digits, underscores or hyphens for its name.
+
+```sh
+mkdir -m 700 "$PWD/studio1"
+OPTIC_CAPTURE_DIR="$PWD/studio1" /absolute/path/to/editor
+```
+
+Set the variable on the native editor process before launch. The directory
+name becomes the session ID. With no variable the writer is off. Use a local
+private volume supporting hard links. Keep events private. Files contain
+Unix microseconds, session, method, revision, selected identifiers, numeric
+settings and render job IDs. Each completed file is published atomically as
+optic-*.json with schema optic_capture_v1. Journaling is best effort.
+Invalid directories and storage failures can leave gaps. Confirm coverage
+after capture. Stopping or restarting the editor may interrupt a session.
+
+The editor records successful agent changes to objects, camera pose,
+materials, lighting, animation and scene operations from the method list
+in src/editor/scene_editor_capture.h. Reads and rejected edits are excluded.
+The native render controller separately records accepted starts, verified
+finishes, cancellations and failures, including shutter jobs. Manual panel
+changes outside those paths and detached jobs require separate markers.
+Use Capture event_sync with optic_journal pointing to this session directory,
+the same session_id and measured Unix-to-recording anchors.
+
+To reproduce the journal checks with isolated fixture scenes, build the
+[native acceptance binary](camera_mcp.md) and run the following from this
+repository. The output directory must be new. This opens editor test windows.
+
+```sh
+python3 -B tests/integration/test_capture_events.py \
+  --binary /absolute/path/to/scene_editor_workspace_visual_test \
+  --output-root /absolute/path/to/new-capture-tests
+```
+
+## Frame the editor for a recording
+
+Use `viewport_read` to inspect the Scene workspace's editor view. Call
+`viewport_frame` with the current document revision. Example arguments for a
+group of objects from `object_list` follow.
+
+```json
+{
+  "expected_revision": 12,
+  "object_ids": ["box_2", "box_3", "box_4"],
+  "yaw_degrees": 161,
+  "pitch_degrees": 68,
+  "fill": 0.82,
+  "transition_ms": 1500
+}
+```
+
+Use an empty list for the entire scene or up to 32 different visible IDs.
+Angles are editor orbit degrees. Yaw ranges from −180 to 180 and pitch from
+−85 to 85. A pitch near zero looks down from above. Fill 0.25–0.95 targets
+the projected bounds. Other objects may obscure a subject. Check a test
+frame before recording. The command does not hide objects, change selection,
+edit the render camera, add keys or advance the document revision.
+
+Set transition_ms to zero for a cut or up to 5000 for an eased move. A
+missing starting target gives an immediate fit. Poll `viewport_read` until
+`viewport.moving` is false and check the final pose. Navigation, document
+changes, workspace changes and resizing can interrupt motion. Another
+framing command replaces the current move. An accepted command logs one
+`viewport.frame` event when native journaling is enabled. This records a
+request, not confirmation of a displayed frame.
+
+The native workspace acceptance binary accepts `--viewport-framing` on a
+disposable document with three visible subjects first, followed by context
+geometry. It checks camera and document invariants and writes five PPMs.
+Setting OPTIC_TEST_VIEWPORT_SEQUENCE=1 adds 144 deterministic renderer
+samples at a playback rate of 24 fps. Allow around 2 GB of temporary space.
