@@ -286,6 +286,45 @@ Follow the pinned observation for evaluated geometry hashes. The MP4 starts
 at zero at the explicit playback rate. A camera hold can span distinct solver
 poses, and a solver hold can span distinct camera positions.
 
+#### Changing materials at fixed geometry
+
+Use the same pinned RGB commands for authored material observations. Keep
+their original order even when two scene files or images are identical.
+For six observations shown twice per second, set `--count 6` at render time
+and `--rate 2` at encoding time. That produces three seconds of playback
+regardless of elapsed model time. A water or cleaning event may update only
+the observation record. No time interpolation, wet sheen, new corrosion
+calculation or rigid timeline bake occurs here.
+
+For shared draws the reader checks the assigned material row, per-object
+graph and ray tracing extension together against the observation digest.
+It checks the mesh, field source and selected channel hashes separately.
+Deformed curves can have different rest and evaluated bindings. A retained
+layout supplies the source part and placement mapping. Keep the producer
+pin independent. These consistency checks cannot authenticate a replacement
+manifest and all its assets signed off by an untrusted producer.
+
+For `foundry_exposure/v1`, retain `exposure.json` and the authored layout.
+The reader checks the event schedule, face table identity, target, authored
+graph prefix, sampled field selection and recorded state digest. The producer
+owns compilation from the active graph to the field images. The request
+origin records `surface_history` with the observation state, channel digest
+and material digest for each target. Use the sealed observations for details.
+
+Explicit `trace_route` must use the native label and match the active route
+without acceleration failure, fallback or parity mismatch. Use multiples
+of four from 4 to 64 for `secondary_diffuse_samples_3d`. The tool rejects
+normalized values that differ from the request. Match the pinned startup
+context and CLI build when comparing pixels across runs.
+
+An RGB observation using `surface_sampling.score_v1` requires a CLI that
+reports `prepared_score_v1`. Older readers can accept the textures while
+ignoring the authored scratch slopes. Current preflight and render check
+each object's prepared pass count independently of the primary pixel audit.
+This confirms preparation only. Check hit probes for visibility. New pinned
+RGB range inputs set `score_readback` so movie verification repeats the
+check. Older receipts without the marker retain their original guarantees.
+
 ### Project native glass and pinned observations
 
 Use a V3 request overlay to leave the editable scene untouched.
