@@ -559,7 +559,8 @@ size still determine render cost. The movie verifier accepts up to
 
 #### Move a placement while editing its surface
 
-Use a sealed `placement_material/v1` composition as the input directory.
+Use a sealed `placement_material/v1` or `placement_material/v2` composition
+as the input directory.
 The ordinary pinned workflow reads both parents from that directory.
 Keep `material.json`, the relocated requests under `material/`, `graph_keys.json`,
 the original and placed scenes, `poses/` and `composition.json` together.
@@ -593,11 +594,25 @@ is independent of both clocks. Repeated and reverse selections are valid.
 The reader verifies the static v2 parent before recomputing each distinct
 material and placement pair. Rigid tracks require contiguous little-endian
 `world_pose_xyz` samples in metres and XYZ degrees at exact recorded ticks.
-Scale stays fixed. Each moving placement needs a material track, complete
-catalog membership and matching support. Native bounds and editable transforms
+Scale stays fixed. Every moving placement needs complete catalog membership
+and matching support. In v1 each moving placement also needs a material track. Native bounds and editable transforms
 must agree with the projection. There is no pose interpolation or live
 material evaluation here. A static peer can receive different indirect
 lighting as another surface moves or changes color.
+
+In v2 a plain mesh can move independently of another draw's material
+keys. The producer must declare a nonempty, sorted `plain_motion` list
+of unique `[placement, part, draw]` triples in `origin.composition`.
+Each declaration identifies the sole member of a graph-free placement
+and needs exactly one `placement_origin` writer. No material channel is
+added for that mesh. Every selected placement time must land exactly on
+all writers' sample grids. For example, writers sampled every quarter
+second and every sixth of a second can meet every half second.
+
+The same delivery commands accept a `scene_sequence_bake/v1` receipt
+for either composition profile. The sibling plan must match the profile
+and any plain motion declarations. Direct ranges still require the
+independent frame pin. Camera derivatives retain the entire parent tag.
 
 #### Play a sampled camera over moving, keyed surfaces
 
