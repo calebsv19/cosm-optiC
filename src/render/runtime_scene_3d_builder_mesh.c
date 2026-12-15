@@ -112,9 +112,9 @@ static Vec3 runtime_scene_3d_builder_mesh_rotation_pivot(
 
 static RuntimeScene3DBuilderMeshBounds runtime_scene_3d_builder_mesh_bounds(
     const CoreMeshAssetRuntimeDocument* document,
-    const RayTracingRuntimeMeshAssetInstance* instance) {
+    const RayTracingRuntimeMeshAssetInstance* instance,
+    Vec3 pivot, Vec3* positions) {
     RuntimeScene3DBuilderMeshBounds bounds = {0};
-    Vec3 pivot = runtime_scene_3d_builder_mesh_rotation_pivot(document, instance);
     if (!document || !instance || document->vertex_count == 0u) {
         return bounds;
     }
@@ -123,6 +123,7 @@ static RuntimeScene3DBuilderMeshBounds runtime_scene_3d_builder_mesh_bounds(
             runtime_scene_3d_builder_transform_mesh_vertex(&document->vertices[i],
                                                           instance,
                                                           pivot);
+        if (positions) positions[i] = p;
         if (i == 0u) {
             bounds.min = p;
             bounds.max = p;
@@ -286,11 +287,6 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
         const CoreMeshAssetRuntimeDocument* document = &asset->document;
         RuntimePrimitive3D* primitive = &scene->primitives[scene->primitiveCount];
         int primitive_index = scene->primitiveCount;
-        int scene_object_index =
-            runtime_scene_3d_builder_resolve_mesh_scene_object_index(instance);
-        RuntimeScene3DBuilderMeshBounds bounds =
-            runtime_scene_3d_builder_mesh_bounds(document, instance);
-        Vec3 pivot = runtime_scene_3d_builder_mesh_rotation_pivot(document, instance);
         int appended_triangle_count = 0;
 
         runtime_scene_3d_builder_apply_motion_to_mesh_instance(&sampled_instance,
@@ -302,10 +298,19 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
             runtime_scene_3d_builder_set_diag("rigid result requires an exact covered tick");
             return false;
         }
-        instance = &sampled_instance;
-        scene_object_index = runtime_scene_3d_builder_resolve_mesh_scene_object_index(instance);
-        bounds = runtime_scene_3d_builder_mesh_bounds(document, instance);
-        pivot = runtime_scene_3d_builder_mesh_rotation_pivot(document, instance);
+        const int scene_object_index =
+            runtime_scene_3d_builder_resolve_mesh_scene_object_index(instance);
+        const Vec3 pivot = runtime_scene_3d_builder_mesh_rotation_pivot(document, instance);
+        /* Bounds already visit every vertex at the sampled pose. Retain that
+         * result only for this placement. Large meshes or allocation failure
+         * use the original per-corner transform with identical arithmetic. */
+        const size_t scratch_limit = 8u * 1024u * 1024u;
+        Vec3* positions = document->vertex_count <= scratch_limit / sizeof(Vec3)
+            ? malloc(document->vertex_count * sizeof(Vec3)) : NULL;
+        const RuntimeScene3DBuilderMeshBounds bounds =
+            runtime_scene_3d_builder_mesh_bounds(document, instance, pivot, positions);
+        const bool smooth = document->vertex_normal_count == document->vertex_count &&
+            runtime_scene_3d_builder_smooth_mesh_shading_enabled();
 
         memset(primitive, 0, sizeof(*primitive));
         primitive->kind = RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH;
@@ -325,18 +330,12 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
 
         for (size_t j = 0; j < document->triangle_count; ++j) {
             const CoreMeshAssetRuntimeTriangle* src = &document->triangles[j];
-            Vec3 p0 = runtime_scene_3d_builder_transform_mesh_vertex(
-                &document->vertices[src->a],
-                instance,
-                pivot);
-            Vec3 p1 = runtime_scene_3d_builder_transform_mesh_vertex(
-                &document->vertices[src->b],
-                instance,
-                pivot);
-            Vec3 p2 = runtime_scene_3d_builder_transform_mesh_vertex(
-                &document->vertices[src->c],
-                instance,
-                pivot);
+            Vec3 p0 = positions ? positions[src->a] :
+                runtime_scene_3d_builder_transform_mesh_vertex(&document->vertices[src->a], instance, pivot);
+            Vec3 p1 = positions ? positions[src->b] :
+                runtime_scene_3d_builder_transform_mesh_vertex(&document->vertices[src->b], instance, pivot);
+            Vec3 p2 = positions ? positions[src->c] :
+                runtime_scene_3d_builder_transform_mesh_vertex(&document->vertices[src->c], instance, pivot);
             Vec3 tex0 = runtime_scene_3d_builder_object_texture_coord(p0, &bounds);
             Vec3 tex1 = runtime_scene_3d_builder_object_texture_coord(p1, &bounds);
             Vec3 tex2 = runtime_scene_3d_builder_object_texture_coord(p2, &bounds);
@@ -358,6 +357,7 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
                                                                    tex1,
                                                                    tex2)) {
                 runtime_scene_3d_builder_set_diag("append mesh assets failed: triangle append failed");
+                free(positions);
                 RuntimeScene3D_Reset(scene);
                 return false;
             }
@@ -367,8 +367,7 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
                 RuntimeTriangle3D *dst = &scene->triangleMesh.triangles[scene->triangleMesh.triangleCount - 1];
                 dst->normal = vec3_scale(dst->normal, -1.0);
             }
-            if (runtime_scene_3d_builder_smooth_mesh_shading_enabled() &&
-                document->vertex_normal_count == document->vertex_count) {
+            if (smooth) {
                 RuntimeTriangle3D* appended =
                     &scene->triangleMesh.triangles[scene->triangleMesh.triangleCount - 1];
                 appended->vertexNormal0 = runtime_scene_3d_builder_transform_mesh_normal(
@@ -428,6 +427,7 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
                     runtime_scene_3d_builder_set_diag(
                         "append mesh assets failed: solid material region "
                         "resolution failed");
+                    free(positions);
                     RuntimeScene3D_Reset(scene);
                     return false;
                 }
@@ -462,6 +462,7 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
             }
             appended_triangle_count += 1;
         }
+        free(positions);
         runtime_scene_3d_builder_timing_mutable()->mesh_append_triangles_appended +=
             appended_triangle_count;
         if (appended_triangle_count <= 0) continue;
