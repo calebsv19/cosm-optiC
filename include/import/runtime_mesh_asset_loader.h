@@ -11,8 +11,8 @@
 #include "procedural/procedural_solid_material_runtime_program.h"
 #include "procedural/procedural_solid_material_binding.h"
 
-#define RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS 128
-#define RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES 128
+#define RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS 1024
+#define RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES 1024
 #define RAY_TRACING_RUNTIME_MESH_ASSET_PATH_MAX 4096
 #define RAY_TRACING_RUNTIME_MESH_ASSET_MAX_NAMED_SURFACE_SELECTORS \
     PROCEDURAL_SOLID_MATERIAL_GRAPH_MAX_SELECTORS
@@ -204,8 +204,9 @@ typedef struct RayTracingRuntimeMeshAssetSet {
     RayTracingRuntimeMeshAssetInstance *dense_instances;
     size_t instance_capacity;
     int skipped_instance_count;
-    RayTracingRuntimeMeshAssetSkippedInstance
-        skipped_instances[RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES];
+    /* Path-heavy preview records must not scale the stack with the scene limit. */
+    RayTracingRuntimeMeshAssetSkippedInstance inline_skipped;
+    RayTracingRuntimeMeshAssetSkippedInstance *skipped_instances;
 } RayTracingRuntimeMeshAssetSet;
 
 static inline const RayTracingRuntimeMeshAssetInstance *ray_tracing_mesh_instances(const RayTracingRuntimeMeshAssetSet *set) {

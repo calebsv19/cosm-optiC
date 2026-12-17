@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "runtime_spectral_surface_map_internal.h"
+#include "runtime_spectral_mesh_receiver.h"
 
 static void wide_free(RuntimeSpectralSurfaceMap *);
 size_t RuntimeSpectralSurfaceMap_RecordBytes(void) { return sizeof(Deposit); }
@@ -46,8 +47,24 @@ static void surface_map_key(const RuntimeSpectralPencil *p, const RuntimeScene3D
     if (p->fresnel_camera_samples)
         ray_tracing_sha256_update(&h, "fresnel-sampled-v1", sizeof("fresnel-sampled-v1"));
     if (p->surface_path.enabled) {
+        if (p->glass_count>1 || p->glasses[0].tinted) {
+            const char tag[]="disjoint-glass-union-v1";
+            ray_tracing_sha256_update(&h,tag,sizeof(tag));
+            ray_tracing_sha256_update(&h,&p->glass_count,sizeof(p->glass_count));
+            for (int i=0;i<p->glass_count;++i) {
+                const RuntimeSpectralGlass *g=&p->glasses[i];
+                ray_tracing_sha256_update(&h,g->id,strlen(g->id)+1);
+                ray_tracing_sha256_update(&h,&g->bk7,sizeof(g->bk7));
+                ray_tracing_sha256_update(&h,&g->ior,sizeof(g->ior));
+                ray_tracing_sha256_update(&h,&g->tinted,sizeof(g->tinted));
+                if (g->tinted) ray_tracing_sha256_update(&h,g->extinction,sizeof(g->extinction));
+                else ray_tracing_sha256_update(&h,&g->absorption,sizeof(g->absorption));
+            }
+        }
         const char area_tag[] = "ordinary-rectangular-area-v1";
         ray_tracing_sha256_update(&h, area_tag, sizeof(area_tag));
+        if (p->surface_path.diffuse_launch)
+            ray_tracing_sha256_update(&h,"diffuse-v1",sizeof("diffuse-v1"));
         if (p->surface_path.caustic_guided)
             ray_tracing_sha256_update(&h,"guided_cone_90",sizeof("guided_cone_90"));
         const RuntimeSpectralSurfacePathConfig *a = &p->surface_path;
@@ -69,6 +86,17 @@ static void surface_map_key(const RuntimeSpectralPencil *p, const RuntimeScene3D
         const RuntimePrimitive3D *prim = &s->primitives[i];
         ray_tracing_sha256_update(&h, prim->source.objectId, strlen(prim->source.objectId) + 1);
         ray_tracing_sha256_update(&h, &prim->kind, sizeof(prim->kind));
+        const RuntimeSpectralPathMaterial *row=p->surface_path.enabled ? receiver_row(p,prim->source.objectId) : NULL;
+        if (row) {
+            const char tag[]="mesh-receiver-kernel-v1";
+            ray_tracing_sha256_update(&h,tag,sizeof(tag));
+            ray_tracing_sha256_update(&h,&row->thickness_m,sizeof(row->thickness_m));
+            ray_tracing_sha256_update(&h,&row->ground_glass,sizeof(row->ground_glass));
+            ray_tracing_sha256_update(&h,&row->reflectance.count,sizeof(row->reflectance.count));
+            size_t knots=(size_t)row->reflectance.count;
+            ray_tracing_sha256_update(&h,row->reflectance.points,knots*sizeof(row->reflectance.points[0]));
+            if (row->ground_glass) ray_tracing_sha256_update(&h,row->transmittance,knots*sizeof(double));
+        }
         if (prim->kind == RUNTIME_PRIMITIVE_3D_KIND_PLANE)
             ray_tracing_sha256_update(&h, &prim->shape.plane, sizeof(prim->shape.plane));
     }
@@ -185,15 +213,26 @@ static Ray3D area_launch(const RuntimeSpectralSurfacePathConfig *a, uint64_t id)
 }
 typedef struct {Vec3 center; double radius;} LaunchGuide;
 
-static LaunchGuide launch_guide(const RuntimeScene3D *scene,const char *id) {
+static LaunchGuide launch_guide(const RuntimeScene3D *scene,const RuntimeSpectralPencil *p) {
     LaunchGuide g={0};
     RuntimeSceneAcceleration3DInstanceBounds *bounds=NULL;
     int count=0;
     if (!RuntimeSceneAcceleration3D_CaptureInstanceBounds(scene,&bounds,&count,NULL)) return g;
-    for (int i=0;i<count;++i) if (!strcmp(bounds[i].objectId,id)) {
-        g.center=vec3_scale(vec3_add(bounds[i].min,bounds[i].max),.5);
-        g.radius=.500001*vec3_length(vec3_sub(bounds[i].max,bounds[i].min));
-        break;
+    Vec3 lo=vec3(INFINITY,INFINITY,INFINITY),hi=vec3_scale(lo,-1);
+    int found=0;
+    for (int i=0;i<count;++i) {
+        bool glass=!strcmp(bounds[i].objectId,p->glass_id);
+        for (int j=1;j<p->glass_count && !glass;++j)
+            glass=!strcmp(bounds[i].objectId,p->glasses[j].id);
+        if (!glass) continue;
+        Vec3 a=bounds[i].min,b=bounds[i].max;
+        lo=vec3(fmin(lo.x,a.x),fmin(lo.y,a.y),fmin(lo.z,a.z));
+        hi=vec3(fmax(hi.x,b.x),fmax(hi.y,b.y),fmax(hi.z,b.z));
+        ++found;
+    }
+    if (found==(p->glass_count ? p->glass_count : 1)) {
+        g.center=vec3_scale(vec3_add(lo,hi),.5);
+        g.radius=.500001*vec3_length(vec3_sub(hi,lo));
     }
     RuntimeSceneAcceleration3D_FreeInstanceIdentityMaps(bounds,count);
     free(bounds);
@@ -202,9 +241,7 @@ static LaunchGuide launch_guide(const RuntimeScene3D *scene,const char *id) {
 
 /* The cosine component keeps full support. The cone encloses the glass;
  * the physical cosine density divided by the complete mixture preserves flux. */
-static Ray3D guided_launch(const RuntimeSpectralSurfacePathConfig *a, LaunchGuide g,
-                           uint64_t id,double *weight) {
-    Ray3D ray=area_launch(a,id);
+static Ray3D guide_ray(Ray3D ray, Vec3 normal, LaunchGuide g, uint64_t id,double *weight) {
     *weight=1;
     Vec3 delta=vec3_sub(g.center,ray.origin);
     double distance=vec3_length(delta);
@@ -223,10 +260,38 @@ static Ray3D guided_launch(const RuntimeSpectralSurfacePathConfig *a, LaunchGuid
         ray.direction=vec3_add(vec3_scale(axis,c),
                        vec3_add(vec3_scale(u,r*cos(phi)),vec3_scale(v,r*sin(phi))));
     }
-    double qcos=fmax(0,vec3_dot(ray.direction,a->normal))/M_PI;
+    double qcos=fmax(0,vec3_dot(ray.direction,normal))/M_PI;
     double qcone=vec3_dot(ray.direction,axis)>=1-span ? 1/(2*M_PI*span) : 0;
     double q=(1-mix)*qcos+mix*qcone;
     *weight=q>0?qcos/q:0;
+    return ray;
+}
+
+/* Sample direct irradiance by tracing a cosine launch to the first
+ * opaque diffuse mesh. Its Lambertian response supplies the spectral
+ * power for a new, independently guided launch. The power ledger begins
+ * at this reflection, excluding energy that never reaches the subject. */
+static Ray3D diffuse_launch(const RuntimeScene3D *scene,const RuntimeSpectralPencil *p,
+                            Ray3D incident,LaunchGuide guide,uint64_t id,double nm,double *weight) {
+    HitInfo3D hit;
+    *weight=0;
+    if (!RuntimeRay3D_TraceSceneFirstHit(scene,&incident,1e-9,
+        RUNTIME_RAY_3D_UNBOUNDED_SCENE_DISTANCE,&hit)) return incident;
+    const RuntimeSpectralPathMaterial *row=receiver_row(p,hit.source.objectId);
+    if (!row || row->ground_glass || hit.source.kind!=RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH)
+        return incident;
+    Vec3 n=HitInfo3D_BoundaryNormal(&hit);
+    if (vec3_dot(n,incident.direction)>0) n=vec3_scale(n,-1);
+    Vec3 u=vec3_normalize(vec3_cross(fabs(n.z)<.9?vec3(0,0,1):vec3(0,1,0),n));
+    Vec3 v=vec3_cross(n,u);
+    id^=UINT64_C(0xa85f3de59721b4ca);
+    double r=sqrt(RuntimeSpectral_Uniform64(id ^ UINT64_C(0xe44b80c89cdfea39)));
+    double phi=2*M_PI*RuntimeSpectral_Uniform64(id ^ UINT64_C(0x583cb3712daca359));
+    Vec3 d=vec3_add(vec3_scale(n,sqrt(1-r*r)),
+                    vec3_add(vec3_scale(u,r*cos(phi)),vec3_scale(v,r*sin(phi))));
+    Ray3D ray=RuntimeRay3D_Make(vec3_add(hit.position,vec3_scale(n,1e-9)),d);
+    ray=guide_ray(ray,n,guide,id,weight);
+    *weight*=RuntimeSpectralCurve_Value(&row->reflectance,nm);
     return ray;
 }
 
@@ -247,7 +312,7 @@ static bool populate(RuntimeSpectralSurfaceMap *m, const RuntimeSpectralPencil *
      * use disjoint dimensions and stay unchanged when spectra change. */
     double shift = RuntimeSpectral_Uniform64(((uint64_t)cfg->seed << 32) + 1);
     bool guided=p->surface_path.enabled && p->surface_path.caustic_guided;
-    LaunchGuide guide=guided?launch_guide(scene,p->glass_id):(LaunchGuide){0};
+    LaunchGuide guide=guided?launch_guide(scene,p):(LaunchGuide){0};
     if (guided && !(guide.radius>0)) return false;
     for (int j = 0; j < cfg->samples; ++j) {
         uint64_t id = ((uint64_t)cfg->seed << 32) + (unsigned)j * 3u + 1;
@@ -280,7 +345,10 @@ static bool populate(RuntimeSpectralSurfaceMap *m, const RuntimeSpectralPencil *
         Ray3D ray;
         if (guided) {
             double correction;
-            ray=guided_launch(&p->surface_path,guide,id,&correction);
+            ray=area_launch(&p->surface_path,id);
+            ray=p->surface_path.diffuse_launch ?
+                diffuse_launch(scene,p,ray,guide,id,draw.nm,&correction) :
+                guide_ray(ray,p->surface_path.normal,guide,id,&correction);
             line.watts=watts*=correction;
         } else {
             ray=p->surface_path.enabled ? area_launch(&p->surface_path,id) :
@@ -289,6 +357,7 @@ static bool populate(RuntimeSpectralSurfaceMap *m, const RuntimeSpectralPencil *
         if (watts>0 && !RuntimeSpectralPencil_Trace(scene,p,&line,RuntimeSpectralPencil_Index(p,draw.nm),
                                                     ray,false,&hit)) return false;
         ++st->launched;
+        st->photon_interfaces+=hit.interfaces;
         if (p->active_volume || p->fresnel_camera_samples) {
             RuntimeSpectralBand *r = &st->bands[b];
             r->launched_w += watts;
@@ -299,7 +368,7 @@ static bool populate(RuntimeSpectralSurfaceMap *m, const RuntimeSpectralPencil *
             r->glass_absorbed_w += hit.glass_absorbed_w;
             r->fresnel_reflections += hit.fresnel_reflections;
             r->total_internal_reflections += hit.total_internal_reflections;
-            if (hit.volume_absorbed || hit.floor_ball_hit)
+            if (hit.stop_absorbed || hit.volume_absorbed || hit.floor_ball_hit)
                 r->absorbed_w += hit.weight;
             else if (hit.depth_limited)
                 r->limited_w += hit.weight;
@@ -321,6 +390,7 @@ static bool populate(RuntimeSpectralSurfaceMap *m, const RuntimeSpectralPencil *
             continue;
         }
 
+        if (hit.crossed_multiple_glasses) ++st->multi_glass_deposits;
         Deposit *d = &m->records[m->count];
         *d = (Deposit){.position = hit.position,
                        .incident = hit.direction,
@@ -330,9 +400,33 @@ static bool populate(RuntimeSpectralSurfaceMap *m, const RuntimeSpectralPencil *
                        .band = b,
                        .source = source,
                        .front = hit.receiver_front, .scattered = hit.scatters > 0, .scale = 1};
-        if (!spectral_surface_cell(&scene->primitives[hit.primitive].shape.plane, hit.position, p->receiver_radius_m, &d->u,
-                  &d->v))
-            return false;
+        const RuntimePrimitive3D *prim=&scene->primitives[hit.primitive];
+        RuntimePlane3D frame;
+        const RuntimePlane3D *plane=&prim->shape.plane;
+        d->patch=-1;
+        d->inverse_mass=1;
+        if (prim->kind==RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH) {
+            const RuntimeSpectralPathMaterial *row=receiver_row(p,prim->source.objectId);
+            d->patch=receiver_frame(m,scene,&hit,&frame);
+            if (!row || d->patch<0) return false;
+            double mass=receiver_mass(m,scene,d->patch,hit.position,p->receiver_radius_m);
+            if (!(mass>0 && mass<=1.000001)) return false;
+            d->inverse_mass=1/mass;
+            plane=&frame;
+            double rho=RuntimeSpectralCurve_Value(&row->reflectance,draw.nm);
+            double tau=spectral_sheet_transmission(row,draw.nm);
+            HitInfo3D peer;
+            if (tau>0 && row->thickness_m>0 && (!hit.receiver_front ||
+                !spectral_sheet_peer(scene,hit.primitive,hit.position,frame.normal,row->thickness_m,&peer)))
+                tau=0;
+            ++st->mesh_deposits;
+            if (mass<.999999) ++st->mesh_edge_deposits;
+            st->mesh_incident_w+=hit.weight;
+            st->mesh_reflected_w+=hit.weight*rho;
+            st->mesh_transmitted_w+=hit.weight*tau;
+            st->mesh_absorbed_w+=hit.weight*(1-(rho+tau));
+        }
+        if (!spectral_surface_cell(plane,hit.position,p->receiver_radius_m,&d->u,&d->v)) return false;
         size_t k = spectral_surface_bucket(m, d->primitive, b, d->u, d->v);
         d->next = m->heads[k];
         m->heads[k] = m->count++;
@@ -346,6 +440,7 @@ static bool populate(RuntimeSpectralSurfaceMap *m, const RuntimeSpectralPencil *
 void RuntimeSpectralSurfaceMap_Free(RuntimeSpectralSurfaceMap *m) {
     if (m) {
         wide_free(m);
+        free(m->patches);
         free(m->records);
         free(m->heads);
         for (int a = 0; a < 3; ++a) free(m->axis_column[a]);
@@ -446,7 +541,7 @@ RuntimeSpectralSurfaceMap *RuntimeSpectralSurfaceMap_Build(const RuntimeSpectral
     m->mask = capacity - 1;
     m->heads = malloc(capacity * sizeof(int));
     m->records = malloc(n * sizeof(Deposit));
-    if (!m->heads || !m->records) goto fail;
+    if (!m->heads || !m->records || !receiver_patches(m,p,scene)) goto fail;
     for (size_t i = 0; i < capacity; ++i)
         m->heads[i] = -1;
     for (int i = 0; i < cfg->source_count; ++i) {
@@ -506,6 +601,13 @@ double RuntimeSpectralSurfaceMap_Gather(const RuntimeSpectralSurfaceMap *m,
                                           unsigned long long *candidates, double *direct,
                                           RuntimeSpectralDepositProbe *probe, RuntimeSpectralDepositColor *color) {
     const RuntimePlane3D *plane = hit->floor_ball_hit ? NULL : &scene->primitives[hit->primitive].shape.plane;
+    RuntimePlane3D frame;
+    int patch=-1;
+    if (!hit->floor_ball_hit && scene->primitives[hit->primitive].kind==RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH) {
+        patch=receiver_frame(m,scene,hit,&frame);
+        if (patch<0) return 0;
+        plane=&frame;
+    }
     double L = 0, r = p->receiver_radius_m;
     /* Ordinary area direct illumination belongs solely to camera NEE/MIS. */
     for (int i = 0; !p->surface_path.enabled && i < p->map.source_count; ++i) {
@@ -536,14 +638,14 @@ double RuntimeSpectralSurfaceMap_Gather(const RuntimeSpectralSurfaceMap *m,
             size_t key = spectral_surface_bucket(m, hit->primitive, band, u + du, v + dv);
             for (int i = m->heads[key]; i >= 0; i = m->records[i].next) {
                 const Deposit *d = &m->records[i];
-                if ((m->wide && d->scattered) || d->primitive != hit->primitive || d->front != hit->receiver_front || d->band != band ||
+                if ((m->wide && d->scattered) || d->primitive != hit->primitive || d->patch!=patch || d->front != hit->receiver_front || d->band != band ||
                     d->u != u + du || d->v != v + dv)
                     continue;
                 ++*candidates;
                 double distance = vec3_length(vec3_sub(d->position, hit->position));
                 double support = d->scale * r;
                 double kernel = RuntimeCausticPhotonSurfaceKernel3D_Weight(distance, support);
-                double value = d->watts * kernel / M_PI;
+                double value = d->watts * kernel * d->inverse_mass / M_PI;
                 L += value;
                 probe_deposit(probe,d,i,support,kernel,value);
                 deposit_color(color,d,value);

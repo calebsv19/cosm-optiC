@@ -145,6 +145,10 @@ typedef struct {
     double roughness;
     bool ggx, mirror, two_sided, opaque_dielectric;
     double dielectric_f0;
+    bool mesh_receiver, ground_glass;
+    double thickness_m; /* Zero denotes a single sheet. */
+    /* Same wavelengths as reflectance. Linear interpolation preserves R+T <= 1. */
+    double transmittance[SPECTRAL_MAP_KNOTS];
 } RuntimeSpectralPathMaterial;
 typedef struct {
     char name[32];
@@ -222,7 +226,7 @@ typedef struct {
     bool enabled, sky;
     int caustic_passes, caustic_photons_per_pass, caustic_seed, caustic_bands;
     double caustic_absorption;
-    bool caustic_guided, glass_split_first, glass_split_bounded;
+    bool caustic_guided, diffuse_launch, glass_split_first, glass_split_bounded;
     bool medium_split_first, glass_split_camera_exit, fog_survival, volume_light_mis, volume_light_only, volume_rectangle_mis;
     bool native_sources, native_materials; /* Explicitly reported RGB compatibility adapters. */
     bool linear_components; /* Final jobs export unexposed float64 XYZ unless opted out. */
@@ -374,6 +378,8 @@ typedef struct {
     Vec3 position, direction, receiver_rgb;
     double weight, glass_m, vacuum_nm;
     int interfaces, primitive, scatters;
+    bool crossed_multiple_glasses, stop_absorbed;
+    int receiver_triangle;
     int fresnel_reflections, total_internal_reflections;
     double glass_absorbed_w, medium_absorbed_w, medium_scattered_w;
     double inscattered, single_scatter;
@@ -396,6 +402,10 @@ typedef struct {
     char key[65], launch_key[65];
     int band_count, launched, deposits, direct_arrivals, missed, depth_limited;
     int expanded_deposits;
+    int multi_glass_deposits;
+    int mesh_deposits, mesh_edge_deposits;
+    double mesh_incident_w, mesh_reflected_w, mesh_transmitted_w, mesh_absorbed_w;
+    unsigned long long photon_interfaces;
     bool fresnel_transport;
     bool adaptive_scattered;
     double scattered_support_m; /* Optional maximum support for scattered receiver records only. */

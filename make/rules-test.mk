@@ -2624,8 +2624,13 @@ test-runtime-triangle-bvh-3d: $(RUNTIME_TRIANGLE_BVH_3D_TEST_BIN)
 	@$(RUNTIME_TRIANGLE_BVH_3D_TEST_BIN) || (echo "ray tracing runtime triangle BVH test failed."; exit 1)
 	@echo "ray tracing runtime triangle BVH lane passed"
 
+# Legacy isolation tests save whole SceneConfig values, sometimes twice.
+# Reserve space only in the test executable, never in the app or CLI.
+ifeq ($(UNAME_S),Darwin)
+TEST_SCENE_STACK := -Wl,-stack_size,0x3000000
+endif
 $(TEST_BIN): $(TEST_OBJ) $(TEST_DEPS)
-	$(CC) $(TEST_OBJ) $(TEST_DEPS) -o $@ $(LDFLAGS)
+	$(CC) $(TEST_OBJ) $(TEST_DEPS) -o $@ $(LDFLAGS) $(TEST_SCENE_STACK)
 
 SHARED_THEME_FONT_ADAPTER_TEST_BIN := $(BUILD_DIR)/tests/shared_theme_font_adapter_test
 SHARED_THEME_FONT_ADAPTER_TEST_SRCS := \

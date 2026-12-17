@@ -88,6 +88,11 @@ void ray_tracing_render_headless_write_summary(
     if (!file || !request || !preflight) return;
     fprintf(file, "{\n");
     fprintf(file, "  \"schema_version\": \"ray_tracing_headless_summary_v1\",\n");
+    if (preflight->studio_context_sha256[0]) {
+        fprintf(file, "  \"context_sha256\": ");
+        RayTracingJsonWriteString(file,preflight->studio_context_sha256);
+        fprintf(file, ",\n");
+    }
     fprintf(file, "  \"run_id\": ");
     RayTracingJsonWriteString(file, request->run_id);
     fprintf(file, ",\n");

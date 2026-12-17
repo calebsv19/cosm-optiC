@@ -16,14 +16,18 @@ and period. Object transforms and normal/height strength do not rebuild resource
 Validation retains unique candidate images and preparation reuses those pyramids.
 File pins are verified even on warm loads; cached bytes never conceal corruption.
 
-The 128 MiB limit counts unique resident pyramid values, including resources held
+The editor and headless CLI default to 128 MiB. Set the process environment
+variable `OPTIC_SURFACE_CACHE_MIB=1024` before launch for a 1 GiB budget.
+Use a decimal integer from 128 through 1024. Invalid values keep the default.
+The headless summary reports `surface_cache` with budget, resident and live
+bytes plus the number of cached entries. This limit counts unique resident
+pyramid values, including resources held
 by active and staged generations. Decode/build scratch storage is additional.
 Only unreferenced resources are eligible for least-recently-used eviction. A
 budget failure cannot evict a live resource; T0 publication/recovery rules remain
 in force. Cache counters report decodes, image/program builds, hits, resident and
 live bytes, and evictions. Per-hit evaluation borrows prepared data and performs
-no file IO, decoding or allocation. Scene capacity is now 128 objects; its
-capacity-based editor/import/material storage was rebuilt together.
+no file IO, decoding or allocation. See [scene and preview limits](scene_asset_storage.md#native-placement-compatibility).
 
 Ordinary transform edits still validate and reapply the retained scene. T2 avoids
 decoding and baking during those edits; it does not claim constant-time document

@@ -808,7 +808,7 @@ physical shutter admission and calibration routes remain independent.
 
 ### Separate closed glass objects in sharp camera paths
 
-For multiple glass bodies set `caustics.passes` to zero and include one row per
+For multiple glass bodies include one row per
 stable mesh object ID in the saved `surface_path_v1` profile. This fragment
 uses two instances that may share the same mesh asset.
 
@@ -826,15 +826,31 @@ uses two instances that may share the same mesh asset.
 The three coefficients give Beer–Lambert extinction per meter at 450, 550
 and 650 nm. The renderer interpolates linearly and holds the endpoint values
 outside that range. Supply either the scalar or the three coefficients.
-Native opaque objects can remain unlisted. Use native lighting or one explicit
-area source. Inspect `spectral_transport.smooth_glass.objects` for the full
+With zero passes, native opaque objects can remain unlisted. Use native lighting
+or one explicit area source. Inspect `spectral_transport.smooth_glass.objects` for the full
 binding list. The legacy glass ID and model describe its first row.
 Camera event counts combine all bodies.
 
 The multi-object and three-coefficient options require closed meshes, exterior
-camera and emitter, ordinary roulette and camera continuation. They exclude
-photon maps, area guidance, media, thermal emitters, split branches and physical
-shutter. The camera aperture and each glass pair must clear a one-micrometer
+camera and emitter, and ordinary Fresnel roulette. They exclude area
+continuation, media, thermal emitters, split branches and physical shutter.
+For photon mapping, use a single rectangular area emitter and diffuse plane
+or explicitly bound mesh receivers. The emitter must have a separating projection from each glass
+bounding box along a world or emitter axis with over one micrometer clearance.
+The default gather radius uses the largest individual extent. Guided launch
+encloses the combined bounds. The map key includes each element's stable ID,
+index model and extinction, independent of material row order. Inspect
+`photon_interfaces` for all sampled glass hits and `multi_glass_deposits` for
+records transmitted into at least two distinct elements before deposition.
+
+In vacuum a triangle mesh can act as an opaque stop. Bind it explicitly as
+`diffuse` with `"reflectance":[[380,0],[780,0]]`. All coefficients must be
+zero. Intercepted photons terminate and appear in `stop_absorbed_w` when
+positive. This includes a black retainer that clips a lens rim. Absorption
+along the glass segment is applied before the stop. The mesh receives no deposits. A two-sided diffuse plane reflects
+on each incident side independently. It cannot transmit a rear projection.
+
+The camera aperture and each glass pair must clear a one-micrometer
 margin. Overlapping world bounds trigger a separating-plane search that
 projects every relevant triangle vertex. It starts along the center axis,
 then uses extreme vertices to refine the direction. The aperture uses an
@@ -845,11 +861,54 @@ hulls. Tangency, overlapping
 interiors and nesting remain unsupported. A faceted sphere can have clearance
 where ideal spheres touch. Verify admission on every evaluated pose.
 
+### Mesh receivers and rear projection
+
+For a reflective two-sided triangle mesh select `diffuse_mesh` and supply a
+spectral reflectance curve. For a transmitting screen select `ground_glass`.
+Each model uses the evaluated geometric normal and requires vacuum and a
+rectangular area light. The following example assigns illustrative optical
+coefficients to a three-millimeter screen.
+
+```json
+{
+  "object_id": "screen",
+  "model": "ground_glass",
+  "reflectance": [[380, 0.12], [780, 0.12]],
+  "transmittance": [[380, 0.76], [780, 0.76]],
+  "thickness_m": 0.003
+}
+```
+
+Use matching vacuum wavelength knots from 380 to 780 nm. Reflection and
+transmission are nonnegative and sum to at most one at each knot. The
+remainder is absorbed. Both responses are Lambertian and reciprocal. These
+effective coefficients describe the whole diffuser. There is no internal
+volume scattering, refractive walk or lateral diffusion inside the screen.
+
+Omit `thickness_m` for one sheet, either a mesh or a plane. For a slab mesh
+with outward winding, specify the normal separation of the two parallel
+faces in meters (0.000001 through 1). Each side traces inward to the first
+hit. Only an opposing face on the same primitive at that spacing can
+transmit. The tolerance is the greater of one nanometer and 0.001% of the
+thickness. Rims, blockers and unmatched faces absorb the transmission share.
+Place the viewing camera beyond the rear face and point it toward the screen.
+
+Photon gathers use separate spatial cells for each mesh instance, wavelength
+band and incident side. A deposit contributes only within its connected
+coplanar patch. Adjacent triangles must share an exact edge with opposite
+traversal. The quadratic kernel is normalized over that patch using its
+oriented boundary. Creases and disconnected islands keep separate support.
+Use nonoverlapping, consistently wound triangulations. Very small facets
+can be noisy. When mesh deposits exist, `smooth_glass.mesh_caustics`
+reports the incident, reflected, transmitted and absorbed watts summed
+over those deposits. This partitions part of the existing receiver ledger.
+Direct area lighting and ordinary camera continuations remain separate.
+
 ### Single glass with photon mapping
 
 Add one smooth glass material to the saved `surface_path_v1.materials` list.
-Its object must be a closed runtime mesh. The other objects in this profile
-are matte planes. Use an explicit rectangular spectral area light and start
+Its object must be a closed runtime mesh. The other objects can be matte
+planes, explicit mesh receivers or black mesh stops. Use an explicit rectangular spectral area light and start
 the camera and emitter outside the glass.
 
 ```json
@@ -908,6 +967,23 @@ the original cosine hemisphere sampler. Each photon carries the ratio of
 physical cosine density to proposal density. Launches whose origin lies
 inside the enclosing sphere use the cosine sampler. The map key includes the
 proposal, and the weighted launch-power ledger is an estimate of emitted flux.
+
+For a directly illuminated 3D subject imaged on a screen, use
+`"photon_launch": "diffuse_glass_guided"` with `max_depth: 1`, positive
+passes, one area light, vacuum and ordinary Fresnel roulette. Give each
+colored subject a `diffuse_mesh` material and spectral reflectance curve.
+An emitted cosine ray must first reach a diffuse mesh. Its hit launches
+an independent cosine/cone mixture from the illuminated hemisphere,
+weighted by the spectral Lambertian reflectance and proposal correction.
+A subsequent smooth-glass interaction is required before deposition.
+Opaque blockers and the area light can occlude this path.
+
+This mode estimates one reflected-light path family. The power ledger
+begins at the illuminated mesh. It excludes the directly backlit glass
+paths of `glass_guided`, interreflection between subject surfaces and
+multiple scattering at the screen. Camera direct lighting remains enabled.
+The single camera vertex prevents a second estimate through the screen.
+For a pure projection check the direct and caustic XYZ components separately.
 
 `split_first` traces both Fresnel branches when the camera ray starts by
 hitting the smooth glass. Each branch carries its Fresnel probability, and

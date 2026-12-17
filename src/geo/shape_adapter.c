@@ -1,6 +1,7 @@
 #include "geo/shape_adapter.h"
 #include "config/config_manager.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 
@@ -72,9 +73,11 @@ bool shape_asset_append_to_scene(const ShapeAsset* asset,
         return false;
     }
 
-    SceneObject temp[MAX_OBJECTS];
+    SceneObject *temp = calloc((size_t)max_slots, sizeof(*temp));
+    if (!temp) return false;
     int emitted = 0;
     if (!shape_asset_to_scene_objects(asset, temp, max_slots, &emitted, opts)) {
+        free(temp);
         return false;
     }
 
@@ -82,6 +85,7 @@ bool shape_asset_append_to_scene(const ShapeAsset* asset,
         sceneSettings.sceneObjects[sceneSettings.objectCount + i] = temp[i];
         sceneSettings.sceneObjects[sceneSettings.objectCount + i].dirty = true;
     }
+    free(temp);
     sceneSettings.objectCount += emitted;
     return emitted > 0;
 }

@@ -601,6 +601,7 @@ void ray_tracing_runtime_mesh_asset_set_init(RayTracingRuntimeMeshAssetSet* set)
     if (!set) return;
     memset(set, 0, sizeof(*set));
     set->assets = &set->inline_asset;
+    set->skipped_instances = &set->inline_skipped;
 }
 
 void ray_tracing_runtime_mesh_asset_set_free(RayTracingRuntimeMeshAssetSet* set) {
@@ -623,6 +624,7 @@ void ray_tracing_runtime_mesh_asset_set_free(RayTracingRuntimeMeshAssetSet* set)
         }
     }
     if (set->assets != &set->inline_asset) free(set->assets);
+    if (set->skipped_instances != &set->inline_skipped) free(set->skipped_instances);
     free(set->dense_instances);
     memset(set, 0, sizeof(*set));
 }
@@ -737,6 +739,31 @@ static bool ray_tracing_runtime_mesh_asset_resolve_path_with_hint(const char* ru
     return false;
 }
 
+/* The UV scan uses the last non-null binding for each string ID. A later
+ * unbound row does not erase it. Only retain bindings, never mutate the scene. */
+static bool runtime_mesh_asset_index_bindings(json_object* root, json_object** index) {
+    json_object* ext = json_object_object_get(root, "extensions");
+    json_object* ray = json_object_object_get(ext, "ray_tracing");
+    json_object* authoring = json_object_object_get(ray, "authoring");
+    json_object* rows = json_object_object_get(authoring, "object_materials");
+    if (!json_object_is_type(rows, json_type_array)) return true;
+    const size_t count = json_object_array_length(rows);
+    for (size_t i = 0; i < count; ++i) {
+        json_object* row = json_object_array_get_idx(rows, i);
+        json_object* id = json_object_object_get(row, "object_id");
+        if (!json_object_is_type(id, json_type_string)) continue;
+        json_object* binding = json_object_object_get(row, "surface_material_binding");
+        if (!binding) continue;
+        if (!*index) *index = json_object_new_object();
+        if (!*index) return false;
+        if (json_object_object_add(*index, json_object_get_string(id), json_object_get(binding)) < 0) {
+            json_object_put(binding);
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
     const char* runtime_scene_path,
     size_t max_asset_file_bytes,
@@ -803,6 +830,11 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
     if (json_object_object_get_ex(root, "world_scale", &world_scale_obj)) {
         world_scale = json_object_get_double(world_scale_obj);
     }
+    json_object* bindings = NULL;
+    if (!runtime_mesh_asset_index_bindings(root, &bindings)) {
+        runtime_mesh_asset_diag(out_diagnostics, out_diagnostics_size, "mesh binding index allocation failed");
+        goto load_failed;
+    }
     for (i = 0; i < object_count; ++i) {
         json_object* object = json_object_array_get_idx(objects, (size_t)i);
         json_object* geometry_ref = NULL;
@@ -831,45 +863,35 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
 
         object_id = runtime_mesh_asset_string_field(object, "object_id");
         if (!object_id || !object_id[0]) {
-            json_object_put(root);
-            ray_tracing_runtime_mesh_asset_set_free(out_set);
             runtime_mesh_asset_diag(out_diagnostics, out_diagnostics_size, "mesh asset object_id missing");
-            return false;
+            goto load_failed;
         }
         if (!json_object_object_get_ex(object, "geometry_ref", &geometry_ref) ||
             !json_object_is_type(geometry_ref, json_type_object)) {
-            json_object_put(root);
-            ray_tracing_runtime_mesh_asset_set_free(out_set);
             runtime_mesh_asset_diag(out_diagnostics,
                                     out_diagnostics_size,
                                     "mesh_asset_instance geometry_ref missing");
-            return false;
+            goto load_failed;
         }
         geometry_kind = runtime_mesh_asset_string_field(geometry_ref, "kind");
         asset_id = runtime_mesh_asset_string_field(geometry_ref, "id");
         if (!geometry_kind || strcmp(geometry_kind, "mesh_asset") != 0) {
-            json_object_put(root);
-            ray_tracing_runtime_mesh_asset_set_free(out_set);
             runtime_mesh_asset_diag(out_diagnostics,
                                     out_diagnostics_size,
                                     "mesh_asset_instance geometry_ref.kind must be mesh_asset");
-            return false;
+            goto load_failed;
         }
         if (!asset_id || !asset_id[0]) {
-            json_object_put(root);
-            ray_tracing_runtime_mesh_asset_set_free(out_set);
             runtime_mesh_asset_diag(out_diagnostics,
                                     out_diagnostics_size,
                                     "mesh_asset_instance geometry_ref.id missing");
-            return false;
+            goto load_failed;
         }
         if (!runtime_instance_material_owner(object) &&
             (runtime_object_index >= MAX_OBJECTS ||
              ++independent_meshes > RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES)) {
-            json_object_put(root);
-            ray_tracing_runtime_mesh_asset_set_free(out_set);
             runtime_mesh_asset_diag(out_diagnostics,out_diagnostics_size,"too many independent mesh instances");
-            return false;
+            goto load_failed;
         }
         explicit_runtime_path = runtime_mesh_asset_object_runtime_path(object);
 
@@ -890,52 +912,34 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
                                                  max_asset_file_bytes,
                                                  out_diagnostics,
                                                  out_diagnostics_size)) {
-            json_object_put(root);
-            ray_tracing_runtime_mesh_asset_set_free(out_set);
-            return false;
+            goto load_failed;
         }
         if (!asset_skipped &&
             !runtime_mesh_asset_load_procedural_surface_ref(
                 runtime_scene_path, object, &out_set->assets[asset_index],
                 out_diagnostics, out_diagnostics_size)) {
-            json_object_put(root);
-            ray_tracing_runtime_mesh_asset_set_free(out_set);
-            return false;
+            goto load_failed;
         }
         if (!asset_skipped &&
             !runtime_mesh_asset_load_procedural_solid_material_ref(
                 runtime_scene_path, object, &out_set->assets[asset_index],
                 out_diagnostics, out_diagnostics_size)) {
-            json_object_put(root);
-            ray_tracing_runtime_mesh_asset_set_free(out_set);
-            return false;
+            goto load_failed;
         }
         if (!asset_skipped &&
             !runtime_mesh_asset_load_procedural_solid_authored_material_ref(
                 runtime_scene_path, object, &out_set->assets[asset_index],
                 out_diagnostics, out_diagnostics_size)) {
-            json_object_put(root);
-            ray_tracing_runtime_mesh_asset_set_free(out_set);
-            return false;
+            goto load_failed;
         }
         {
             /* Validate every declared UV chart, including named graph mappings. */
-            json_object *ext=NULL,*ray=NULL,*map=NULL,*authoring=NULL,*rows=NULL,*maps=NULL;
+            json_object *ext=NULL,*ray=NULL,*map=NULL,*maps=NULL;
             json_object_object_get_ex(object,"extensions",&ext);
             if(ext) json_object_object_get_ex(ext,"ray_tracing",&ray);
             if(ray) json_object_object_get_ex(ray,"surface_mapping",&map);
-            ext=ray=NULL;
-            json_object_object_get_ex(root,"extensions",&ext);
-            if(ext) json_object_object_get_ex(ext,"ray_tracing",&ray);
-            if(ray) json_object_object_get_ex(ray,"authoring",&authoring);
-            if(authoring) json_object_object_get_ex(authoring,"object_materials",&rows);
-            for(size_t row=0;json_object_is_type(rows,json_type_array) && row<json_object_array_length(rows);++row) {
-                json_object *r=json_object_array_get_idx(rows,row),*id=NULL,*binding=NULL;
-                json_object_object_get_ex(r,"object_id",&id);
-                if(!json_object_is_type(id,json_type_string) || strcmp(json_object_get_string(id),object_id)) continue;
-                json_object_object_get_ex(r,"surface_material_binding",&binding);
-                if(binding) json_object_object_get_ex(binding,"mappings",&maps);
-            }
+            json_object* binding = json_object_object_get(bindings, object_id);
+            if (binding) json_object_object_get_ex(binding, "mappings", &maps);
             size_t named=json_object_is_type(maps,json_type_array)?json_object_array_length(maps):0;
             for(size_t chart=0;chart<=named;++chart) {
                 json_object *m=map,*method=NULL,*set=NULL;
@@ -946,7 +950,7 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
                 const CoreMeshAssetRuntimeDocument *mesh=asset_skipped?NULL:&out_set->assets[asset_index].document;
                 if(!mesh || !mesh->surface_corner_count || !json_object_is_type(set,json_type_string) || strcmp(mesh->uv_set_id,json_object_get_string(set))) {
                     runtime_mesh_asset_diag(out_diagnostics,out_diagnostics_size,"authored UV set is missing, mismatched or unavailable");
-                    json_object_put(root);ray_tracing_runtime_mesh_asset_set_free(out_set);return false;
+                    goto load_failed;
                 }
             }
         }
@@ -960,13 +964,24 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
                                                 world_scale,
                                                 out_diagnostics,
                                                 out_diagnostics_size)) {
-            json_object_put(root);
-            ray_tracing_runtime_mesh_asset_set_free(out_set);
-            return false;
+            goto load_failed;
         }
         if (asset_skipped) {
-            if (out_set->skipped_instance_count <
-                RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES) {
+            if (out_set->skipped_instance_count >= RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES) {
+                runtime_mesh_asset_diag(out_diagnostics,out_diagnostics_size,"too many mesh preview proxies");
+                goto load_failed;
+            }
+            if (out_set->skipped_instance_count == 1) {
+                RayTracingRuntimeMeshAssetSkippedInstance *items =
+                    calloc(RAY_TRACING_RUNTIME_MESH_ASSET_MAX_INSTANCES, sizeof(*items));
+                if (!items) {
+                    runtime_mesh_asset_diag(out_diagnostics,out_diagnostics_size,"mesh preview allocation failed");
+                    goto load_failed;
+                }
+                items[0] = out_set->inline_skipped;
+                out_set->skipped_instances = items;
+            }
+            {
                 RayTracingRuntimeMeshAssetSkippedInstance* skipped =
                     &out_set->skipped_instances[out_set->skipped_instance_count];
                 memset(skipped, 0, sizeof(*skipped));
@@ -1030,11 +1045,10 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
         }
         if (!found) {
             runtime_mesh_asset_diag(out_diagnostics, out_diagnostics_size, "Unresolved mesh instance material owner");
-            json_object_put(root);
-            ray_tracing_runtime_mesh_asset_set_free(out_set);
-            return false;
+            goto load_failed;
         }
     }
+    json_object_put(bindings);
     json_object_put(root);
     g_runtime_mesh_asset_timing.loaded_assets = out_set->asset_count;
     g_runtime_mesh_asset_timing.loaded_instances = out_set->instance_count;
@@ -1153,6 +1167,12 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
     g_runtime_mesh_asset_timing.total_ms += runtime_mesh_asset_elapsed_ms_since(&total_start);
     runtime_mesh_asset_diag(out_diagnostics, out_diagnostics_size, "ok");
     return true;
+
+load_failed:
+    json_object_put(bindings);
+    json_object_put(root);
+    ray_tracing_runtime_mesh_asset_set_free(out_set);
+    return false;
 }
 
 bool ray_tracing_runtime_mesh_assets_load_scene_file(const char* runtime_scene_path,
@@ -1193,6 +1213,8 @@ void ray_tracing_runtime_mesh_assets_take_last_for_scene(const char* runtime_sce
     ray_tracing_runtime_mesh_assets_reset_last();
     if (!loaded) return;
     g_last_runtime_mesh_assets = *loaded;
+    if (loaded->skipped_instances == &loaded->inline_skipped)
+        g_last_runtime_mesh_assets.skipped_instances = &g_last_runtime_mesh_assets.inline_skipped;
     if (loaded->assets == &loaded->inline_asset)
         g_last_runtime_mesh_assets.assets = &g_last_runtime_mesh_assets.inline_asset;
     memset(loaded, 0, sizeof(*loaded));

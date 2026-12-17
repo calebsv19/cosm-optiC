@@ -3,6 +3,7 @@
 #include "render/runtime_triangle_bvh_3d.h"
 
 #include <stdlib.h>
+#include <stdatomic.h>
 #include <string.h>
 
 const char* RuntimePrimitive3DKindLabel(RuntimePrimitive3DKind kind) {
@@ -37,7 +38,7 @@ typedef struct RuntimeTriangleCornerBlock3D {
 } RuntimeTriangleCornerBlock3D;
 
 CoreMeshAssetSurfaceCorner* RuntimeTriangleMesh3D_AllocateCorners(RuntimeTriangleMesh3D* mesh) {
-    if (!mesh) return NULL;
+    if (!mesh || mesh->readOnlyBacking) return NULL;
     RuntimeTriangleCornerBlock3D* block = mesh->cornerBlocks;
     if (!block || block->used == block->capacity) {
         int capacity = 256;
@@ -58,6 +59,36 @@ void RuntimeTriangleMesh3D_Init(RuntimeTriangleMesh3D* mesh) {
     memset(mesh, 0, sizeof(*mesh));
 }
 
+typedef struct RuntimeTriangleBacking3D {
+    atomic_uint refs;
+} RuntimeTriangleBacking3D;
+
+/* Retain only on the serialized cache owner. Releases may arrive in either
+ * order. A normal copy always owns its own writable array. */
+static bool share_plain_triangles(RuntimeTriangleMesh3D* dst, RuntimeTriangleMesh3D* src) {
+    if (!src->triangles || src->triangleCount <= 0 || src->cornerBlocks ||
+        src->cornerTriangleCount || src->bvh) return false;
+    if (!src->readOnlyBacking) {
+        for (int i = 0; i < src->triangleCount; ++i) {
+            const RuntimeTriangle3D* triangle = &src->triangles[i];
+            if (triangle->surfaceCorners || triangle->proceduralSolidMaterialRuntimeProgram)
+                return false;
+        }
+        RuntimeTriangleBacking3D* backing = malloc(sizeof(*backing));
+        if (!backing) return false;
+        atomic_init(&backing->refs, 1u);
+        src->readOnlyBacking = backing;
+    } else if (atomic_load_explicit(&src->readOnlyBacking->refs, memory_order_relaxed) != 1u) {
+        return false; /* one audit at a time */
+    }
+    atomic_fetch_add_explicit(&src->readOnlyBacking->refs, 1u, memory_order_relaxed);
+    dst->readOnlyBacking = src->readOnlyBacking;
+    dst->triangles = src->triangles;
+    dst->triangleCount = dst->triangleCapacity = src->triangleCount;
+    dst->bvhDirty = src->bvhDirty;
+    return true;
+}
+
 void RuntimeTriangleMesh3D_Free(RuntimeTriangleMesh3D* mesh) {
     if (!mesh) return;
     RuntimeTriangleMesh3D_ClearBVH(mesh);
@@ -67,7 +98,12 @@ void RuntimeTriangleMesh3D_Free(RuntimeTriangleMesh3D* mesh) {
         mesh->cornerBlocks = next;
     }
     mesh->cornerTriangleCount = 0;
-    free(mesh->triangles);
+    if (!mesh->readOnlyBacking ||
+        atomic_fetch_sub_explicit(&mesh->readOnlyBacking->refs, 1u, memory_order_acq_rel) == 1u) {
+        free(mesh->triangles);
+        free(mesh->readOnlyBacking);
+    }
+    mesh->readOnlyBacking = NULL;
     mesh->triangles = NULL;
     mesh->triangleCount = 0;
     mesh->triangleCapacity = 0;
@@ -114,6 +150,16 @@ bool RuntimeTriangleMesh3D_CopyFrom(RuntimeTriangleMesh3D* dst,
         RuntimeTriangleMesh3D_Free(dst);
         return false;
     }
+    return true;
+}
+
+bool RuntimeTriangleMesh3D_MakeWritable(RuntimeTriangleMesh3D* mesh) {
+    if (!mesh) return false;
+    if (!mesh->readOnlyBacking) return true;
+    RuntimeTriangleMesh3D owned = {0};
+    if (!RuntimeTriangleMesh3D_CopyFrom(&owned, mesh)) return false;
+    RuntimeTriangleMesh3D_Free(mesh);
+    *mesh = owned;
     return true;
 }
 
@@ -174,8 +220,9 @@ void RuntimeScene3D_Free(RuntimeScene3D* scene) {
     scene->hasCamera = false;
 }
 
-bool RuntimeScene3D_CopyGeometryFrom(RuntimeScene3D* dst, const RuntimeScene3D* src) {
-    if (!dst || !src) return false;
+static bool copy_scene(RuntimeScene3D* dst, const RuntimeScene3D* src,
+                       RuntimeTriangleMesh3D* audit_source) {
+    if (!dst || !src || dst == src) return false;
 
     RuntimeScene3D_Free(dst);
     RuntimeScene3D_Init(dst);
@@ -213,7 +260,8 @@ bool RuntimeScene3D_CopyGeometryFrom(RuntimeScene3D* dst, const RuntimeScene3D* 
         dst->primitiveCapacity = src->primitiveCount;
     }
 
-    if (!RuntimeTriangleMesh3D_CopyFrom(&dst->triangleMesh, &src->triangleMesh)) {
+    if ((!audit_source || !share_plain_triangles(&dst->triangleMesh, audit_source)) &&
+        !RuntimeTriangleMesh3D_CopyFrom(&dst->triangleMesh, &src->triangleMesh)) {
         RuntimeScene3D_Free(dst);
         RuntimeScene3D_Init(dst);
         return false;
@@ -230,4 +278,12 @@ bool RuntimeScene3D_CopyGeometryFrom(RuntimeScene3D* dst, const RuntimeScene3D* 
         return false;
     }
     return true;
+}
+
+bool RuntimeScene3D_CopyGeometryFrom(RuntimeScene3D* dst, const RuntimeScene3D* src) {
+    return copy_scene(dst, src, NULL);
+}
+
+bool RuntimeScene3D_CopyForReadOnlyAudit(RuntimeScene3D* dst, RuntimeScene3D* cache) {
+    return copy_scene(dst, cache, cache && !cache->curveInstanceCount ? &cache->triangleMesh : NULL);
 }

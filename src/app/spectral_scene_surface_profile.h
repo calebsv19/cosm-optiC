@@ -132,9 +132,16 @@ static bool surface_caustics_parse(json_object *q, RuntimeSpectralPencil *out) {
     p->caustic_seed = 19;
     p->caustic_bands = 48;
     if (!has_options) return true;
+    json_object *launch=NULL;
+    const char diffuse[]="diffuse_glass_guided";
+    if (json_object_object_get_ex(options,"photon_launch",&launch) &&
+        json_object_is_type(launch,json_type_string) &&
+        json_object_get_string_len(launch)==(int)sizeof(diffuse)-1 &&
+        !strcmp(json_object_get_string(launch),diffuse))
+        p->diffuse_launch=p->caustic_guided=true;
     if (!ONLY(options, "passes", "photons_per_pass", "seed", "bins", "radius_m", "photon_launch", "camera_fresnel", "continuation", "dielectric_interface_reserve") ||
         !surface_sampling_choice(options,"continuation","bsdf","area_mis",&p->area_continuation) ||
-        !surface_sampling_choice(options,"photon_launch","cosine","glass_guided",&p->caustic_guided) ||
+        (!p->diffuse_launch && !surface_sampling_choice(options,"photon_launch","cosine","glass_guided",&p->caustic_guided)) ||
         !surface_fresnel_choice(options,p) ||
         (json_object_object_get_ex(options, "dielectric_interface_reserve", NULL) &&
          !integer(options, "dielectric_interface_reserve", 0, 4, &p->dielectric_interface_reserve)) ||
@@ -300,6 +307,28 @@ static bool surface_path_parse(json_object *s, const char *dir, int width, int h
         if (!object_id(m, "object_id", mat->object_id)) return false;
         for (int j = 0; j < p->material_count; ++j)
             if (!strcmp(mat->object_id, p->materials[j].object_id)) return false;
+        if (!strcmp(model,"ground_glass") || !strcmp(model,"diffuse_mesh")) {
+            mat->ground_glass=!strcmp(model,"ground_glass");
+            mat->mesh_receiver=!mat->ground_glass;
+            mat->two_sided=true;
+            if (!ONLY(m,"object_id","model","reflectance","transmittance","thickness_m") ||
+                !bounded_curve(json_object_object_get(m,"reflectance"),&mat->reflectance)) return false;
+            if (mat->ground_glass) {
+                if (json_object_object_get_ex(m,"thickness_m",NULL) &&
+                    !number(json_object_object_get(m,"thickness_m"),1e-6,1,&mat->thickness_m)) return false;
+                RuntimeSpectralCurve t;
+                if (!bounded_curve(json_object_object_get(m,"transmittance"),&t) ||
+                    t.count!=mat->reflectance.count) return false;
+                for (int k=0;k<t.count;++k) {
+                    if (t.points[k][0]!=mat->reflectance.points[k][0] ||
+                        t.points[k][1]+mat->reflectance.points[k][1]>1) return false;
+                    mat->transmittance[k]=t.points[k][1];
+                }
+            } else if (json_object_object_get_ex(m,"transmittance",NULL) ||
+                       json_object_object_get_ex(m,"thickness_m",NULL)) return false;
+            ++p->material_count;
+            continue;
+        }
         if (!strcmp(model, "opaque_dielectric")) {
             if (!surface_opaque_dielectric_parse(m, mat)) return false;
             ++p->material_count;

@@ -12,6 +12,8 @@
 #include "editor/scene_editor_object_list.h"
 
 #include <math.h>
+#include <stdlib.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -171,12 +173,21 @@ int SceneEditorObjectListRender(SDL_Renderer* renderer,SDL_Rect bounds,int curso
     (void)selected_index;
     RayTracingThemePalette surfaces=SceneEditorChromeShellResolvePalette();
     const int pitch=animation_config_scale_text_point_size(&animSettings,24,24);
-    int matches[MAX_OBJECTS],count=0,selected_row=-1;
+    int count=0,selected_row=-1;
     static char line[180];
     hit_count=0; ObjectEditorClearObjectListRows();
     if(!renderer || bounds.w<=0) return cursor_y;
     const char* selected_id=ObjectEditorSelectionTrackerId();
-    for(int i=0;i<SceneEditorDocumentObjectCount() && count<MAX_OBJECTS;++i) {
+    /* Hidden objects and shared placements are editable even when they
+     * consume no independent runtime slot. Keep all filtered ordinals. */
+    const int total=SceneEditorDocumentObjectCount();
+    int local[MAX_OBJECTS];
+    int *matches=total>MAX_OBJECTS ? malloc((size_t)total*sizeof(*matches)) : local;
+    if (!matches || total>INT_MAX/pitch) {
+        if (matches!=local) free(matches);
+        return render_line(renderer,bounds,cursor_y,bottom_y,"Object list unavailable",title_color);
+    }
+    for(int i=0;i<total;++i) {
         SceneEditorDocumentObjectInfo info;
         if(SceneEditorDocumentObjectAt(i,&info) && filter_matches(&info)) {
             if(strcmp(info.id,selected_id)==0) selected_row=count;
@@ -189,7 +200,11 @@ int SceneEditorObjectListRender(SDL_Renderer* renderer,SDL_Rect bounds,int curso
     SceneEditorButtonText(renderer,(SDL_Rect){bounds.x+bounds.w-88,title_y,36,22},"View",body_color);
     SceneEditorButtonText(renderer,(SDL_Rect){bounds.x+bounds.w-48,title_y,36,22},"Lock",body_color);
     g_viewport=(SDL_Rect){bounds.x,cursor_y,bounds.w,bottom_y-cursor_y};
-    if(g_viewport.h<pitch) {g_viewport.h=0;return cursor_y;}
+    if(g_viewport.h<pitch) {
+        if (matches!=local) free(matches);
+        g_viewport.h=0;
+        return cursor_y;
+    }
     g_content_height=count*pitch;
     g_scroll_offset=clamp_offset(g_scroll_offset);
     if(selected_row>=0 && selected_row!=g_last_selected) {
@@ -203,7 +218,7 @@ int SceneEditorObjectListRender(SDL_Renderer* renderer,SDL_Rect bounds,int curso
     SDL_RenderGetClipRect(renderer,&old_clip);
     if(had_clip) SDL_IntersectRect(&clip,&old_clip,&clip);
     SDL_RenderSetClipRect(renderer,&clip);
-    for(int row=(int)(g_scroll_offset/pitch);row<count;++row) {
+    for(int row=(int)(g_scroll_offset/pitch);row<count && hit_count<MAX_OBJECTS;++row) {
         SceneEditorDocumentObjectInfo info;
         SceneEditorDocumentObjectAt(matches[row],&info);
         SDL_Rect rect={bounds.x,cursor_y+row*pitch-(int)g_scroll_offset,bounds.w-12,pitch};
@@ -232,6 +247,7 @@ int SceneEditorObjectListRender(SDL_Renderer* renderer,SDL_Rect bounds,int curso
         SDL_IntersectRect(&hit->lock,&clip,&hit->lock);
     }
     SDL_RenderSetClipRect(renderer,had_clip ? &old_clip : NULL);
+    if (matches!=local) free(matches);
     draw_scrollbar(renderer);
     return bottom_y;
 }

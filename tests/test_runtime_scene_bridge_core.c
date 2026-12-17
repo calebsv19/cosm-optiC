@@ -1446,9 +1446,36 @@ static int test_runtime_scene_bridge_deferred_mesh_missing_sidecar_keeps_runtime
 }
 
 
+static void test_independent_object_capacity(void) {
+    json_object *root=json_tokener_parse("{\"schema_family\":\"codework_scene\","
+        "\"schema_variant\":\"scene_runtime_v1\",\"schema_version\":1,"
+        "\"scene_id\":\"capacity\",\"space_mode_default\":\"3d\","
+        "\"unit_system\":\"meters\",\"world_scale\":1,\"objects\":[]}");
+    json_object *rows=json_object_object_get(root,"objects");
+    RuntimeSceneBridgePreflight result;
+    for (int i=0;i<=1024;i++) {
+        char id[32];
+        snprintf(id,sizeof(id),"slot_%d",i);
+        json_object *item=json_tokener_parse("{\"object_type\":\"plane_primitive\"}");
+        json_object_object_add(item,"object_id",json_object_new_string(id));
+        json_object_array_add(rows,item);
+        if(i==1023)
+            assert_true("1024 live slots admitted",runtime_scene_bridge_preflight_json(
+                json_object_to_json_string(root),&result));
+    }
+    assert_true("1025 live slots refused",!runtime_scene_bridge_preflight_json(
+        json_object_to_json_string(root),&result) && strstr(result.diagnostics,"slot_1024"));
+    json_object_object_add(json_object_array_get_idx(rows,0),"flags",
+                           json_tokener_parse("{\"visible\":false}"));
+    assert_true("hidden row does not consume slot",runtime_scene_bridge_preflight_json(
+        json_object_to_json_string(root),&result));
+    json_object_put(root);
+}
+
 int run_test_runtime_scene_bridge_core_tests(void) {
     int before = test_support_failures();
 
+    test_independent_object_capacity();
     test_runtime_scene_bridge_preflight_accepts_runtime_contract();
     test_runtime_scene_bridge_rejects_authoring_variant();
     test_runtime_scene_bridge_rejects_malformed_runtime_payload();

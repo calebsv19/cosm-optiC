@@ -16,6 +16,8 @@ static RuntimeScene3D gRuntimeNative3DPreparedSceneCache;
 static bool gRuntimeNative3DPreparedSceneCacheInitialized = false;
 static bool gRuntimeNative3DPreparedSceneCacheValid = false;
 static bool gRuntimeNative3DPreparedSceneCacheStaticGeometry = true;
+static RuntimeSceneTranslationKey cached_translation;
+static bool cached_translation_valid;
 static double gRuntimeNative3DPreparedSceneCacheNormalizedT = 0.0;
 static double gRuntimeNative3DPreparedSceneCacheLastRequestedT = 0.0;
 static uint64_t gRuntimeNative3DPreparedSceneDirtyGeneration = 1u;
@@ -151,8 +153,9 @@ static uint64_t runtime_native_3d_prepare_scene_copy_bytes(
 }
 
 static bool runtime_native_3d_prepare_copy_scene_for_frame(RuntimeScene3D* dst,
-                                                          const RuntimeScene3D* src,
-                                                          bool cache_hit) {
+                                                          RuntimeScene3D* src,
+                                                          bool cache_hit,
+                                                          bool read_only_audit) {
     RuntimeTriangleBVH3DBuildStats bvh_stats = {0};
     struct timespec copy_started_at = {0};
     const bool enabled =
@@ -175,7 +178,9 @@ static bool runtime_native_3d_prepare_copy_scene_for_frame(RuntimeScene3D* dst,
         runtime_native_3d_prepare_scene_copy_bytes(src, &bvh_stats);
     bool ok = false;
     (void)clock_gettime(CLOCK_MONOTONIC, &copy_started_at);
-    ok = RuntimeScene3D_CopyGeometryFrom(dst, src);
+    ok = read_only_audit ? RuntimeScene3D_CopyForReadOnlyAudit(dst, src)
+                         : RuntimeScene3D_CopyGeometryFrom(dst, src);
+    const bool shared = ok && dst->triangleMesh.readOnlyBacking != NULL;
     if (enabled) {
         RuntimeNative3DPreparedSceneCacheStats* stats =
             &gRuntimeNative3DPreparedSceneDataflowStats;
@@ -195,20 +200,20 @@ static bool runtime_native_3d_prepare_copy_scene_for_frame(RuntimeScene3D* dst,
         stats->lastCopyMs = copy_ms;
         stats->lastPrepareCopiedScene = ok;
         stats->lastCopiedPrimitiveCount = src ? src->primitiveCount : 0;
-        stats->lastCopiedTriangleCount = src ? src->triangleMesh.triangleCount : 0;
+        stats->lastCopiedTriangleCount = src && !shared ? src->triangleMesh.triangleCount : 0;
         stats->lastCopiedBVHNodeCount = bvh_stats.nodeCount;
         stats->lastCopiedLightCount = src ? src->lightSet.lightCount : 0;
         stats->lastCopiedEmissiveCandidateCount =
             src ? src->emissiveLightSet.candidateCount : 0;
         stats->lastCopiedPrimitiveBytes = primitive_bytes;
-        stats->lastCopiedTriangleBytes = triangle_bytes;
+        stats->lastCopiedTriangleBytes = shared ? 0 : triangle_bytes;
         stats->lastCopiedBVHBytes = bvh_stats.totalBytes;
         stats->lastCopiedLightBytes = light_bytes;
         stats->lastCopiedEmissiveCandidateBytes = emissive_bytes;
-        stats->lastCopiedEstimatedBytes = estimated_bytes;
+        stats->lastCopiedEstimatedBytes = shared ? estimated_bytes - triangle_bytes : estimated_bytes;
         stats->totalCopiedEstimatedBytes =
             runtime_native_3d_prepare_u64_add(stats->totalCopiedEstimatedBytes,
-                                              estimated_bytes);
+                                              stats->lastCopiedEstimatedBytes);
     }
     return ok;
 }
@@ -252,6 +257,7 @@ void RuntimeNative3DPreparedSceneMarkDirty(const char* reason) {
     if (gRuntimeNative3DPreparedSceneCacheValid) {
         gRuntimeNative3DPreparedSceneCacheInvalidations += 1u;
     }
+    cached_translation_valid = false;
     gRuntimeNative3DPreparedSceneCacheValid = false;
     gRuntimeNative3DPreparedSceneCachedGeneration = 0u;
     RuntimeScene3D_Free(&gRuntimeNative3DPreparedSceneCache);
@@ -411,6 +417,7 @@ void RuntimeNative3DPreparedSceneCacheResetForTests(void) {
     runtime_native_3d_prepared_scene_cache_ensure_initialized();
     RuntimeScene3D_Free(&gRuntimeNative3DPreparedSceneCache);
     RuntimeScene3D_Init(&gRuntimeNative3DPreparedSceneCache);
+    cached_translation_valid = false;
     gRuntimeNative3DPreparedSceneCacheValid = false;
     gRuntimeNative3DPreparedSceneCacheStaticGeometry =
         !runtime_scene_motion_bridge_has_executable_motion();
@@ -428,9 +435,24 @@ void RuntimeNative3DPreparedSceneCacheResetForTests(void) {
            sizeof(gRuntimeNative3DPreparedSceneDataflowStats));
 }
 
-bool runtime_native_3d_prepared_scene_build_or_copy_for_frame(
+/* Match sampled geometry, never just nearby times. Do not extend the
+ * lifetime of a cached frame or share writable triangles with a caller. */
+static bool prepared_geometry_matches_time(double normalized_t) {
+    if (gRuntimeNative3DPreparedSceneCacheStaticGeometry) return true;
+    if (!cached_translation_valid)
+        return gRuntimeNative3DPreparedSceneCacheNormalizedT == normalized_t;
+    RuntimeSceneTranslationKey current;
+    return runtime_scene_motion_bridge_translation_key(normalized_t, &current) &&
+           !strcmp(cached_translation.id, current.id) &&
+           !memcmp(&cached_translation.x, &current.x, sizeof(current.x)) &&
+           !memcmp(&cached_translation.y, &current.y, sizeof(current.y)) &&
+           !memcmp(&cached_translation.z, &current.z, sizeof(current.z));
+}
+
+bool runtime_native_3d_prepared_scene_prepare_geometry(
     RuntimeScene3D* scene,
-    double normalized_t, const struct RayEvaluatedSceneSnapshot *rigid_shutter) {
+    double normalized_t, const struct RayEvaluatedSceneSnapshot *rigid_shutter,
+    bool read_only_audit) {
     if (rigid_shutter) return RuntimeScene3DBuilder_BuildForRigidShutter(scene, normalized_t, rigid_shutter);
     const bool dataflow_enabled = RuntimeFrameDataflowLedger3D_IsEnabled();
 
@@ -441,8 +463,7 @@ bool runtime_native_3d_prepared_scene_build_or_copy_for_frame(
     if (gRuntimeNative3DPreparedSceneCacheValid &&
         gRuntimeNative3DPreparedSceneCachedGeneration ==
             gRuntimeNative3DPreparedSceneDirtyGeneration &&
-        (gRuntimeNative3DPreparedSceneCacheStaticGeometry ||
-         fabs(gRuntimeNative3DPreparedSceneCacheNormalizedT - normalized_t) <= 1e-12) &&
+        prepared_geometry_matches_time(normalized_t) &&
         /* Another prepared frame may have rebound the process-wide accelerator.
          * Rebuild through the normal owner rather than reuse mismatched geometry. */
         (RuntimeRay3D_CurrentTraceRoute() == RUNTIME_RAY_3D_TRACE_ROUTE_FLATTENED_BVH ||
@@ -458,7 +479,7 @@ bool runtime_native_3d_prepared_scene_build_or_copy_for_frame(
         if (!runtime_native_3d_prepare_copy_scene_for_frame(
                 scene,
                 &gRuntimeNative3DPreparedSceneCache,
-                true)) {
+                true, read_only_audit)) {
             return false;
         }
         runtime_native_3d_prepare_bind_scene_for_frame(scene, false);
@@ -492,6 +513,8 @@ bool runtime_native_3d_prepared_scene_build_or_copy_for_frame(
     gRuntimeNative3DPreparedSceneCacheValid = true;
     gRuntimeNative3DPreparedSceneCacheStaticGeometry =
         !runtime_scene_motion_bridge_has_executable_motion();
+    cached_translation_valid = !gRuntimeNative3DPreparedSceneCacheStaticGeometry &&
+        runtime_scene_motion_bridge_translation_key(normalized_t, &cached_translation);
     gRuntimeNative3DPreparedSceneCacheNormalizedT = normalized_t;
     gRuntimeNative3DPreparedSceneCachedGeneration =
         gRuntimeNative3DPreparedSceneDirtyGeneration;
@@ -505,10 +528,16 @@ bool runtime_native_3d_prepared_scene_build_or_copy_for_frame(
     if (!runtime_native_3d_prepare_copy_scene_for_frame(
             scene,
             &gRuntimeNative3DPreparedSceneCache,
-            false)) {
+            false, read_only_audit)) {
         return false;
     }
     runtime_native_3d_prepare_bind_scene_for_frame(scene, false);
     RuntimeScene3D_RefreshMaterialFlags(scene);
     return true;
+}
+
+bool runtime_native_3d_prepared_scene_build_or_copy_for_frame(
+    RuntimeScene3D* scene,
+    double normalized_t, const struct RayEvaluatedSceneSnapshot *rigid_shutter) {
+    return runtime_native_3d_prepared_scene_prepare_geometry(scene, normalized_t, rigid_shutter, false);
 }

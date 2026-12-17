@@ -35,7 +35,7 @@ typedef struct RayTracingHeadlessCompoundIngestion {
     RayCompoundSceneVec3* world_positions[RAY_COMPOUND_SCENE_HANDOFF_BODY_COUNT];
 } RayTracingHeadlessCompoundIngestion;
 
-#define RAY_TRACING_HEADLESS_OBJECT_AUDIT_MAX 64
+#define RAY_TRACING_HEADLESS_OBJECT_AUDIT_MAX MAX_OBJECTS
 
 typedef struct RayTracingHeadlessObjectAuditEntry {
     bool used;
@@ -76,6 +76,7 @@ typedef struct RayTracingHeadlessObjectAuditEntry {
 } RayTracingHeadlessObjectAuditEntry;
 
 typedef struct RayTracingHeadlessPreflight {
+    char studio_context_sha256[65];
     RuntimeSpectralReadout spectral_readout;
     RuntimeSpectralTransportSnapshot spectral_transport;
     bool request_loaded;

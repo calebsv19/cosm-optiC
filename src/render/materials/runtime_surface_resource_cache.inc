@@ -10,7 +10,20 @@ typedef struct SamplingResource {
 } SamplingResource;
 static SamplingResource sampling_resources[SAMPLING_CACHE_MAX_ENTRIES];
 static RuntimeSurfaceSamplingCacheStats sampling_cache_stats;
-static size_t sampling_cache_budget = SAMPLING_MAX_BYTES;
+/* Read once at the serialized preparation boundary, never from shading.
+ * Invalid settings retain the default. Only process startup can opt in. */
+static size_t sampling_cache_override;
+static size_t sampling_budget(void) {
+    if (!sampling_cache_override) {
+        const char *s=getenv("OPTIC_SURFACE_CACHE_MIB");
+        unsigned mib=0;
+        if (s && *s && strlen(s)<=4 && strspn(s,"0123456789")==strlen(s))
+            mib=(unsigned)strtoul(s,NULL,10);
+        sampling_cache_override=mib>=128 && mib<=1024 ?
+            (size_t)mib*1024*1024 : SAMPLING_MAX_BYTES;
+    }
+    return sampling_cache_override;
+}
 static unsigned long long sampling_cache_clock, sampling_validation_epoch;
 static bool sampling_validating;
 static char sampling_scene_context[PATH_MAX];
@@ -42,9 +55,9 @@ static SamplingResource *sampling_resource_oldest(void) {
 }
 /* Reserve space before allocating a new pyramid. Only inactive entries may leave. */
 static SamplingResource *sampling_resource_slot(size_t bytes) {
-    if (bytes > sampling_cache_budget)
+    if (bytes > sampling_budget())
         return NULL;
-    while (sampling_cache_stats.bytes > sampling_cache_budget - bytes) {
+    while (sampling_cache_stats.bytes > sampling_budget() - bytes) {
         SamplingResource *oldest = sampling_resource_oldest();
         if (!oldest)
             return NULL;
@@ -125,7 +138,7 @@ void RuntimeSurfaceSamplingGetCacheStats(RuntimeSurfaceSamplingCacheStats *out) 
     if (!out)
         return;
     *out = sampling_cache_stats;
-    out->budget_bytes = sampling_cache_budget;
+    out->budget_bytes = sampling_budget();
     out->entries = out->live_entries = out->live_bytes = 0;
     for (size_t i = 0; i < SAMPLING_CACHE_MAX_ENTRIES; ++i) {
         SamplingResource *r = &sampling_resources[i];
@@ -152,7 +165,7 @@ bool RuntimeSurfaceSamplingSetCacheBudgetForTests(size_t bytes) {
     RuntimeSurfaceSamplingGetCacheStats(&stats);
     if (!bytes || bytes > SAMPLING_MAX_BYTES || bytes < stats.live_bytes)
         return false;
-    sampling_cache_budget = bytes;
+    sampling_cache_override = bytes;
     while (sampling_cache_stats.bytes > bytes)
         sampling_resource_evict(sampling_resource_oldest());
     return true;
@@ -164,7 +177,7 @@ bool RuntimeSurfaceSamplingCacheResetForTests(void) {
         return false;
     RuntimeSurfaceSamplingPurgeUnusedResources();
     RuntimeSurfaceSamplingResetCacheStats();
-    sampling_cache_budget = SAMPLING_MAX_BYTES;
+    sampling_cache_override = SAMPLING_MAX_BYTES;
     return true;
 }
 bool RuntimeSurfaceSamplingSetScenePathContext(const char *scene_path) {

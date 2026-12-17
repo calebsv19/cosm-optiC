@@ -56,7 +56,7 @@ UV-set matching keep the M1–M4 meanings. A 256×256, eight-channel bake repres
 the procedural chart; detail smaller than that bake's texels is not reconstructed.
 Images have independent power-of-two dimensions from 1 through 1024, including
 rectangular images. PNG files must be at most 16 MiB, and the scene's prepared
-pyramids must fit a 128 MiB unique resident budget. T2 adds shared immutable
+pyramids must fit the unique resident budget (128 MiB by default). T2 adds shared immutable
 resources, scene-relative SHA-256-pinned paths and portable bundles; see the
 [T2 contract](surface_material_t2_contract.md). UDIMs remain outside this capability.
 

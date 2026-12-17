@@ -11,6 +11,10 @@ double runtime_native_3d_prepare_elapsed_ms_since(const struct timespec* start_t
 RuntimeNative3DPreparedSceneCacheStats*
 runtime_native_3d_prepared_scene_dataflow_stats(void);
 struct RayEvaluatedSceneSnapshot;
+bool runtime_native_3d_prepared_scene_prepare_geometry(
+    RuntimeScene3D* scene,
+    double normalized_t, const struct RayEvaluatedSceneSnapshot *rigid_shutter,
+    bool read_only_audit);
 bool runtime_native_3d_prepared_scene_build_or_copy_for_frame(
     RuntimeScene3D* scene,
     double normalized_t, const struct RayEvaluatedSceneSnapshot *rigid_shutter);

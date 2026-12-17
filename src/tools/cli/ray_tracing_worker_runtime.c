@@ -9,6 +9,8 @@
 #include "app/ray_tracing_sha256.h"
 #include "app/ray_tracing_worker_runtime.h"
 
+#include "ray_tracing_worker_studio_local.inc"
+
 static void usage(const char *program) {
     fprintf(stderr,
             "usage: %s capabilities --render-cli <path> --output <path>\n"
@@ -26,6 +28,16 @@ int main(int argc, char **argv) {
     char runtime_sha256[RAY_TRACING_SHA256_HEX_SIZE] = {0};
     if (ray_tracing_sha256_file(argv[0], runtime_sha256)) {
         (void)setenv("RAY_TRACING_WORKER_RUNTIME_SHA256", runtime_sha256, 1);
+    }
+    if (mode && !strcmp(mode,"studio-local")) {
+        if (argc!=8 || strcmp(argv[2],"--message") || strcmp(argv[3],"batch.json") ||
+            strcmp(argv[4],"--pin") || strcmp(argv[6],"--render-cli")) {
+            fprintf(stderr,"studio-local --message batch.json --pin SHA256 --render-cli ABSOLUTE_PATH\n");
+            return 2;
+        }
+        int code=studio_local(argv[7],argv[5],runtime_sha256);
+        if (code) fprintf(stderr,"local studio worker rejected inputs or incomplete outputs\n");
+        return code;
     }
     for (int i = 2; i < argc; ++i) {
         if (strcmp(argv[i], "--render-cli") == 0 && i + 1 < argc) {

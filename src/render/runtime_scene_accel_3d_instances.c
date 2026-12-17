@@ -7,6 +7,7 @@
 #include <float.h>
 #include <limits.h>
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -293,6 +294,46 @@ static Vec3 runtime_scene_accel_3d_instances_mesh_pivot(
                 ((min.z + max.z) * 0.5) * instance->scale_z);
 }
 
+/* One slot per primitive serves both as a hash bucket and as the
+ * primitive-to-instance map. Zero is the end of a bucket chain. */
+typedef struct {
+    int headPlusOne;
+    int nextPlusOne;
+    int instance;
+} MeshPlacementSlot;
+
+static int mesh_placement_bucket(const char* id, int count) {
+    uint32_t hash = 2166136261u;
+    for (const unsigned char* p = (const unsigned char*)id; *p; ++p)
+        hash = (hash ^ *p) * 16777619u;
+    return (int)(hash % (uint32_t)count);
+}
+
+static MeshPlacementSlot* mesh_placement_index(
+    const RuntimeScene3D* scene,
+    const RuntimeSceneAcceleration3DInstanceBounds* instances,
+    int instance_count) {
+    const int count = scene->primitiveCount;
+    if (count <= 0 || !instances || instance_count <= 0) return NULL;
+    MeshPlacementSlot* slots = calloc((size_t)count, sizeof(*slots));
+    if (!slots) return NULL;
+    /* Reverse insertion preserves the first match of both linear searches,
+     * including a first primitive with no corresponding acceleration entry. */
+    for (int p = count - 1; p >= 0; --p) {
+        slots[p].instance = -1;
+        const RuntimePrimitive3D* primitive = &scene->primitives[p];
+        if (primitive->kind != RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH) continue;
+        const int bucket = mesh_placement_bucket(primitive->source.objectId, count);
+        slots[p].nextPlusOne = slots[bucket].headPlusOne;
+        slots[bucket].headPlusOne = p + 1;
+    }
+    for (int i = instance_count - 1; i >= 0; --i) {
+        const int p = instances[i].primitiveIndex;
+        if (p >= 0 && p < count) slots[p].instance = i;
+    }
+    return slots;
+}
+
 static int runtime_scene_accel_3d_instances_find_instance_for_primitive(
     const RuntimeSceneAcceleration3DInstanceBounds* instances,
     int instance_count,
@@ -308,8 +349,17 @@ static int runtime_scene_accel_3d_instances_find_instance_for_primitive(
 
 static int runtime_scene_accel_3d_instances_find_primitive_for_mesh_instance(
     const RuntimeScene3D* scene,
-    const RayTracingRuntimeMeshAssetInstance* mesh_instance) {
+    const RayTracingRuntimeMeshAssetInstance* mesh_instance,
+    const MeshPlacementSlot* slots) {
     if (!scene || !mesh_instance) return -1;
+    if (slots) {
+        const char* id = mesh_instance->object_id;
+        const int bucket = mesh_placement_bucket(id, scene->primitiveCount);
+        for (int p = slots[bucket].headPlusOne - 1; p >= 0; p = slots[p].nextPlusOne - 1) {
+            if (strcmp(scene->primitives[p].source.objectId, id) == 0) return p;
+        }
+        return -1;
+    }
     for (int i = 0; i < scene->primitiveCount; ++i) {
         const RuntimePrimitive3D* primitive = &scene->primitives[i];
         if (primitive->kind != RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH) continue;
@@ -326,6 +376,10 @@ bool RuntimeSceneAcceleration3D_ApplyMeshAssetRecords(
     RuntimeSceneAcceleration3DInstanceBounds* instances,
     int instance_count) {
     if (!scene || !mesh_assets || mesh_assets->instance_count <= 0) return true;
+    /* A single placement only needs one scan. Allocation failure takes
+     * that same path without discarding any bindings. */
+    MeshPlacementSlot* slots = mesh_assets->instance_count > 1
+        ? mesh_placement_index(scene, instances, instance_count) : NULL;
     for (int i = 0; i < mesh_assets->instance_count; ++i) {
         const RayTracingRuntimeMeshAssetInstance* mesh_instance = &ray_tracing_mesh_instances(mesh_assets)[i];
         const RayTracingRuntimeMeshAsset* asset = NULL;
@@ -339,14 +393,12 @@ bool RuntimeSceneAcceleration3D_ApplyMeshAssetRecords(
             continue;
         }
         asset = &mesh_assets->assets[mesh_instance->asset_index];
-        primitive_index =
-            runtime_scene_accel_3d_instances_find_primitive_for_mesh_instance(scene,
-                                                                              mesh_instance);
+        primitive_index = runtime_scene_accel_3d_instances_find_primitive_for_mesh_instance(
+            scene, mesh_instance, slots);
         if (primitive_index < 0) continue;
-        accel_index = runtime_scene_accel_3d_instances_find_instance_for_primitive(
-            instances,
-            instance_count,
-            primitive_index);
+        accel_index = slots ? slots[primitive_index].instance
+            : runtime_scene_accel_3d_instances_find_instance_for_primitive(
+                  instances, instance_count, primitive_index);
         if (accel_index < 0) continue;
         if (!RuntimeMeshBLASCache3D_FindAsset(asset, &blas_view)) {
             continue;
@@ -385,5 +437,6 @@ bool RuntimeSceneAcceleration3D_ApplyMeshAssetRecords(
         }
         accel_instance->localMesh = blas_view.localMesh;
     }
+    free(slots);
     return true;
 }

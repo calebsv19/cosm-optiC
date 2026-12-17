@@ -6,12 +6,14 @@ typedef struct {
     Vec3 position, incident;
     double vacuum_nm, watts;
     int64_t u, v;
-    int primitive, band, source, next;
+    int primitive, band, source, next, patch;
+    double inverse_mass;
     bool front, scattered;
     float scale;
 } Deposit;
 
 struct RuntimeSpectralSurfaceMap {
+    struct SpectralMeshPatch *patches;
     Deposit *records;
     int *heads;
     size_t mask;

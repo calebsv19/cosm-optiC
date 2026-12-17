@@ -605,6 +605,11 @@ static int run_preflight(const RayTracingAgentRenderRequest *request,
         } else {
         preflight.prepared_frame = spectral && RayTracingHeadlessSpectral_IsOrdinary(request)
             ? RayTracingHeadlessSpectral_PrepareNative(request,&evaluated_scene.snapshot,&frame)
+            : !spectral && !compound_ingestion.active &&
+              request->inspection_preset != RAY_TRACING_AGENT_RENDER_PRESET_GLASS_STUDIO &&
+              request->integrator_3d == RAY_TRACING_3D_INTEGRATOR_DIRECT_LIGHT
+            ? RuntimeNative3DPrepareReadOnlyAudit(&frame, request->width, request->height,
+                                                 &evaluated_scene.snapshot)
             : RuntimeNative3DPrepareFrameWithSamplingForEvaluatedSceneAndMutation(
                 &frame,
                 request->width,
@@ -1198,7 +1203,7 @@ static int run_render(const RayTracingAgentRenderRequest *request,
 #include "render/runtime_caustic_photon_receiver_accounting_3d.h"
 
 static int run_cli(int argc, char **argv, RayTracingAgentRenderRequest *request,
-                   RayTracingHeadlessPreflight *preflight) {
+                   RayTracingHeadlessPreflight *preflight, const char *studio_context) {
     if (argc==2 && !strcmp(argv[1],"--shutter-capabilities")) {
         char digest[65];
         if (!ray_tracing_sha256_file(argv[0],digest)) return 2;
@@ -1351,6 +1356,7 @@ static int run_cli(int argc, char **argv, RayTracingAgentRenderRequest *request,
                  "photon preparation diagnostics failed");
         run_code = 7;
     }
+    if (studio_context) memcpy(preflight->studio_context_sha256,studio_context,65);
     if (!summary_file_only) {
         ray_tracing_render_headless_write_summary(stdout, request, preflight);
     }
@@ -1369,6 +1375,8 @@ static int run_cli(int argc, char **argv, RayTracingAgentRenderRequest *request,
     return run_code;
 }
 
+#include "ray_tracing_headless_studio_batch.inc"
+
 int main(int argc, char **argv) {
     /* The request and report both contain full spectral profiles. Keep them
        off the stack while the runtime scene applies its own bounded tables. */
@@ -1376,7 +1384,8 @@ int main(int argc, char **argv) {
     RayTracingHeadlessPreflight *preflight = calloc(1, sizeof(*preflight));
     int code = 2;
     if (request && preflight)
-        code = run_cli(argc, argv, request, preflight);
+        code = argc>1 && (!strcmp(argv[1],"--studio-batch") || !strcmp(argv[1],"--studio-poses"))
+            ? studio_batch(argc,argv,request,preflight) : run_cli(argc, argv, request, preflight, NULL);
     else
         fprintf(stderr, "Cannot allocate headless render state.\n");
     free(preflight);

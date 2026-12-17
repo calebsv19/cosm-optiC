@@ -8,7 +8,7 @@
 
 #include <stdio.h>
 
-/* Inspect the current prepared bindings, independently of the capped pixel audit.
+/* Inspect the current prepared bindings, independently of the pixel audit.
  * Preparation does not imply that any ray hit this surface. */
 static void write_score_passes(FILE *file) {
     int emitted = 0;
@@ -27,6 +27,11 @@ static void write_score_passes(FILE *file) {
 void ray_tracing_headless_write_object_audit(
     FILE *file,
     const RayTracingHeadlessPreflight *preflight) {
+    RuntimeSurfaceSamplingCacheStats cache;
+    RuntimeSurfaceSamplingGetCacheStats(&cache);
+    fprintf(file, "  \"surface_cache\": {\"budget_bytes\": %zu, \"resident_bytes\": %zu, "
+                  "\"live_bytes\": %zu, \"entries\": %zu},\n",
+            cache.budget_bytes,cache.bytes,cache.live_bytes,cache.entries);
     if (preflight->prepared_frame) write_score_passes(file);
     fprintf(file, "  \"object_audit\": [\n");
     {

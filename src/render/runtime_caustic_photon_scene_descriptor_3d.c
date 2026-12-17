@@ -1,4 +1,5 @@
 #include "render/runtime_caustic_photon_scene_descriptor_3d.h"
+#include <stdlib.h>
 
 #include <math.h>
 #include <string.h>
@@ -74,14 +75,16 @@ void RuntimeCausticPhotonSceneDescriptor3D_InitBatch(
 bool RuntimeCausticPhotonSceneDescriptor3D_HarvestMeshDielectricBatch(
     const RuntimeScene3D* scene,
     RuntimeCausticPhotonSceneDescriptorBatch3D* out_batch) {
-    RuntimeCausticPhotonSceneDescriptorBatch3D batch;
+    RuntimeCausticPhotonSceneDescriptorBatch3D *batch = out_batch;
+    if (!batch) batch = malloc(sizeof(*batch));
+    if (!batch) return false;
     int best_index = -1;
     double best_score = -1.0;
 
-    RuntimeCausticPhotonSceneDescriptor3D_InitBatch(&batch);
-    batch.attempted = true;
+    RuntimeCausticPhotonSceneDescriptor3D_InitBatch(batch);
+    batch->attempted = true;
     if (!scene) {
-        if (out_batch) *out_batch = batch;
+        if (!out_batch) free(batch);
         return false;
     }
 
@@ -112,7 +115,7 @@ bool RuntimeCausticPhotonSceneDescriptor3D_HarvestMeshDielectricBatch(
             continue;
         }
 
-        descriptor = &batch.descriptors[object_index];
+        descriptor = &batch->descriptors[object_index];
         if (!descriptor->valid) {
             RuntimeCausticLensTransport3D_DefaultShape(&descriptor->shape);
             descriptor->valid = true;
@@ -127,8 +130,8 @@ bool RuntimeCausticPhotonSceneDescriptor3D_HarvestMeshDielectricBatch(
             descriptor->shape.boundsMax = triangle->p0;
             descriptor->shape.payload = payload;
             descriptor->areaScore = area;
-            batch.meshDielectricCandidateCount += 1u;
-            batch.descriptorCount += 1;
+            batch->meshDielectricCandidateCount += 1u;
+            batch->descriptorCount += 1;
         } else if (area > descriptor->areaScore) {
             descriptor->triangleIndex = tri_i;
             descriptor->entryTriangle = *triangle;
@@ -149,7 +152,7 @@ bool RuntimeCausticPhotonSceneDescriptor3D_HarvestMeshDielectricBatch(
 
     for (int i = 0; i < MAX_OBJECTS; ++i) {
         RuntimeCausticPhotonMeshDielectricDescriptor3D* descriptor =
-            &batch.descriptors[i];
+            &batch->descriptors[i];
         double score = 0.0;
         if (!descriptor->valid) continue;
         photon_scene_descriptor_resolve_shape_extents(&descriptor->shape,
@@ -161,10 +164,11 @@ bool RuntimeCausticPhotonSceneDescriptor3D_HarvestMeshDielectricBatch(
         }
     }
 
-    batch.selectedDescriptorIndex = best_index;
-    batch.succeeded = best_index >= 0;
-    if (out_batch) *out_batch = batch;
-    return batch.succeeded;
+    batch->selectedDescriptorIndex = best_index;
+    batch->succeeded = best_index >= 0;
+    bool success = batch->succeeded;
+    if (!out_batch) free(batch);
+    return success;
 }
 
 const RuntimeCausticPhotonMeshDielectricDescriptor3D*

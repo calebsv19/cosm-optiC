@@ -115,10 +115,78 @@ def qualify(root, cli, *, package_config=None):
     assert dry['film_components_xyz']['total'][1] > twin['film_components_xyz']['total'][1]
     for case, options in [('touch', dict(offset=.366)), ('overlap', dict(offset=.31)),
                           ('nested', dict(offset=0)), ('stale', dict(second_id='gone')),
-                          ('duplicate', dict(second_id='lens')), ('mapped_pair', dict(passes=1)),
+                          ('duplicate', dict(second_id='lens')), ('mapped_overlap', dict(passes=1,offset=.31)),
                           ('negative_curve', dict(absorption=[1,-1,0])),
                           ('short_curve', dict(absorption=[1,2]))]:
         run(case, lambda d,p: pair(d,p,**options), valid=False)
+    mapped = run('mapped_pair',lambda d,p: pair(d,p,passes=1))['smooth_glass']
+    swapped = run('mapped_swap',lambda d,p: pair(d,p,passes=1,reverse=True))['smooth_glass']
+    clear = run('mapped_clear',lambda d,p: pair(d,p,passes=1,absorption=(0,0,0)))['smooth_glass']
+    assert mapped['map_key'] == swapped['map_key'] != clear['map_key']
+    assert mapped['photon_interfaces'] > 0 and mapped['deposits'] > 0
+    assert mapped['bands'] == swapped['bands']
+    assert sum(b['glass_absorbed_w'] for b in mapped['bands']) > 0
+    assert all(b['glass_absorbed_w']==0 for b in clear['bands'])
+    for b in mapped['bands']:
+        assert math.isclose(b['launched_w'],sum(b[k] for k in (
+            'all_receiver_w','escaped_w','glass_absorbed_w','depth_limited_w','optical_loss_w')),
+            rel_tol=1e-9,abs_tol=1e-11)
+    def stop(doc,p,rho):
+        pair(doc,p,passes=1)
+        p['materials'][-1]=material('bead',rho)
+    black=run('black_mesh_stop',lambda d,p: stop(d,p,0))['smooth_glass']
+    assert sum(b.get('stop_absorbed_w',0) for b in black['bands'])>0
+    for b in black['bands']:
+        assert math.isclose(b['launched_w'],b.get('stop_absorbed_w',0)+sum(b[k] for k in (
+            'all_receiver_w','escaped_w','glass_absorbed_w','depth_limited_w','optical_loss_w')),
+            rel_tol=1e-9,abs_tol=1e-11)
+    def buried_stop(doc,p):
+        stop(doc,p,0)
+        absorber=doc['objects'][-1]
+        absorber['transform']['position']=dict(doc['objects'][-2]['transform']['position'])
+        absorber['transform']['scale']=v(.1,.1,.1)
+    buried=run('buried_stop',buried_stop)['smooth_glass']
+    assert sum(b.get('stop_absorbed_w',0) for b in buried['bands'])>0
+    run('reflecting_mesh',lambda d,p: stop(d,p,.01),valid=False)
+    # Two matching faces of a 3 mm diffuser. A different diagonal on each
+    # face catches triangle-ID coupling and seams in the projected gather.
+    plate_path=path.parent/'plate.runtime.json'
+    vertices=[v(x,y,z) for z in (0,-.003) for x,y in
+              [(-.2,-.2),(.2,-.2),(.2,.2),(-.2,.2)]]
+    faces=[(0,1,2),(0,2,3),(4,7,5),(5,7,6)]
+    plate=dict(schema_family='codework_geometry',schema_variant='mesh_asset_runtime_v1',
+               schema_version=1,asset_id='plate',source_asset_id='plate',asset_type='solid_mesh',
+               local_bounds=dict(min=v(-.2,-.2,-.003),max=v(.2,.2,0)),
+               topology_flags=dict(closed_volume=False,manifold_expected=False),
+               mesh=dict(vertices=vertices,vertex_count=8,triangle_count=4,
+                         triangles=[dict(a=a,b=b,c=c,surface_group_id='plate') for a,b,c in faces]),
+               surface_groups=[dict(group_id='plate',semantic='surface',triangle_span=dict(start=0,count=4))],
+               extensions={})
+    (root/plate_path).write_text(json.dumps(plate))
+    below=dict(camera_position=v(0,-.02,-.41),camera_look_at=v(0,0,0),camera_zoom=2)
+    def screen(doc,p,t=.6,gap=.003):
+        obj=doc['objects'][0]=copy.deepcopy(sphere)
+        obj['object_id']='floor'
+        obj['geometry_ref']['id']='plate'
+        obj['extensions']['line_drawing']['runtime_mesh_path']=str(plate_path)
+        obj['transform'].update(scale=v(1,1,1),position=v(0,0,0))
+        p.update(samples=4,max_depth=1,caustics=dict(passes=1,photon_launch='glass_guided',radius_m=.03))
+        p['materials'][0]=dict(object_id='floor',model='ground_glass',thickness_m=gap,
+                               reflectance=[[380,.2],[780,.2]],transmittance=[[380,t],[780,t]])
+    rear=run('rear_sheet',screen,view=below)
+    mesh=rear['smooth_glass']['mesh_caustics']
+    assert mesh['deposits']>0 and mesh['edge_corrected']>0
+    assert math.isclose(mesh['transmitted_w'],.6*mesh['incident_w'],rel_tol=1e-10)
+    assert math.isclose(mesh['incident_w'],sum(mesh[k+'_w'] for k in
+                        ('reflected','transmitted','absorbed')),rel_tol=1e-10)
+    y=rear['film_components_xyz']['caustic'][1]
+    assert y>0
+    for tag,t,gap,ratio in [('half_sheet',.3,.003,.5),('closed_sheet',0,.003,0),('wrong_gap',.6,.004,0)]:
+        check=run(tag,lambda d,p:screen(d,p,t,gap),view=below)
+        assert check['smooth_glass']['map_key']!=rear['smooth_glass']['map_key']
+        assert math.isclose(check['film_components_xyz']['caustic'][1],ratio*y,rel_tol=1e-11)
+    run('over_unity',lambda d,p:screen(d,p,.81),valid=False,view=below)
+    print('PASS triangulated ground glass, opposite faces, clipped kernels, energy and gap controls')
     run('eye_inside', pair, valid=False, view={'camera_position':v(.21,0,.28)})
     def diagonal(document, settings):
         pair(document, settings, offset=.30)

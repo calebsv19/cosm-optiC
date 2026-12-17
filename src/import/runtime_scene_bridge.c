@@ -628,7 +628,7 @@ static void apply_object_flags(json_object *object_obj, SceneObject *out_object)
     }
 }
 
-static void apply_objects(json_object *root,
+static bool apply_objects(json_object *root,
                           json_object *objects_array,
                           json_object *materials_array,
                           double world_scale,
@@ -655,7 +655,7 @@ static void apply_objects(json_object *root,
 
     if (!objects_array || !json_object_is_type(objects_array, json_type_array)) {
         sceneSettings.objectCount = 0;
-        return;
+        return false;
     }
 
     src_count = json_object_array_length(objects_array);
@@ -785,9 +785,7 @@ static void apply_objects(json_object *root,
                                   true);
             continue;
         }
-        if (sceneSettings.objectCount >= MAX_OBJECTS) {
-            continue;
-        }
+        if (sceneSettings.objectCount >= MAX_OBJECTS) return false;
         dst = &sceneSettings.sceneObjects[sceneSettings.objectCount];
         memset(g_last_runtime_object_ids[sceneSettings.objectCount],
                0,
@@ -840,6 +838,7 @@ static void apply_objects(json_object *root,
     }
 
     if (out_summary) out_summary->object_count = sceneSettings.objectCount;
+    return true;
 }
 
 static bool runtime_scene_bridge_prepare_instances(json_object *root,
@@ -851,7 +850,33 @@ static bool runtime_scene_bridge_prepare_instances(json_object *root,
             runtime_scene_bridge_preflight_diag(summary, "runtime scene objects missing or invalid");
         return false;
     }
-    if (runtime_instance_compact_materials(root)) return true;
+    if (runtime_instance_compact_materials(root)) {
+        /* Count only live slots after shared placements have been compacted.
+         * Perform this before resetting the current scene in either entry point. */
+        json_object *objects=json_object_object_get(root,"objects");
+        if (json_object_array_length(objects)<=MAX_OBJECTS) return true;
+        const char *mode=runtime_scene_bridge_json_string_field_or_null(root,"space_mode_default");
+        int live=0;
+        for (size_t i=0;i<json_object_array_length(objects);++i) {
+            json_object *o=json_object_array_get_idx(objects,i);
+            if (!json_object_is_type(o,json_type_object)) continue;
+            json_object *visible=json_object_object_get(json_object_object_get(o,"flags"),"visible");
+            if (json_object_is_type(visible,json_type_boolean) && !json_object_get_boolean(visible)) continue;
+            const char *type=runtime_scene_bridge_json_string_field_or_null(o,"object_type");
+            if (mode && !strcmp(mode,"3d") && runtime_scene_bridge_is_authoring_helper_object_type(type))
+                continue;
+            const char *id=runtime_scene_bridge_json_string_field_or_null(o,"object_id");
+            int color=0;
+            if (runtime_scene_bridge_object_has_active_physics_emitter_overlay(root,id,&color) &&
+                !runtime_scene_bridge_object_has_ray_authoring_material_binding(root,id)) continue;
+            if (++live>MAX_OBJECTS) {
+                snprintf(summary->diagnostics,sizeof(summary->diagnostics),
+                         "independent object limit %d exceeded at entry %zu (%.63s)",MAX_OBJECTS,i,id?id:"");
+                return false;
+            }
+        }
+        return true;
+    }
     runtime_scene_bridge_preflight_diag(summary, "Invalid shared instance material");
     return false;
 }
@@ -942,7 +967,13 @@ bool runtime_scene_bridge_apply_json_prepared(const char *runtime_scene_json,
     json_object_object_get_ex(root, "lights", &lights);
     json_object_object_get_ex(root, "cameras", &cameras);
 
-    apply_objects(root, objects, materials, world_scale, out_summary);
+    if (!apply_objects(root, objects, materials, world_scale, out_summary)) {
+        runtime_scene_bridge_clear_failed_generation();
+        out_summary->object_count=0;
+        runtime_scene_bridge_preflight_diag(out_summary,"independent object capacity exceeded");
+        json_object_put(root);
+        return false;
+    }
     runtime_scene_bridge_apply_light_seed_scaled(lights, world_scale);
     runtime_scene_bridge_apply_camera_seed_scaled(cameras, world_scale);
     runtime_scene_bridge_apply_ray_authoring_paths(root, world_scale);

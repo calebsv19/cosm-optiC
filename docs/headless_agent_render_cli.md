@@ -910,7 +910,7 @@ before final visibility. Analytic hits retain object and primitive identity
 and have no triangle index or face attributes.
 
 Opaque objects use Direct Light and consume no glass slots. The native input
-loader still limits mesh assets and instances to 128 each. Transparent
+loader supports [1,024 independent objects and mesh assets](scene_asset_storage.md#native-placement-compatibility). Transparent
 objects require closed triangle meshes, an explicit solid glass transport
 override, full transmission, zero roughness and IOR above one. Keep the
 camera outside glass. When world bounds overlap, a bounded search checks
@@ -1038,6 +1038,121 @@ the 0.002 throughput cutoff still apply across all branches. A large
 receiver can add a ray for nearly every sample plus glass branches and
 shadow work. Sharp cards can clip or alias. This RGB preview does not
 solve rough reflection, indirect diffuse illumination or caustics.
+
+### Batch stills that share meshes
+
+Use the local opt-in batch when a scene has different cameras or
+studio cards at different addresses. Start with a pinned, preflight-only
+`render_scene_frames.py` range using `--mode glass_studio` and an explicit
+studio environment. Use an absolute CLI path from a build that advertises
+`--studio-batch`. Keep the original inputs and independent pins.
+
+```sh
+tool=tools/studio_still_batch.py
+pin=$(python3 -B "$tool" pack "$preflight" --frames-pin "$frames_sha" \
+  --indices 4 7 8 --out "$fresh_directory") || exit 1
+receipt=$(python3 -B "$tool" run "$fresh_directory" --pin "$pin" --cli "$cli") || exit 1
+python3 -B "$tool" verify "$fresh_directory" --pin "$pin" --receipt "$receipt"
+```
+
+By default the packer verifies source observations and copies one scene, each named
+relative mesh dependency once, and ordinary v1 requests. Only the scene
+path changes unless you explicitly add `--size WIDTH HEIGHT` to pack for
+a resolution derivative. Retain the returned SHA-256 pins separately.
+The directory can move before execution. Use a fresh private directory
+with trusted inputs and no concurrent writers. Matching native runtime
+configuration is still required.
+
+The default native command used by run is `"$cli" --studio-batch --render 4 7 8`
+from inside that directory. Use `--preflight` alone on a separate fresh
+copy for inspection. Native mode does not verify the packer's manifest.
+Use the wrapper for input and output verification. This is a local still
+receipt, separate from a movie, range or managed queue receipt.
+
+For sealed named surface histories, pack also copies the original support
+meshes, evaluated meshes and referenced field images under
+`assets/surface_fields/`. The packer records the pinned observation's
+`field_objects` in each batch row. It checks each draw against the shared
+object index, material assignment and surface history state. Verify checks
+the retained dependencies, native material slots, audited object IDs and
+prepared score pass counts. Keep the independently trusted frames and
+batch pins. Replacing the manifest and its trusted pin breaks that chain.
+
+Use a separate pack for each change to a named graph, channel, dependency,
+or retained layout. A single index is supported. A later hold or seek
+can reuse the same scene. The local worker requires the Python verifier
+for these checks. Managed worker and external grouping support must be
+qualified separately.
+
+For changing poses, add `--poses` to pack. This selects
+`optic_studio_poses_v1` and the native `--studio-poses` mode. Each
+`scene_N.json` is the exact source observation with its own digest.
+Translation, rotation and derived shared-object bounds may differ.
+Split when the object list, materials, scale, mesh bytes or other
+fields change. Each distinct relative mesh path is stored once.
+
+New still and pose packs use v2 manifests. The packer verifies the pinned
+preflight defaults again and copies the selected settings, six presets,
+additional pinned slots and canonical identity into `config/`. Keep this
+directory with the pack when moving it. It can contain private settings.
+The native batch binds its program root to the pack, rejects local runtime
+overrides and verifies the snapshot before and after each operation.
+The manifest, indexed native summaries and receipt must agree on
+`context_sha256`. Verification needs the original independently retained
+pins. A change outside the packed snapshot after packing does not change
+its settings. Rebuild the preflight and pack to select different defaults.
+For independent singles use the same pinned launch context. Legacy v1
+packs still use ambient defaults and provide no configuration evidence.
+Repack from pinned preflight inputs to obtain that guarantee.
+
+To qualify a **local** native worker on either type of fresh pack,
+build `ray-tracing-worker-runtime` alongside the headless renderer and
+add `--worker "$worker"` to the run command. The wrapper calls the
+worker in the pack directory with `studio-local --message batch.json
+--pin "$pin" --render-cli "$cli"`. It checks the returned worker and
+renderer digests, ordered addresses, camera, studio settings, summary
+hashes and indexed BMPs. Only use the receipt pin after the wrapper
+exits successfully. Use verify with that independently retained pin.
+This trusted local test entry point has no managed capability negotiation,
+lease, cancellation or queue integration.
+
+For a local one-worker run, use these command-scoped defaults on a
+fresh pack of v1 requests that omit the `resources` object. An explicit
+`resources` object takes precedence over all three defaults.
+
+```sh
+receipt=$(CODEWORK_RAY_TRACING_DEFAULT_MAX_WORKERS=1 \
+  CODEWORK_RAY_TRACING_DEFAULT_CPU_PERCENT=25 \
+  CODEWORK_RAY_TRACING_DEFAULT_RESERVE_CPU_COUNT=1 \
+  python3 -B "$tool" run "$fresh_directory" --pin "$pin" \
+    --cli "$cli" --worker "$worker") || exit 1
+python3 -B "$tool" verify "$fresh_directory" --pin "$pin" --receipt "$receipt"
+```
+
+After receipt verification, check each indexed preflight and render
+summary for `resources.has_budget=true`, `max_workers=1`, `cpu_percent=25`
+and `reserve_cpu_count=1`. Require each render's
+`render_stats.temporal_tile_scheduler_actual_workers` to equal 1.
+Preflight performs no rendering. These settings limit renderer worker
+selection. OS CPU affinity and host capacity reservations are separate.
+
+* Use 1–16 strictly increasing source indices from 0 to 2147483647.
+  Addresses can skip. Use matching dimensions and pass count. Supply
+  explicit camera position, aim and zoom at each address.
+  Change camera and evaluated environment values per request. Split
+  at unsupported scene changes. Nested asset dependencies, sampling windows,
+  video, progress overrides, attached volumes and compound inputs
+  are outside this route.
+* One process preflights all requests, then renders sequentially
+  using the existing still pipeline with its normal validation.
+  Native sampling remains at frame zero. Address N owns
+  `request_N.json`, `preflight_N.json`, `render_N.json` and
+  `output_N/frames/frame_0000.bmp`. Use the receipt's ordered indices
+  and hashes. No inter-frame interpolation, pixel reuse or guarantee
+  of persistent acceleration structures.
+* Stop on failure. Retain partial evidence and retry only in a fresh
+  directory. An incomplete batch has no verified receipt. No worker
+  submission, scheduler reservation or package change is performed.
 
 ### Stabilize studio shadows
 

@@ -1,3 +1,4 @@
+#include "runtime_spectral_glass.h"
 #include "runtime_spectral_surface_path_internal.h"
 #include "runtime_spectral_surface_path_budget.h"
 #include "render/runtime_spectral_observer.h"
@@ -105,13 +106,6 @@ static double thermal_light_contribution(const RuntimeSpectralThermalVolume *gri
     return value;
 }
 
-static double extinction(const RuntimeSpectralGlass *g,double nm) {
-    if (!g->tinted) return g->absorption;
-    int i=nm<550 ? 0 : 1;
-    double t=fmin(1,fmax(0,(nm-450)/100-i));
-    return (1-t)*g->extinction[i]+t*g->extinction[i+1];
-}
-
 static bool glass_interface(const RuntimeSpectralGlass *profile,double nm,bool inside,
                             const HitInfo3D *hit,Vec3 direction,RuntimeDielectricTransport3D *event) {
     const RuntimeMaterialPayload3D material = {.hasGlassTransportOverride=true};
@@ -127,7 +121,7 @@ static bool glass_step(const RuntimeSpectralGlass *p,const HitInfo3D *hit,Vec3 n
     int depth,int volume_events,GlassBranch branch,RuntimeSpectralSurfacePathReadout *stats,
     RuntimeSpectralSurfacePathReadout *trace) {
     double before = *beta;
-    double tr = *inside ? exp(-extinction(p,nm) * hit->t) : 1;
+    double tr = *inside ? exp(-spectral_glass_extinction(p,nm) * hit->t) : 1;
     *beta *= tr;
     bool reflected=event.totalInternalReflection || spectral_path_random(rng)<event.fresnel;
     if (branch!=GLASS_ROULETTE) {
@@ -398,7 +392,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             signal.failed=true;return signal;
         }
         if (inside_glass && !glass) {
-            beta*=exp(-extinction(interior,nm)*distance);
+            beta*=exp(-spectral_glass_extinction(interior,nm)*distance);
         }
         if (!scatter && glass) {
             ++stats->surface_events;
@@ -604,13 +598,32 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
                 if (!(beta>0)) {++stats->absorbed;++stats->surface_absorbed;return signal;}
                 continue;
             }
-            if (context->caustic_map && material.rho>0) {
+            int slot=context->bindings[hit.primitiveIndex].material;
+            const RuntimeSpectralPathMaterial *row=slot<0 ? NULL : &p->materials[slot];
+            double tau=spectral_receiver(row) ? spectral_sheet_transmission(row,nm) : 0;
+            if (spectral_receiver(row)) hit.normal=normal;
+            HitInfo3D peer;
+            bool slab=tau>0 && row->thickness_m>0;
+            if (slab && (!front || !spectral_sheet_peer(scene,hit.primitiveIndex,hit.position,
+                                                       normal,row->thickness_m,&peer))) tau=0;
+            /* The map stores incident power by side. Evaluate both lobes
+             * deterministically before sampling the ordinary path. */
+            if (context->caustic_map && material.rho+tau>0) {
                 RuntimeSpectralPathReadout query = {.position=hit.position,.primitive=hit.primitiveIndex,
-                                                    .receiver_front=front};
+                                                    .receiver_triangle=hit.triangleIndex,.receiver_front=front};
                 unsigned long long candidates=0;
                 double response=RuntimeSpectralSurfaceMap_AreaResponse(context->caustic_map,
                     context->photon_profile,scene,&query,nm,measure,&candidates);
                 double value=beta*material.rho*response;
+                if (tau>0) {
+                    query.receiver_front=slab || !front;
+                    if (slab) {
+                        query.position=peer.position;
+                        query.receiver_triangle=peer.triangleIndex;
+                    }
+                    value+=beta*tau*RuntimeSpectralSurfaceMap_AreaResponse(context->caustic_map,
+                        context->photon_profile,scene,&query,nm,measure,&candidates);
+                }
                 if (after_diffuse) signal.caustic_bounce+=value;
                 else signal.caustic+=value;
                 if (value>0) {
@@ -621,6 +634,18 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
                         snprintf(mapped->component,sizeof(mapped->component),"%s",
                                  after_diffuse?"caustic_bounce":"caustic");
                     }
+                }
+            }
+            /* Both NEE and cosine continuation condition on the same side.
+             * Selection by T/(R+T) leaves a common albedo for either branch. */
+            bool through=false;
+            if (tau>0) {
+                material.rho+=tau;
+                through=spectral_path_random(rng)*material.rho<tau;
+                if (through) {
+                    normal=vec3_scale(normal,-1);
+                    if (slab) hit.position=peer.position;
+                    hit.normal=hit.geometricNormal=normal;
                 }
             }
             double epsilon=context->glass_primitive>=0 ? boundary_epsilon(hit.position) : 1e-7;
@@ -710,7 +735,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
                 return signal;
             }
             double before=beta;beta*=weight;previous_pdf=pdf;
-            e=spectral_path_event(trace,"surface",id,"elastic_reflection",hit.position,next,nm,before,beta,depth,volume_events);
+            e=spectral_path_event(trace,"surface",id,through?"diffuse_transmission":"elastic_reflection",hit.position,next,nm,before,beta,depth,volume_events);
             if(e) {e->reflectance=material.rho;e->bsdf_pdf=pdf;e->distance=hit.t;e->normal=normal;e->continuation_weight=weight;}
             ray=RuntimeRay3D_Make(position,next);
         }

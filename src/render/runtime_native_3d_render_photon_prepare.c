@@ -1,6 +1,7 @@
 #include "render/runtime_native_3d_render_photon_prepare.h"
 
 #include <string.h>
+#include <stdlib.h>
 #include <time.h>
 
 #include "render/runtime_caustic_beam_map_3d.h"
@@ -79,7 +80,6 @@ static uint32_t runtime_native_3d_prepare_harvest_photon_mesh_dielectric(
     RuntimeCausticLensShape3D* out_shapes,
     uint32_t shape_capacity,
     RuntimeCausticPhotonMapPopulationReadback3D* io_population) {
-    RuntimeCausticPhotonSceneDescriptorBatch3D batch;
     const RuntimeCausticPhotonMeshDielectricDescriptor3D* selected = NULL;
     uint32_t shape_count = 0u;
 
@@ -91,23 +91,26 @@ static uint32_t runtime_native_3d_prepare_harvest_photon_mesh_dielectric(
         io_population->preparedSceneMeshDielectricTriangleCount = 0;
     }
     if (!scene || !out_shapes || shape_capacity == 0u) return 0u;
+    RuntimeCausticPhotonSceneDescriptorBatch3D *batch = malloc(sizeof(*batch));
+    if (!batch) return 0u;
     if (!RuntimeCausticPhotonSceneDescriptor3D_HarvestMeshDielectricBatch(scene,
-                                                                          &batch)) {
+                                                                          batch)) {
         if (io_population) {
             io_population->preparedSceneMeshDielectricCandidateCount =
-                batch.meshDielectricCandidateCount;
+                batch->meshDielectricCandidateCount;
         }
+        free(batch);
         return 0u;
     }
 
-    selected = RuntimeCausticPhotonSceneDescriptor3D_SelectedMeshDielectric(&batch);
-    if (!selected) return 0u;
+    selected = RuntimeCausticPhotonSceneDescriptor3D_SelectedMeshDielectric(batch);
+    if (!selected) { free(batch); return 0u; }
     shape_count = RuntimeCausticPhotonSceneDescriptor3D_CopyMeshDielectricShapes(
-        &batch, out_shapes, shape_capacity);
+        batch, out_shapes, shape_capacity);
     if (io_population) {
         io_population->preparedSceneMeshDielectricSucceeded = true;
         io_population->preparedSceneMeshDielectricCandidateCount =
-            batch.meshDielectricCandidateCount;
+            batch->meshDielectricCandidateCount;
         io_population->preparedSceneMeshDielectricSceneObjectIndex =
             selected->sceneObjectIndex;
         io_population->preparedSceneMeshDielectricPrimitiveIndex =
@@ -117,6 +120,7 @@ static uint32_t runtime_native_3d_prepare_harvest_photon_mesh_dielectric(
         io_population->preparedSceneMeshDielectricTriangleCount =
             selected->triangleCount;
     }
+    free(batch);
     return shape_count;
 }
 
@@ -130,7 +134,6 @@ void runtime_native_3d_prepare_populate_photon_render_prep(
     RuntimeCausticPhotonMapLifecycleInput3D lifecycle_input;
     RuntimeCausticPhotonMapLifecycleReadback3D lifecycle_readback;
     RuntimeDynamicGeometryWaterCacheDiagnostics3D dynamic_water;
-    RuntimeCausticLensShape3D emission_lenses[MAX_OBJECTS];
     uint32_t emission_lens_count = 0u;
     struct timespec fingerprint_started_at = {0};
     struct timespec map_build_started_at = {0};
@@ -157,6 +160,8 @@ void runtime_native_3d_prepare_populate_photon_render_prep(
     RuntimeCausticPhotonIntegration3D_NormalizeSettings(&settings);
     cache_capacity = (uint64_t)settings.sampleBudget;
 
+    RuntimeCausticLensShape3D *emission_lenses = calloc(MAX_OBJECTS,sizeof(*emission_lenses));
+    if (!emission_lenses) return;
     memset(&harvest, 0, sizeof(harvest));
     emission_lens_count =
         runtime_native_3d_prepare_harvest_photon_mesh_dielectric(
@@ -194,6 +199,7 @@ void runtime_native_3d_prepare_populate_photon_render_prep(
         &gRuntimeNative3DCausticPhotonMapStore,
         &lifecycle_input,
         &lifecycle_readback)) {
+        free(emission_lenses);
         return;
     }
     lifecycle_readback.fingerprintCpuMs =
@@ -424,6 +430,7 @@ void runtime_native_3d_prepare_populate_photon_render_prep(
         g_photon_preparation_stats.pathTransportWallMs += population.pathTransportWallMs;
         g_photon_preparation_stats.supportPreparationWallMs += population.supportPreparationWallMs;
     }
+    free(emission_lenses);
     if (settings.renderContributionEnabled) {
         RuntimeCausticPhotonDirectConsumer3D_Bind(
             settings.consumer,

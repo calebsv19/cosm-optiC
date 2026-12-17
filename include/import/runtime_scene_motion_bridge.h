@@ -14,4 +14,14 @@ bool runtime_scene_motion_bridge_sample_object(const char *object_id,
                                                RuntimeMotionTrack3DSample *out_sample);
 bool runtime_scene_motion_bridge_has_executable_motion(void);
 
+/* Conservative geometry key for one direct XYZ target. The enclosing
+ * scene generation remains authoritative for all non-time dependencies. */
+typedef struct RuntimeSceneTranslationKey {
+    char id[RUNTIME_MOTION_TRACK_3D_OBJECT_ID_SIZE];
+    double x, y, z;
+} RuntimeSceneTranslationKey;
+
+bool runtime_scene_motion_bridge_translation_key(double normalized_t,
+                                                 RuntimeSceneTranslationKey *out);
+
 #endif

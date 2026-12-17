@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <stdlib.h>
 
 #include "app/agent_render_request.h"
 #include "render/runtime_caustic_photon_integration_3d.h"
@@ -122,7 +123,6 @@ static bool ray_tracing_headless_harvest_prepared_mesh_dielectric(
     RuntimeCausticLensShape3D* out_shape,
     RuntimeTriangle3D* out_entry_triangle,
     RuntimeCausticPhotonMapPopulationReadback3D* io_population) {
-    RuntimeCausticPhotonSceneDescriptorBatch3D batch;
     const RuntimeCausticPhotonMeshDielectricDescriptor3D* selected = NULL;
 
     if (io_population) {
@@ -133,24 +133,27 @@ static bool ray_tracing_headless_harvest_prepared_mesh_dielectric(
         io_population->preparedSceneMeshDielectricTriangleCount = 0;
     }
     if (!frame || !out_shape || !out_entry_triangle) return false;
+    RuntimeCausticPhotonSceneDescriptorBatch3D *batch = malloc(sizeof(*batch));
+    if (!batch) return false;
     if (!RuntimeCausticPhotonSceneDescriptor3D_HarvestMeshDielectricBatch(
             &frame->scene,
-            &batch)) {
+            batch)) {
         if (io_population) {
             io_population->preparedSceneMeshDielectricCandidateCount =
-                batch.meshDielectricCandidateCount;
+                batch->meshDielectricCandidateCount;
         }
+        free(batch);
         return false;
     }
-    selected = RuntimeCausticPhotonSceneDescriptor3D_SelectedMeshDielectric(&batch);
-    if (!selected) return false;
+    selected = RuntimeCausticPhotonSceneDescriptor3D_SelectedMeshDielectric(batch);
+    if (!selected) { free(batch); return false; }
 
     *out_shape = selected->shape;
     *out_entry_triangle = selected->entryTriangle;
     if (io_population) {
         io_population->preparedSceneMeshDielectricSucceeded = true;
         io_population->preparedSceneMeshDielectricCandidateCount =
-            batch.meshDielectricCandidateCount;
+            batch->meshDielectricCandidateCount;
         io_population->preparedSceneMeshDielectricSceneObjectIndex =
             selected->sceneObjectIndex;
         io_population->preparedSceneMeshDielectricPrimitiveIndex =
@@ -160,6 +163,7 @@ static bool ray_tracing_headless_harvest_prepared_mesh_dielectric(
         io_population->preparedSceneMeshDielectricTriangleCount =
             selected->triangleCount;
     }
+    free(batch);
     return true;
 }
 

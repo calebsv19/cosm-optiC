@@ -129,10 +129,47 @@ static double runtime_scene_accel_3d_axis_value(Vec3 v, int axis) {
     return v.z;
 }
 
+enum { TLAS_INSERTION_LIMIT = 16 };
+
+static double runtime_scene_accel_3d_sort_key(int index, int axis) {
+    return runtime_scene_accel_3d_axis_value(
+        runtime_scene_accel_3d_centroid(&gRuntimeSceneAcceleration3DInstances[index]), axis);
+}
+
+/* Preserve the incoming order of equal centroids, including the order
+ * inherited from an earlier split on another axis. Only the left run needs
+ * a copy. Any unconsumed right suffix is already in its final position. */
 static void runtime_scene_accel_3d_sort_indices_by_axis(int* indices,
                                                         int start,
                                                         int end,
-                                                        int axis) {
+                                                        int axis,
+                                                        int* scratch) {
+    if (scratch && end - start > TLAS_INSERTION_LIMIT) {
+        const int mid = start + (end - start) / 2;
+        runtime_scene_accel_3d_sort_indices_by_axis(indices, start, mid, axis, scratch);
+        runtime_scene_accel_3d_sort_indices_by_axis(indices, mid, end, axis, scratch);
+        if (runtime_scene_accel_3d_sort_key(indices[mid - 1], axis) <=
+            runtime_scene_accel_3d_sort_key(indices[mid], axis)) return;
+
+        const int left_count = mid - start;
+        memcpy(scratch, indices + start, (size_t)left_count * sizeof(*scratch));
+        int left = 0;
+        int right = mid;
+        int out = start;
+        while (left < left_count && right < end) {
+            if (runtime_scene_accel_3d_sort_key(scratch[left], axis) <=
+                runtime_scene_accel_3d_sort_key(indices[right], axis)) {
+                indices[out++] = scratch[left++];
+            } else {
+                indices[out++] = indices[right++];
+            }
+        }
+        if (left < left_count) {
+            memcpy(indices + out, scratch + left, (size_t)(left_count - left) * sizeof(*scratch));
+        }
+        return;
+    }
+
     for (int i = start + 1; i < end; ++i) {
         int key = indices[i];
         double key_value = runtime_scene_accel_3d_axis_value(
@@ -211,7 +248,8 @@ static int runtime_scene_accel_3d_choose_split_axis(int* indices, int start, int
     return 2;
 }
 
-static int runtime_scene_accel_3d_build_node(int* indices, int start, int end) {
+static int runtime_scene_accel_3d_build_node(int* indices, int start, int end,
+                                             int sorted_axis, int* scratch) {
     int node_index = runtime_scene_accel_3d_push_node();
     RuntimeSceneAcceleration3DTLASNode* node = NULL;
     Vec3 min_bounds;
@@ -243,11 +281,14 @@ static int runtime_scene_accel_3d_build_node(int* indices, int start, int end) {
     if (node->leaf) return node_index;
 
     axis = runtime_scene_accel_3d_choose_split_axis(indices, start, end);
-    runtime_scene_accel_3d_sort_indices_by_axis(indices, start, end, axis);
+    /* Both child ranges are contiguous slices of the parent's ordering. */
+    if (!scratch || axis != sorted_axis) {
+        runtime_scene_accel_3d_sort_indices_by_axis(indices, start, end, axis, scratch);
+    }
     split = start + count / 2;
-    left = runtime_scene_accel_3d_build_node(indices, start, split);
+    left = runtime_scene_accel_3d_build_node(indices, start, split, axis, scratch);
     if (left < 0) return -1;
-    right = runtime_scene_accel_3d_build_node(indices, split, end);
+    right = runtime_scene_accel_3d_build_node(indices, split, end, axis, scratch);
     if (right < 0) return -1;
     node = &gRuntimeSceneAcceleration3DTLASNodes[node_index];
     node->left = left;
@@ -510,28 +551,25 @@ bool RuntimeSceneAcceleration3D_RebuildTLASFromScene(const RuntimeScene3D* scene
         runtime_scene_accel_3d_set_diag("TLAS build failed: index allocation failed");
         return false;
     }
-    for (int i = 0; i < gRuntimeSceneAcceleration3DInstanceCount; ++i) {
+    const int count = gRuntimeSceneAcceleration3DInstanceCount;
+    bool use_merge = count > TLAS_INSERTION_LIMIT;
+    for (int i = 0; i < count; ++i) {
         indices[i] = i;
+        if (use_merge) {
+            Vec3 c = runtime_scene_accel_3d_centroid(&gRuntimeSceneAcceleration3DInstances[i]);
+            use_merge = isfinite(c.x) && isfinite(c.y) && isfinite(c.z);
+        }
     }
-    if (runtime_scene_accel_3d_build_node(indices,
-                                          0,
-                                          gRuntimeSceneAcceleration3DInstanceCount) < 0) {
+    /* Nonfinite keys and allocation failure keep the original insertion
+     * behavior at every node. The final order takes ownership of indices. */
+    int* scratch = use_merge ? calloc((size_t)(count / 2), sizeof(*scratch)) : NULL;
+    const int root = runtime_scene_accel_3d_build_node(indices, 0, count, -1, scratch);
+    free(scratch);
+    if (root < 0) {
         free(indices);
         return false;
     }
-    gRuntimeSceneAcceleration3DInstanceOrder =
-        (int*)calloc((size_t)gRuntimeSceneAcceleration3DInstanceCount,
-                     sizeof(*gRuntimeSceneAcceleration3DInstanceOrder));
-    if (!gRuntimeSceneAcceleration3DInstanceOrder) {
-        free(indices);
-        runtime_scene_accel_3d_set_diag("TLAS build failed: instance order allocation failed");
-        return false;
-    }
-    memcpy(gRuntimeSceneAcceleration3DInstanceOrder,
-           indices,
-           (size_t)gRuntimeSceneAcceleration3DInstanceCount *
-               sizeof(*gRuntimeSceneAcceleration3DInstanceOrder));
-    free(indices);
+    gRuntimeSceneAcceleration3DInstanceOrder = indices;
 
     gRuntimeSceneAcceleration3DTLASDiagnostics.enabled = true;
     gRuntimeSceneAcceleration3DTLASDiagnostics.reuseStatus =

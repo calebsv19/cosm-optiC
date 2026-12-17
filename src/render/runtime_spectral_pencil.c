@@ -3,6 +3,7 @@
 #include "render/runtime_spectral_observer.h"
 #include "render/runtime_physical_glass_3d.h"
 #include "render/runtime_spectral_volume.h"
+#include "runtime_spectral_glass.h"
 #include <math.h>
 #include <float.h>
 #include <string.h>
@@ -52,6 +53,8 @@ static bool trace_closed_dielectric(const RuntimeScene3D *scene, const RuntimeSp
                                                .bsdf.roughness = p->glass_roughness};
     const double exterior = p->map.source_count ? p->exterior_ior : 1;
     bool inside = false;
+    const bool elements = p->surface_path.enabled && (p->glass_count > 1 || p->glasses[0].tinted);
+    const RuntimeSpectralGlass *interior = NULL, *first = NULL;
     *out = (RuntimeSpectralPathReadout){.weight = camera ? 1 : line->watts};
     out->vacuum_nm = line->vacuum_nm;
     for (int step = 0; out->interfaces < 32; ++step) {
@@ -65,7 +68,7 @@ static bool trace_closed_dielectric(const RuntimeScene3D *scene, const RuntimeSp
         bool surface = RuntimeRay3D_TraceSceneFirstHit(scene, &ray, min_distance,
                                                        RUNTIME_RAY_3D_UNBOUNDED_SCENE_DISTANCE, &hit);
         double limit = surface ? hit.t : INFINITY;
-        if (p->surface_path.enabled && step) {
+        if (p->surface_path.enabled && (step || p->surface_path.diffuse_launch)) {
             double emitter = return_to_area_distance(&p->surface_path, ray, limit);
             if (isfinite(emitter)) limit = emitter;
         }
@@ -94,7 +97,8 @@ static bool trace_closed_dielectric(const RuntimeScene3D *scene, const RuntimeSp
         if (inside) {
             out->glass_m += hit.t;
             double before = out->weight;
-            out->weight *= exp(-line->absorption_per_m * hit.t);
+            double sigma = interior ? spectral_glass_extinction(interior,line->vacuum_nm) : line->absorption_per_m;
+            out->weight *= exp(-sigma * hit.t);
             if (!camera && p->fresnel_camera_samples)
                 out->glass_absorbed_w += before - out->weight;
         }
@@ -112,10 +116,37 @@ static bool trace_closed_dielectric(const RuntimeScene3D *scene, const RuntimeSp
                 vec3_dot(ray.direction, scene->primitives[hit.primitiveIndex].shape.plane.normal) < 0;
             return !inside;
         }
+        /* An absorbing lens retainer may clip the glass rim. The traversed
+         * chord has already lost its bulk absorption. Stop the remaining
+         * power here without admitting interior diffuse receivers. */
+        if (p->surface_path.enabled && p->surface_path.caustic_passes &&
+            hit.source.kind==RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH) {
+            for (int i=0;i<p->surface_path.material_count;++i) {
+                const RuntimeSpectralPathMaterial *m=&p->surface_path.materials[i];
+                if (strcmp(m->object_id,hit.source.objectId)) continue;
+                if (!inside && spectral_receiver(m)) {
+                    out->primitive=hit.primitiveIndex;
+                    out->receiver_triangle=hit.triangleIndex;
+                    out->receiver=true;
+                    out->receiver_front=vec3_dot(ray.direction,HitInfo3D_BoundaryNormal(&hit))<0;
+                    return true;
+                }
+                if (spectral_black_stop(m)) {
+                    out->stop_absorbed=true;
+                    return true;
+                }
+            }
+        }
         Vec3 normal = HitInfo3D_BoundaryNormal(&hit);
+        const RuntimeSpectralGlass *element = NULL;
+        if (elements) {
+            for (int i=0; i<p->glass_count; ++i)
+                if (!strcmp(hit.source.objectId,p->glasses[i].id)) { element=&p->glasses[i]; break; }
+            if (!element || (inside && interior != element)) return false;
+            index = element->bk7 ? RuntimeSpectralBK7Index(line->vacuum_nm) : element->ior;
+        } else if (strcmp(hit.source.objectId,p->glass_id)) return false;
         double from = inside ? index : exterior, to = inside ? exterior : index;
         RuntimeDielectricTransport3D event;
-        if (strcmp(hit.source.objectId, p->glass_id)) return false;
         bool resolved = RuntimeDielectricTransport3D_ResolveSmoothHit(
             &material, &hit, ray.direction, from, to, &event);
         if (!resolved || event.entering == inside)
@@ -161,6 +192,12 @@ static bool trace_closed_dielectric(const RuntimeScene3D *scene, const RuntimeSp
                 ray = RuntimeRay3D_Make(hit.position, event.refractionDir);
             }
         }
+        /* Reflection retains the active medium. Only count transmitted entries. */
+        if (elements && inside && !interior) {
+            if (!first) first = element;
+            if (first != element) out->crossed_multiple_glasses = true;
+        }
+        interior = inside ? element : NULL;
         /* At grazing angles a rounded hit point can meet its own face again
          * beyond min_distance. Move across the boundary in the outgoing
          * normal direction using the same coordinate-precision bound. */

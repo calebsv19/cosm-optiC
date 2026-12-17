@@ -743,6 +743,12 @@ void LoadObjectProperties(struct json_object* obj, SceneObject* sceneObject) {
 }
 
 void LoadSceneObjects(struct json_object* config) {
+    struct json_object *incoming = json_object_object_get(config,"objects");
+    if (incoming && (!json_object_is_type(incoming,json_type_array) ||
+                     json_object_array_length(incoming)>MAX_OBJECTS)) {
+        fprintf(stderr,"Scene objects rejected: expected an array of at most %d entries\n",MAX_OBJECTS);
+        return;
+    }
     printf("DEBUG: Loading Scene Objects...\n");
     SceneEditorMaterialFacePlacementResetAll();
     SceneEditorMaterialStackResetAll();
@@ -752,7 +758,6 @@ void LoadSceneObjects(struct json_object* config) {
     struct json_object *objects;
     if (json_object_object_get_ex(config, "objects", &objects)) {
         sceneSettings.objectCount = json_object_array_length(objects);
-        if (sceneSettings.objectCount > MAX_OBJECTS) sceneSettings.objectCount = MAX_OBJECTS; // Safety limit
 
         for (int i = 0; i < sceneSettings.objectCount; i++) {
             struct json_object* obj = json_object_array_get_idx(objects, i);

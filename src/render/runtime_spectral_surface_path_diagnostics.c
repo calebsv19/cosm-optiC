@@ -365,13 +365,18 @@ json_object *RuntimeSpectralSurfacePath_GlassReadoutJSON(const RuntimeSpectralPe
         }
         ADD(o,"objects",rows);
     } else { N(o,"bulk_absorption_per_m",c->caustic_absorption); }
-    S(o,"photon_launch",c->caustic_guided?"glass_guided":"cosine");
+    S(o,"photon_launch",c->diffuse_launch?"diffuse_glass_guided":c->caustic_guided?"glass_guided":"cosine");
     if(c->area_continuation) S(o,"continuation","area_mis");
     S(o,"camera_fresnel",c->glass_split_camera_exit?"split_camera_exit":c->glass_split_bounded?"split_bounded":c->glass_split_first?"split_first":"roulette");
-    S(o,"launch_power_measure",c->caustic_guided?"importance_weighted_estimate":"emitted_flux");
+    S(o,"launch_power_measure",c->diffuse_launch?"importance_weighted_reflected_flux":c->caustic_guided?"importance_weighted_estimate":"emitted_flux");
     S(o,"pass_policy",c->caustic_passes?"one cumulative photon map with deterministic launch prefix":"camera continuation only");
+    bool receivers=false;
+    for (int i=0;i<c->material_count;++i)
+        receivers |= c->materials[i].mesh_receiver || c->materials[i].ground_glass;
     S(o,"ownership",!c->caustic_passes?"camera paths; no photon map":c->medium ?
       "area to delta chain to first matte plane or first fog scatter; camera continues from both" :
+      c->diffuse_launch ? "area to diffuse mesh to delta chain to first diffuse receiver" :
+      receivers ? "area to delta chain to first diffuse receiver; camera gathers by incident side" :
       "area to delta chain to first matte plane; camera continues from the gather");
     if (r) {
         const RuntimeSpectralMapStats *m=&r->map;
@@ -381,6 +386,22 @@ json_object *RuntimeSpectralSurfacePath_GlassReadoutJSON(const RuntimeSpectralPe
             S(o,"volume_reconstruction","cell_average");
             N(o,"volume_cell_m",c->caustic_cell_m);
             I(o,"camera_volume_source_hits_owned_by_map",r->surface_path.replaced_volume_source_hits);
+        }
+        if (p->glass_count>1 && c->caustic_passes) {
+            I(o,"photon_interfaces",m->photon_interfaces);
+            I(o,"multi_glass_deposits",m->multi_glass_deposits);
+            S(o,"launch_bounds",c->caustic_guided?"union_aabb_sphere":"none");
+        }
+        if (m->mesh_deposits) {
+            json_object *mesh=json_object_new_object();
+            S(mesh,"kernel","quadratic_normalized_per_coplanar_patch");
+            I(mesh,"deposits",m->mesh_deposits);
+            I(mesh,"edge_corrected",m->mesh_edge_deposits);
+            N(mesh,"incident_w",m->mesh_incident_w);
+            N(mesh,"reflected_w",m->mesh_reflected_w);
+            N(mesh,"transmitted_w",m->mesh_transmitted_w);
+            N(mesh,"absorbed_w",m->mesh_absorbed_w);
+            ADD(o,"mesh_caustics",mesh);
         }
         I(o,"launched",m->launched);I(o,"deposits",m->deposits);I(o,"direct_arrivals_excluded",m->direct_arrivals);
         I(o,"camera_primary_paths",r->surface_path.paths-r->surface_path.first_interface_splits-r->surface_path.medium_splits-r->surface_path.internal_interface_splits);
@@ -401,6 +422,7 @@ json_object *RuntimeSpectralSurfacePath_GlassReadoutJSON(const RuntimeSpectralPe
             N(band,"all_receiver_w",b->receiver_w);N(band,"escaped_w",b->escaped_w);
             N(band,"glass_absorbed_w",b->glass_absorbed_w);N(band,"depth_limited_w",b->limited_w);
             N(band,"optical_loss_w",b->optical_loss_w);
+            if (!c->medium && b->absorbed_w>0) { N(band,"stop_absorbed_w",b->absorbed_w); }
             if(c->medium) {
                 N(band,"medium_absorbed_w",b->medium_absorbed_w);
                 N(band,"medium_scattered_w",b->medium_scattered_w);
@@ -431,6 +453,10 @@ json_object *RuntimeSpectralSurfacePath_JSON(const RuntimeSpectralPencil *p,cons
     json_object *dielectric_f0 = NULL;
     for (int i = 0; i < c->material_count; ++i) {
         const RuntimeSpectralPathMaterial *mat = &c->materials[i];
+        if (mat->ground_glass) {
+            S(o,"ground_glass_model","reciprocal_lambertian");
+            if (mat->thickness_m>0) S(o,"slab_coupling","parallel_faces_normal_chord");
+        }
         if (!mat->opaque_dielectric) continue;
         if (!dielectric_f0) {
             dielectric_f0 = json_object_new_object();

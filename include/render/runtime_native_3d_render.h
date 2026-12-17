@@ -607,6 +607,10 @@ bool RuntimeNative3DPrepareFrameWithSamplingForEvaluatedScene(
     int height,
     const RayEvaluatedSceneSnapshot* evaluated_scene,
     const RuntimeNative3DSamplingContext* sampling);
+/* CLI audit only. Read-only geometry until RuntimeNative3DPreparedFrame_Free. */
+bool RuntimeNative3DPrepareReadOnlyAudit(
+    RuntimeNative3DPreparedFrame* out_frame, int width, int height,
+    const RayEvaluatedSceneSnapshot* evaluated_scene);
 bool RuntimeNative3DPrepareFrameWithSamplingForEvaluatedSceneAndMutation(
     RuntimeNative3DPreparedFrame* out_frame,
     int width,

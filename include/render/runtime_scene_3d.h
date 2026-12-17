@@ -135,6 +135,9 @@ typedef struct {
     bool bvhDirty;
     struct RuntimeTriangleCornerBlock3D* cornerBlocks;
     size_t cornerTriangleCount;
+    /* Only the prepared cache and read-only audit may share plain triangles.
+     * BVH and corner allocations are never aliased by this path. */
+    struct RuntimeTriangleBacking3D* readOnlyBacking;
 } RuntimeTriangleMesh3D;
 
 typedef struct RuntimeLight3D {
@@ -259,6 +262,7 @@ CoreMeshAssetSurfaceCorner* RuntimeTriangleMesh3D_AllocateCorners(RuntimeTriangl
 bool RuntimeTriangleMesh3D_CopyRange(RuntimeTriangleMesh3D* dst,
                                      const RuntimeTriangleMesh3D* src, int first, int count);
 void RuntimeTriangleMesh3D_Init(RuntimeTriangleMesh3D* mesh);
+bool RuntimeTriangleMesh3D_MakeWritable(RuntimeTriangleMesh3D* mesh);
 void RuntimeTriangleMesh3D_Free(RuntimeTriangleMesh3D* mesh);
 bool RuntimeTriangleMesh3D_CopyFrom(RuntimeTriangleMesh3D* dst,
                                     const RuntimeTriangleMesh3D* src);
@@ -266,6 +270,8 @@ bool RuntimeTriangleMesh3D_CopyFrom(RuntimeTriangleMesh3D* dst,
 void RuntimeScene3D_Init(RuntimeScene3D* scene);
 void RuntimeScene3D_Reset(RuntimeScene3D* scene);
 void RuntimeScene3D_Free(RuntimeScene3D* scene);
+/* Preflight-only. Release with RuntimeScene3D_Free. Keep triangles immutable. */
+bool RuntimeScene3D_CopyForReadOnlyAudit(RuntimeScene3D* dst, RuntimeScene3D* cache);
 bool RuntimeScene3D_CopyGeometryFrom(RuntimeScene3D* dst, const RuntimeScene3D* src);
 void RuntimeScene3D_RefreshCapabilities(RuntimeScene3D* scene);
 void RuntimeScene3D_RefreshMaterialFlags(RuntimeScene3D* scene);

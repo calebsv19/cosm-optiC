@@ -1,6 +1,7 @@
 #include "render/runtime_caustic_transport_internal_3d.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "material/material.h"
@@ -37,13 +38,13 @@ bool runtime_caustic_transport_resolve_analytic_sphere(
         RuntimeMaterialPayload3D payload;
     } Candidate;
 
-    Candidate candidates[MAX_OBJECTS];
     RuntimeCausticTransportAnalyticSphere3D best;
     double best_score = -1.0;
 
     if (out_sphere) memset(out_sphere, 0, sizeof(*out_sphere));
     if (!scene || !out_sphere) return false;
-    memset(candidates, 0, sizeof(candidates));
+    Candidate *candidates = calloc(MAX_OBJECTS, sizeof(*candidates));
+    if (!candidates) return false;
     memset(&best, 0, sizeof(best));
 
     for (int tri_i = 0; tri_i < scene->triangleMesh.triangleCount; ++tri_i) {
@@ -142,6 +143,7 @@ bool runtime_caustic_transport_resolve_analytic_sphere(
         }
     }
 
+    free(candidates);
     if (!best.valid) return false;
     *out_sphere = best;
     return true;
@@ -160,13 +162,13 @@ bool runtime_caustic_transport_resolve_analytic_cylinder(
         RuntimeMaterialPayload3D payload;
     } Candidate;
 
-    Candidate candidates[MAX_OBJECTS];
     RuntimeCausticTransportAnalyticCylinder3D best;
     double best_score = -1.0;
 
     if (out_cylinder) memset(out_cylinder, 0, sizeof(*out_cylinder));
     if (!scene || !out_cylinder) return false;
-    memset(candidates, 0, sizeof(candidates));
+    Candidate *candidates = calloc(MAX_OBJECTS, sizeof(*candidates));
+    if (!candidates) return false;
     memset(&best, 0, sizeof(best));
 
     for (int tri_i = 0; tri_i < scene->triangleMesh.triangleCount; ++tri_i) {
@@ -286,6 +288,7 @@ bool runtime_caustic_transport_resolve_analytic_cylinder(
         }
     }
 
+    free(candidates);
     if (!best.valid) return false;
     *out_cylinder = best;
     return true;
@@ -304,13 +307,13 @@ bool runtime_caustic_transport_resolve_analytic_prism(
         RuntimeMaterialPayload3D payload;
     } Candidate;
 
-    Candidate candidates[MAX_OBJECTS];
     RuntimeCausticTransportAnalyticPrism3D best;
     double best_score = -1.0;
 
     if (out_prism) memset(out_prism, 0, sizeof(*out_prism));
     if (!scene || !out_prism) return false;
-    memset(candidates, 0, sizeof(candidates));
+    Candidate *candidates = calloc(MAX_OBJECTS, sizeof(*candidates));
+    if (!candidates) return false;
     memset(&best, 0, sizeof(best));
 
     for (int tri_i = 0; tri_i < scene->triangleMesh.triangleCount; ++tri_i) {
@@ -420,6 +423,7 @@ bool runtime_caustic_transport_resolve_analytic_prism(
         }
     }
 
+    free(candidates);
     if (!best.valid) return false;
     *out_prism = best;
     return true;
@@ -438,13 +442,13 @@ bool runtime_caustic_transport_resolve_analytic_bowl(
         RuntimeMaterialPayload3D payload;
     } Candidate;
 
-    Candidate candidates[MAX_OBJECTS];
     RuntimeCausticTransportAnalyticBowl3D best;
     double best_score = -1.0;
 
     if (out_bowl) memset(out_bowl, 0, sizeof(*out_bowl));
     if (!scene || !out_bowl) return false;
-    memset(candidates, 0, sizeof(candidates));
+    Candidate *candidates = calloc(MAX_OBJECTS, sizeof(*candidates));
+    if (!candidates) return false;
     memset(&best, 0, sizeof(best));
 
     for (int tri_i = 0; tri_i < scene->triangleMesh.triangleCount; ++tri_i) {
@@ -566,6 +570,7 @@ bool runtime_caustic_transport_resolve_analytic_bowl(
         }
     }
 
+    free(candidates);
     if (!best.valid) return false;
     *out_bowl = best;
     return true;
@@ -587,13 +592,13 @@ bool runtime_caustic_transport_resolve_mesh_dielectric(
         double areaScore;
     } Candidate;
 
-    Candidate candidates[MAX_OBJECTS];
     RuntimeCausticTransportMeshDielectric3D best;
     double best_score = -1.0;
 
     if (out_mesh_dielectric) memset(out_mesh_dielectric, 0, sizeof(*out_mesh_dielectric));
     if (!scene || !out_mesh_dielectric) return false;
-    memset(candidates, 0, sizeof(candidates));
+    Candidate *candidates = calloc(MAX_OBJECTS, sizeof(*candidates));
+    if (!candidates) return false;
     memset(&best, 0, sizeof(best));
 
     for (int tri_i = 0; tri_i < scene->triangleMesh.triangleCount; ++tri_i) {
@@ -715,6 +720,7 @@ bool runtime_caustic_transport_resolve_mesh_dielectric(
         }
     }
 
+    free(candidates);
     if (!best.valid) return false;
     *out_mesh_dielectric = best;
     return true;

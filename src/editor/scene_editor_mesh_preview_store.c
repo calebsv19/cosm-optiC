@@ -157,11 +157,6 @@ static void scene_editor_mesh_preview_store_prepare(const RayTracingRuntimeMeshA
         CoreMeshAssetRuntimeDocument document;
         RayTracingRuntimeMeshAssetInstance recovered = skipped->preview_instance;
         int asset_index = -1;
-        if (g_mesh_preview_store.instance_count >=
-                SCENE_EDITOR_MESH_PREVIEW_MAX_PLACEMENTS ||
-            g_mesh_preview_store.asset_count >= RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS) {
-            break;
-        }
         for (int existing = 0; existing < g_mesh_preview_store.asset_count; ++existing) {
             if (g_mesh_preview_store.bounds_valid[existing] &&
                 strcmp(g_mesh_preview_store.asset_ids[existing],
@@ -171,6 +166,8 @@ static void scene_editor_mesh_preview_store_prepare(const RayTracingRuntimeMeshA
             }
         }
         if (asset_index < 0) {
+            if (g_mesh_preview_store.asset_count >= RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS)
+                continue;
             CoreResult load_result;
             asset_index = g_mesh_preview_store.asset_count;
             core_mesh_asset_runtime_document_init(&document);
@@ -348,5 +345,12 @@ bool SceneEditorMeshPreviewStoreGetVertexNormal(int asset_index,
 void SceneEditorMeshPreviewStorePrepare(const RayTracingRuntimeMeshAssetSet* assets) {
     uint64_t start=SceneEditorMaterialPerfNow();
     scene_editor_mesh_preview_store_prepare(assets);
+    if (assets && SceneEditorMeshPreviewStoreInstanceCount() !=
+        assets->instance_count + assets->skipped_instance_count) {
+        fprintf(stderr,"Mesh preview prepared %d of %d placements (capacity %d)\n",
+                SceneEditorMeshPreviewStoreInstanceCount(),
+                assets->instance_count + assets->skipped_instance_count,
+                SCENE_EDITOR_MESH_PREVIEW_MAX_PLACEMENTS);
+    }
     SceneEditorMaterialPerfAdd(SCENE_MATERIAL_PERF_GEOMETRY,start);
 }

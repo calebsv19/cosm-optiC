@@ -376,6 +376,18 @@ int run_test_runner_runtime_tests(void) {
     return test_support_failures() - before;
 }
 
+#ifdef __linux__
+#include <sys/resource.h>
+#endif
 int main(int argc, char **argv) {
+#ifdef __linux__
+    /* Match the Darwin test target for whole-scene snapshot fixtures. */
+    struct rlimit stack;
+    const rlim_t needed = 48u * 1024u * 1024u;
+    if (getrlimit(RLIMIT_STACK,&stack)==0 && stack.rlim_cur<needed) {
+        stack.rlim_cur=stack.rlim_max<needed ? stack.rlim_max : needed;
+        if (setrlimit(RLIMIT_STACK,&stack)!=0) perror("test stack");
+    }
+#endif
     return test_runner_main(argc, argv);
 }

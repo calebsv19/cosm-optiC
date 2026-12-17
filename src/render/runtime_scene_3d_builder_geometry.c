@@ -105,6 +105,7 @@ bool runtime_scene_3d_builder_reserve_triangles(RuntimeScene3D* scene,
                                                        int triangle_capacity) {
     RuntimeTriangle3D* triangles = NULL;
     if (!scene) return false;
+    if (!RuntimeTriangleMesh3D_MakeWritable(&scene->triangleMesh)) return false;
     if (triangle_capacity <= scene->triangleMesh.triangleCapacity) return true;
 
     triangles =
@@ -137,6 +138,7 @@ bool runtime_scene_3d_builder_append_triangle_internal(RuntimeScene3D* scene,
     Vec3 normal;
     int local_triangle_index = local_triangle_index_override;
     if (!scene) return false;
+    if (scene->triangleMesh.readOnlyBacking) return false;
     if (scene->triangleMesh.triangleCount >= scene->triangleMesh.triangleCapacity) return false;
 
     edge1 = vec3_sub(p1, p0);

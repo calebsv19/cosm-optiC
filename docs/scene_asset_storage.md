@@ -80,9 +80,11 @@ safety. The report retains every record, including unknown and partial files.
 ## Native placement compatibility
 
 Mesh placements have separate IDs, transforms and hit addresses. The loader
-supports 128 asset entries and up to 128 independent material representatives
-within the scene object limit. Dense sharing supports up to 8192 mesh instances.
-The preview has 512 slots. Headless object audit rows remain capped at 64.
+supports 1,024 distinct assets and 1,024 independent visible object slots across
+all geometry types. Hidden objects, 3D authoring helpers and validated shared
+material placements do not use independent slots. Over-limit inputs fail before
+scene publication. Dense sharing and the mesh preview support up to 8,192
+placements. Headless object audit rows follow independent scene slots.
 Use the Disney v2 pixel probe's `placement_id`, `primitive` and
 `local_triangle` for a hit. A material slot may serve multiple placements.
 

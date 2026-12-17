@@ -1,3 +1,4 @@
+#include "runtime_spectral_glass.h"
 #include "runtime_spectral_surface_path_internal.h"
 #include "runtime_spectral_surface_path_budget.h"
 #include "render/runtime_spectral_observer.h"
@@ -75,11 +76,22 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
             if (!slot) *glass=i;
             continue;
         }
-        if (hybrid && p->caustic_passes && prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_PLANE) {
-            snprintf(diag,size,"surface_path_v1: caustic map for %s requires a matte plane receiver; %s is not a plane",profile->glass_id,prim->source.objectId);return false;
-        }
         int j=0;
         while(j<p->material_count && strcmp(prim->source.objectId,p->materials[j].object_id))++j;
+        const RuntimeSpectralPathMaterial *row=j<p->material_count ? &p->materials[j] : NULL;
+        if (spectral_receiver(row) && (!spectral_receiver_valid(row) || p->medium || p->native_sources || p->area_continuation ||
+            p->sky || p->thermal_plane_count || p->thermal_volume.id[0] || p->ember.id[0] ||
+            (prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH &&
+             !(row->ground_glass && row->thickness_m==0 && prim->kind==RUNTIME_PRIMITIVE_3D_KIND_PLANE)))) {
+            snprintf(diag,size,"surface_path_v1: %s requires a mesh or ground-glass plane in vacuum with one area source",prim->source.objectId);
+            return false;
+        }
+        if (hybrid && p->caustic_passes && !spectral_receiver(row) && prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_PLANE &&
+            (prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH || p->medium ||
+             j==p->material_count || !spectral_black_stop(&p->materials[j]))) {
+            snprintf(diag,size,"surface_path_v1: caustic map for %s requires a matte plane receiver; %s needs diffuse_mesh, ground_glass or a black stop in vacuum",profile->glass_id,prim->source.objectId);
+            return false;
+        }
         bool dielectric = j < p->material_count && p->materials[j].opaque_dielectric;
         bool graph_dielectric = j == p->material_count &&
             RuntimeSurfaceGraphDielectricF0(prim->source.sceneObjectIndex, &binding->graph_f0);
@@ -98,7 +110,7 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
             if(!RuntimeMaterialPayload3D_ResolveFromSceneObjectIndex(prim->source.sceneObjectIndex,&payload) ||
                !payload.valid || payload.transparency>0 || payload.emissive>0 ||
                payload.hasGlassTransportOverride) {
-                snprintf(diag,size,"surface_path_v1: object %s needs opaque material or explicit smooth_glass on a closed mesh (multiple glasses require caustics.passes=0)",prim->source.objectId);return false;
+                snprintf(diag,size,"surface_path_v1: object %s needs opaque material or explicit smooth_glass on a closed mesh",prim->source.objectId);return false;
             }
             const double *f0 = dielectric ? &p->materials[j].dielectric_f0 : NULL;
             RuntimeOpaqueResponse3D response;
@@ -167,6 +179,21 @@ static double glass_bounds(const RuntimeScene3D *scene,int glass,Vec3 *lo,Vec3 *
     return radius;
 }
 
+/* Prove that the entire source rectangle starts in air. A separating
+ * projection is sufficient, even for an oblique source. */
+static bool emitter_clear(const RuntimeSpectralSurfacePathConfig *p, GlassBound g) {
+    Vec3 center=vec3_scale(vec3_add(g.lo,g.hi),.5);
+    Vec3 half=vec3_scale(vec3_sub(g.hi,g.lo),.5);
+    Vec3 axes[]={vec3(1,0,0),vec3(0,1,0),vec3(0,0,1),p->normal,p->axis_u,p->axis_v};
+    for (int k=0;k<6;++k) {
+        Vec3 a=axes[k];
+        double radius=fabs(a.x)*half.x+fabs(a.y)*half.y+fabs(a.z)*half.z+
+            .5*(p->width*fabs(vec3_dot(a,p->axis_u))+p->height*fabs(vec3_dot(a,p->axis_v)));
+        if (fabs(vec3_dot(a,vec3_sub(p->origin,center)))>radius+1e-6) return true;
+    }
+    return false;
+}
+
 static bool setup_caustics(RuntimeSpectralSurfacePath *state,char *diag,size_t size) {
     const RuntimeSpectralPencil *profile=state->profile;
     const RuntimeSpectralSurfacePathConfig *p=&profile->surface_path;
@@ -174,15 +201,33 @@ static bool setup_caustics(RuntimeSpectralSurfacePath *state,char *diag,size_t s
     RuntimeSpectralPencil *map=state->photon_profile=malloc(sizeof(*map));
     if (!map) {snprintf(diag,size,"surface_path_v1: cannot allocate caustic profile");return false;}
     *map=*profile;
-    if (!(map->receiver_radius_m>0))
-        map->receiver_radius_m=glass_bounds(state->scene,state->glass_primitive,NULL,NULL);
+    /* Canonicalize the private map copy. Camera bindings retain their own order. */
+    for (int i=1;i<map->glass_count;++i) {
+        RuntimeSpectralGlass g=map->glasses[i];
+        int j=i;
+        while (j && strcmp(g.id,map->glasses[j-1].id)<0) {
+            map->glasses[j]=map->glasses[j-1];
+            --j;
+        }
+        map->glasses[j]=g;
+    }
+    if (map->glass_count>1) {
+        strcpy(map->glass_id,map->glasses[0].id);
+        map->constant_ior=map->glasses[0].ior;
+        map->use_n_bk7=map->glasses[0].bk7;
+    }
+    if (!(map->receiver_radius_m>0)) {
+        for (int i=0;i<state->scene->primitiveCount;++i)
+            if (state->bindings[i].glass)
+                map->receiver_radius_m=fmax(map->receiver_radius_m,glass_bounds(state->scene,i,NULL,NULL));
+    }
     if (!(map->receiver_radius_m>0)) {
         snprintf(diag,size,"surface_path_v1: cannot resolve caustic radius from glass bounds");return false;
     }
     map->exterior_ior=1;
     map->fresnel_camera_samples=1; /* Sample the smooth Fresnel branches in the forward tracer. */
     map->map=(RuntimeSpectralMapConfig){.enabled=true,.samples=p->caustic_passes*p->caustic_photons_per_pass,
-        .bins=p->caustic_bands,.source_count=1,.seed=(unsigned)p->caustic_seed,.absorption_per_m=p->caustic_absorption};
+        .bins=p->caustic_bands,.source_count=1,.seed=(unsigned)p->caustic_seed,.absorption_per_m=map->glass_count>1 ? 0 : p->caustic_absorption};
     RuntimeSpectralLamp *lamp=&map->map.sources[0];
     lamp->origin=p->origin;lamp->direction=p->normal;lamp->nlines=p->line_count;lamp->nknots=p->knot_count;
     double projected_area=M_PI*p->width*p->height;
@@ -302,6 +347,12 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
             if (state->bindings[i].glass) glass[n++]=(GlassBound){.primitive=i,.id=state->bindings[i].glass->id};
         if (!glass_separation(scene,glass,n,p->lens_aperture_diameter_m,diag,size)) {
             free(storage);return NULL;
+        }
+        for (int i=0;p->caustic_passes && i<n;++i) {
+            if (!emitter_clear(p,glass[i])) {
+                snprintf(diag,size,"move area source clear of glass %s bounds",glass[i].id);
+                free(storage);return NULL;
+            }
         }
     }
     if (p->area_continuation && !(glass_bounds(scene,state->glass_primitive,&state->guide_lo,&state->guide_hi)>0)) {

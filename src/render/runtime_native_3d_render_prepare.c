@@ -456,12 +456,14 @@ static bool runtime_native_3d_render_build_live_scene(RuntimeScene3D* scene,
                                                       double live_light_x,
                                                       double live_light_y,
                                                       const RayEvaluatedSceneSnapshot *snapshot,
-                                                      bool deferred_spectral_lighting) {
+                                                      bool deferred_spectral_lighting,
+                                                      bool read_only_audit) {
     RuntimeNative3DPreparedSceneCacheStats* stats =
         runtime_native_3d_prepared_scene_dataflow_stats();
     if (!scene) return false;
     const RayEvaluatedSceneSnapshot *rigid_shutter = snapshot && snapshot->rigid_shutter ? snapshot : NULL;
-    if (!runtime_native_3d_prepared_scene_build_or_copy_for_frame(scene, normalized_t, rigid_shutter)) {
+    if (!runtime_native_3d_prepared_scene_prepare_geometry(
+            scene, normalized_t, rigid_shutter, read_only_audit)) {
         return false;
     }
 
@@ -828,6 +830,11 @@ static bool runtime_native_3d_render_attach_configured_water_surface(RuntimeScen
         return false;
     }
 
+    if (!RuntimeTriangleMesh3D_MakeWritable(&scene->triangleMesh)) {
+        RuntimeWaterSurfaceFrame_Free(&water);
+        runtime_native_3d_prepare_frame_set_diag("cannot detach triangle storage for water");
+        return false;
+    }
     first_water_triangle_index = scene->triangleMesh.triangleCount;
     if (water.water_body_boundary.present) {
         if (!RuntimeWaterBodyPrepare3D_Append(scene,
@@ -1051,7 +1058,7 @@ static bool runtime_native_3d_prepare_frame_internal(
     const RuntimeNative3DSamplingContext* sampling,
     const RayEvaluatedSceneSnapshot* evaluated_scene,
     RuntimeNative3DSceneMutationFn mutation,
-    void* mutation_user_data, const RuntimeSpectralPencil *profile);
+    void* mutation_user_data, const RuntimeSpectralPencil *profile, bool read_only_audit);
 
 bool RuntimeNative3DPrepareFrame(RuntimeNative3DPreparedFrame* out_frame,
                                  int width,
@@ -1114,7 +1121,7 @@ bool RuntimeNative3DPrepareFrameWithSamplingAtFrameIndex(
     const RuntimeNative3DSamplingContext* sampling) {
     return runtime_native_3d_prepare_frame_internal(
         out_frame, width, height, normalized_t, frame_index,
-        live_light_x, live_light_y, sampling, NULL, NULL, NULL, NULL);
+        live_light_x, live_light_y, sampling, NULL, NULL, NULL, NULL, false);
 }
 
 bool RuntimeNative3DPrepareFrameWithSamplingForEvaluatedScene(
@@ -1153,14 +1160,14 @@ bool RuntimeNative3DPrepareFrameWithSamplingForEvaluatedSceneAndMutation(
         sampling,mutation,mutation_user_data,NULL);
 }
 
-bool RuntimeNative3DPrepareEvaluatedFrameWithProfile(
+static bool prepare_evaluated_frame(
     RuntimeNative3DPreparedFrame* out_frame,
     int width,
     int height,
     const RayEvaluatedSceneSnapshot* evaluated_scene,
     const RuntimeNative3DSamplingContext* sampling,
     RuntimeNative3DSceneMutationFn mutation,
-    void* mutation_user_data, const RuntimeSpectralPencil *profile) {
+    void* mutation_user_data, const RuntimeSpectralPencil *profile, bool read_only_audit) {
     int64_t frame_index = 0;
     if (!evaluated_scene ||
         RayEvaluatedSceneSnapshotValidate(evaluated_scene) !=
@@ -1184,7 +1191,26 @@ bool RuntimeNative3DPrepareEvaluatedFrameWithProfile(
         out_frame, width, height, evaluated_scene->frame.normalized_t,
         (int)frame_index, evaluated_scene->light.position.x,
         evaluated_scene->light.position.y, sampling, evaluated_scene,
-        mutation, mutation_user_data, profile);
+        mutation, mutation_user_data, profile, read_only_audit);
+}
+
+bool RuntimeNative3DPrepareEvaluatedFrameWithProfile(
+    RuntimeNative3DPreparedFrame* out_frame,
+    int width,
+    int height,
+    const RayEvaluatedSceneSnapshot* evaluated_scene,
+    const RuntimeNative3DSamplingContext* sampling,
+    RuntimeNative3DSceneMutationFn mutation,
+    void* mutation_user_data, const RuntimeSpectralPencil *profile) {
+    return prepare_evaluated_frame(out_frame, width, height, evaluated_scene, sampling,
+                                   mutation, mutation_user_data, profile, false);
+}
+
+bool RuntimeNative3DPrepareReadOnlyAudit(
+    RuntimeNative3DPreparedFrame* out_frame, int width, int height,
+    const RayEvaluatedSceneSnapshot* evaluated_scene) {
+    return prepare_evaluated_frame(out_frame, width, height, evaluated_scene, NULL,
+                                   NULL, NULL, NULL, true);
 }
 
 static bool runtime_native_3d_prepare_frame_internal(
@@ -1198,7 +1224,7 @@ static bool runtime_native_3d_prepare_frame_internal(
     const RuntimeNative3DSamplingContext* sampling,
     const RayEvaluatedSceneSnapshot* evaluated_scene,
     RuntimeNative3DSceneMutationFn mutation,
-    void* mutation_user_data, const RuntimeSpectralPencil *profile) {
+    void* mutation_user_data, const RuntimeSpectralPencil *profile, bool read_only_audit) {
     RuntimeNative3DPreparedFrame frame = {0};
     struct timespec caustic_prep_started_at = {0};
     const bool spectral = animSettings.integratorMode3D == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL;
@@ -1217,7 +1243,11 @@ static bool runtime_native_3d_prepare_frame_internal(
                                                    normalized_t,
                                                    frame_index,
                                                    live_light_x,
-                                                   live_light_y, evaluated_scene, spectral)) {
+                                                   live_light_y, evaluated_scene, spectral,
+                                                   read_only_audit && !mutation && !spectral &&
+                                                   !evaluated_scene->rigid_shutter &&
+                                                   animSettings.integratorMode3D == RAY_TRACING_3D_INTEGRATOR_DIRECT_LIGHT &&
+                                                   RuntimeRay3D_CurrentTraceRoute() == RUNTIME_RAY_3D_TRACE_ROUTE_TLAS_BLAS)) {
         runtime_native_3d_prepare_frame_set_diagf(
             "build_live_scene failed: primitive_count=%d triangle_count=%d has_light=%s has_camera=%s builder=%s",
             frame.scene.primitiveCount,

@@ -1,6 +1,7 @@
 #include "import/runtime_rigid_result.h"
 #include "import/runtime_scene_motion_bridge.h"
 #include "import/runtime_scene_object_timeline.h"
+#include "import/runtime_scene_timeline.h"
 
 #include "config/config_scene_path_io.h"
 #include "import/runtime_scene_bridge.h"
@@ -404,4 +405,38 @@ bool runtime_scene_motion_bridge_sample_object(const char *object_id,
 
 bool runtime_scene_motion_bridge_has_executable_motion(void) {
     return g_last_object_motion_summary.has_executable_motion || RuntimeObjectTimelineHasMotion() || RuntimeRigidResultActive();
+}
+
+bool runtime_scene_motion_bridge_translation_key(double normalized_t,
+                                                 RuntimeSceneTranslationKey *out) {
+    const TimelineDocument *doc = RuntimeSceneTimelineRead();
+    const char *id = NULL;
+    unsigned mask = 0;
+    TimelineVec3 position;
+    if (!out || !doc || !isfinite(normalized_t) || normalized_t < 0.0 ||
+        normalized_t > 1.0 || RuntimeRigidResultActive() ||
+        g_last_object_motion_summary.stored_tracks ||
+        g_last_object_motion_summary.has_executable_motion) return false;
+
+    for (size_t i = 0; i < doc->track_count; ++i) {
+        const TimelineTrack *track = &doc->tracks[i];
+        if (!track->enabled) continue;
+        if (!strncmp(track->property_id, "camera/", 7) ||
+            !strncmp(track->property_id, "light/", 6)) continue;
+        const int axis = RuntimeObjectTimelineAxis(track->property_id);
+        if (axis < 0 || (mask & (1u << axis)) ||
+            strncmp(track->target_id, "object/", 7)) return false;
+        const char *target = track->target_id + 7;
+        if (!*target || (id && strcmp(id, target))) return false;
+        id = target;
+        mask |= 1u << axis;
+    }
+    if (!id || mask != 7 || strlen(id) >= sizeof(out->id) ||
+        !RuntimeObjectTimelinePositionAtT(id, normalized_t, &position) ||
+        !isfinite(position.x) || !isfinite(position.y) || !isfinite(position.z)) return false;
+    memcpy(out->id, id, strlen(id) + 1);
+    out->x = position.x;
+    out->y = position.y;
+    out->z = position.z;
+    return true;
 }

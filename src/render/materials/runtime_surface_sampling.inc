@@ -246,14 +246,14 @@ static bool sampling_validate_scene(json_object *root, char *diagnostic, size_t 
         size_t estimate =
             sampling_validation_bytes() +
             program_count * sampling_pyramid_bytes(SAMPLING_RESOLUTION, SAMPLING_RESOLUTION, 8);
-        if (!ok || estimate > sampling_cache_budget) {
+        if (!ok || estimate > sampling_budget()) {
             if (diagnostic && size)
                 snprintf(
                     diagnostic, size,
                     "surface_sampling object %zu: unsupported declaration, missing/stale image, "
                     "color/data encoding, conflicting response, path escape or unique-resource "
-                    "budget",
-                    i);
+                    "budget (limit %zu MiB)",
+                    i, sampling_budget() / (1024u*1024u));
             valid = false;
             break;
         }

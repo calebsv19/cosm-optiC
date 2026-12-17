@@ -23,19 +23,11 @@ static int ray_tracing_headless_ceil_div_int(int value, int divisor) {
 static RayTracingHeadlessObjectAuditEntry *ray_tracing_headless_object_audit_ensure_entry(
     RayTracingHeadlessPreflight *preflight,
     int scene_object_index) {
-    RayTracingHeadlessObjectAuditEntry *free_entry = NULL;
     char object_id[64] = {0};
-    if (!preflight || scene_object_index < 0) return NULL;
-    for (int i = 0; i < RAY_TRACING_HEADLESS_OBJECT_AUDIT_MAX; ++i) {
-        RayTracingHeadlessObjectAuditEntry *entry = &preflight->object_audit[i];
-        if (entry->used && entry->scene_object_index == scene_object_index) {
-            return entry;
-        }
-        if (!entry->used && !free_entry) {
-            free_entry = entry;
-        }
-    }
-    if (!free_entry) return NULL;
+    if (!preflight || scene_object_index < 0 ||
+        scene_object_index >= RAY_TRACING_HEADLESS_OBJECT_AUDIT_MAX) return NULL;
+    RayTracingHeadlessObjectAuditEntry *free_entry = &preflight->object_audit[scene_object_index];
+    if (free_entry->used) return free_entry;
     memset(free_entry, 0, sizeof(*free_entry));
     free_entry->used = true;
     free_entry->scene_object_index = scene_object_index;
