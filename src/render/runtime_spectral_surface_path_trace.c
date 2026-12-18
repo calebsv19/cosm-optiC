@@ -110,10 +110,26 @@ static double thermal_light_contribution(const RuntimeSpectralThermalVolume *gri
 static bool glass_interface(const RuntimeSpectralGlass *profile,double nm,bool inside,
                             const HitInfo3D *hit,Vec3 direction,RuntimeDielectricTransport3D *event) {
     const RuntimeMaterialPayload3D material = {.hasGlassTransportOverride=true};
-    double ior=profile->bk7 ? RuntimeSpectralBK7Index(nm) : profile->ior;
+    double ior=spectral_element_index(profile,nm);
     double from=inside?ior:1,to=inside?1:ior;
-    return RuntimeDielectricTransport3D_ResolveSmoothHit(&material,hit,direction,from,to,event)
-        && event->entering!=inside;
+    if (!RuntimeDielectricTransport3D_ResolveSmoothHit(&material,hit,direction,from,to,event)
+        || event->entering==inside) return false;
+    if (!event->totalInternalReflection) event->fresnel *= 1-profile->reflection_reduction;
+    return true;
+}
+
+/* On the first straight camera segment an achromatic screen has no
+ * wavelength-dependent throughput. Deposits already include emission,
+ * spectral sampling and optical losses. Integrate their CIE moments once. */
+static Vec3 screen_moment(const RuntimeSpectralSurfacePath *context,
+                          const RuntimeSpectralPathReadout *query,double factor) {
+    RuntimeSpectralDepositColor c={0};
+    unsigned long long candidates=0;
+    if (factor>0)
+        for (int b=0;b<context->caustic_stats.band_count;b++)
+            RuntimeSpectralSurfaceMap_Gather(context->caustic_map,context->photon_profile,
+                context->scene,query,b,&candidates,NULL,NULL,&c);
+    return vec3_scale(c.xyz,factor);
 }
 
 typedef enum {GLASS_ROULETTE,GLASS_SPLIT_REFLECT,GLASS_SPLIT_TRANSMIT} GlassBranch;
@@ -651,27 +667,44 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
                 RuntimeSpectralPathReadout query = {.position=hit.position,.primitive=hit.primitiveIndex,
                                                     .receiver_triangle=hit.triangleIndex,.receiver_front=front};
                 unsigned long long candidates=0;
-                double response=RuntimeSpectralSurfaceMap_AreaResponse(context->caustic_map,
-                    context->photon_profile,scene,&query,nm,measure,&candidates);
-                double value=beta*material.rho*response;
-                if (tau>0) {
-                    query.receiver_front=slab || !front;
-                    if (slab) {
-                        query.position=peer.position;
-                        query.receiver_triangle=peer.triangleIndex;
+                if (p->deposited_xyz && event==0 && row && row->ground_glass) {
+                    if (context->optical_sites && slab && front && tau>0) {
+                        signal.face=hit.position;signal.peer=peer.position;
+                        signal.prim=hit.primitiveIndex;signal.face_tri=hit.triangleIndex;
+                        signal.peer_tri=peer.triangleIndex;signal.rho=material.rho;signal.tau=tau;
                     }
-                    value+=beta*tau*RuntimeSpectralSurfaceMap_AreaResponse(context->caustic_map,
+                    signal.screen_xyz=screen_moment(context,&query,material.rho);
+                    if (tau>0) {
+                        query.receiver_front=slab || !front;
+                        if (slab) {
+                            query.position=peer.position;
+                            query.receiver_triangle=peer.triangleIndex;
+                        }
+                        signal.screen_xyz=vec3_add(signal.screen_xyz,screen_moment(context,&query,tau));
+                    }
+                } else {
+                    double response=RuntimeSpectralSurfaceMap_AreaResponse(context->caustic_map,
                         context->photon_profile,scene,&query,nm,measure,&candidates);
-                }
-                if (after_diffuse) signal.caustic_bounce+=value;
-                else signal.caustic+=value;
-                if (value>0) {
-                    RuntimeSpectralPathEvent *mapped=spectral_path_event(trace,"photon_gather",id,
-                        "specular_light_deposition",hit.position,ray.direction,nm,beta,beta,depth,volume_events);
-                    if (mapped) {
-                        mapped->reflectance=material.rho;mapped->contribution=value;
-                        snprintf(mapped->component,sizeof(mapped->component),"%s",
-                                 after_diffuse?"caustic_bounce":"caustic");
+                    double value=beta*material.rho*response;
+                    if (tau>0) {
+                        query.receiver_front=slab || !front;
+                        if (slab) {
+                            query.position=peer.position;
+                            query.receiver_triangle=peer.triangleIndex;
+                        }
+                        value+=beta*tau*RuntimeSpectralSurfaceMap_AreaResponse(context->caustic_map,
+                            context->photon_profile,scene,&query,nm,measure,&candidates);
+                    }
+                    if (after_diffuse) signal.caustic_bounce+=value;
+                    else signal.caustic+=value;
+                    if (value>0) {
+                        RuntimeSpectralPathEvent *mapped=spectral_path_event(trace,"photon_gather",id,
+                            "specular_light_deposition",hit.position,ray.direction,nm,beta,beta,depth,volume_events);
+                        if (mapped) {
+                            mapped->reflectance=material.rho;mapped->contribution=value;
+                            snprintf(mapped->component,sizeof(mapped->component),"%s",
+                                     after_diffuse?"caustic_bounce":"caustic");
+                        }
                     }
                 }
             }

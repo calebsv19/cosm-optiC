@@ -11,11 +11,14 @@
 #include "render/runtime_scene_accel_3d_internal.h"
 #include "render/runtime_surface_graph.h"
 #include "render/runtime_opaque_response_3d.h"
+#include "runtime_spectral_optical_capture.h"
 #include <float.h>
 #include <math.h>
 #include <json-c/json.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "runtime_spectral_solar.h"
 
 /* Only the coordinator allocates and frees this object. Band workers copy
  * state by value and borrow the immutable trailing table through bindings. */
@@ -84,6 +87,10 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
              !(row->ground_glass && row->thickness_m==0 && prim->kind==RUNTIME_PRIMITIVE_3D_KIND_PLANE)))) {
             snprintf(diag,size,"surface_path_v1: %s requires a mesh or ground-glass plane in vacuum with one area source",prim->source.objectId);
             return false;
+        }
+        if (p->subject_half_slope>0 && row && (row->mirror || row->ggx) && row->two_sided &&
+            prim->kind==RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH) {
+            used[j]=true;binding->material=j;continue;
         }
         if (hybrid && p->caustic_passes && !spectral_receiver(row) && prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_PLANE &&
             (prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH || p->medium ||
@@ -314,6 +321,18 @@ static double observer_importance(double nm) {
 RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpectralPencil *profile,
     const RuntimeScene3D *scene,int width,int height,char *diag,size_t size) {
     const RuntimeSpectralSurfacePathConfig *p=&profile->surface_path;
+    /* Deposited XYZ bypasses the camera-band weights. Do not combine
+     * that physical screen path with a second modeled taking lens. */
+    if (p->lens_model && p->deposited_xyz) {
+        snprintf(diag,size,"Modeled camera lenses require camera-band transport");
+        return NULL;
+    }
+    if (p->lens_model && !(p->lens_model>=1 && p->lens_model<=2 &&
+        p->lens_focus_distance_m>=.30 && p->lens_focus_distance_m<=1e6 &&
+        p->lens_aperture_diameter_m>=.004 && p->lens_aperture_diameter_m<=.028)) {
+        snprintf(diag,size,"Modeled lens requires focus >= 0.30 m and a 4 to 28 mm aperture");
+        return NULL;
+    }
     if(width<1 || height<1 || width>4096 || height>4096 || p->samples<1 || p->samples>8192 ||
        p->max_depth<1 || p->max_depth>12 || !spectral_glass_budget_valid(profile) ||
        (int64_t)width*height*p->samples*(p->max_depth+spectral_glass_reserve(profile))*
@@ -346,7 +365,7 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
     state->binding_count=scene->primitiveCount;
     state->bindings=storage->bindings;
     if(!supported(profile,scene,storage,diag,size)) {free(storage);return NULL;}
-    if (profile->glass_count>1 || profile->glasses[0].tinted) {
+    if (RuntimeSpectralPencil_HasElementOptics(profile)) {
         GlassBound glass[SPECTRAL_PATH_MATERIALS];
         int n=0;
         for (int i=0;i<scene->primitiveCount;++i)
@@ -355,6 +374,16 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
             free(storage);return NULL;
         }
         for (int i=0;p->caustic_passes && i<n;++i) {
+            if (p->subject_half_slope>0) {
+                Vec3 n=vec3_cross(p->pupil_u,p->pupil_v);
+                Vec3 mid=vec3_scale(vec3_add(glass[i].lo,glass[i].hi),.5);
+                Vec3 r=vec3_scale(vec3_sub(glass[i].hi,glass[i].lo),.5);
+                if (fabs(vec3_dot(vec3_sub(mid,p->pupil_center),n))<=
+                    fabs(n.x)*r.x+fabs(n.y)*r.y+fabs(n.z)*r.z) {
+                    snprintf(diag,size,"pupil plane intersects glass bounds %s",glass[i].id);
+                    free(storage);return NULL;
+                }
+            }
             if (!emitter_clear(p,glass[i])) {
                 snprintf(diag,size,"move area source clear of glass %s bounds",glass[i].id);
                 free(storage);return NULL;
@@ -479,7 +508,7 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
     double total=RuntimeSpectral_TotalWatts(proposal);
     /* A paired stream has identical pixel and lens draws. Cache unshaded
      * geometry only. Limit scratch per concurrent band and fall back on OOM. */
-    int pairs=p->paired_sampling ? p->samples/2 : 0;
+    int pairs=p->paired_sampling && !p->lens_model ? p->samples/2 : 0;
     if (pairs>128) pairs=128;
     SpectralPrimary *primary=pairs ? malloc(sizeof(*primary)*pairs) : NULL;
     for(int y=y0;y<y1 && ok;++y)for(int x=x0;x<x1 && ok;++x) {
@@ -508,22 +537,29 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
             }
             double px=x+spectral_path_random(&rng)-.5,py=y+spectral_path_random(&rng)-.5;
             Ray3D ray=RuntimeCameraProjector3D_MakePrimaryRay(&frame->projector,px,py);
+            double lens_weight=1;
             if (p->lens_aperture_diameter_m > 0.0) {
                 PathRandom aperture_rng = rng;
                 spectral_path_random_fork(&aperture_rng, UINT64_C(0xe93ac59f6957ac91));
                 double radius_sample = spectral_path_random(&aperture_rng);
                 double angle_sample = spectral_path_random(&aperture_rng);
-                ray = RuntimeCameraProjector3D_ApplyThinLens(&frame->projector, ray,
+                if (p->lens_model)
+                    lens_weight=solar_camera_ray(&frame->projector,p,draw.nm,radius_sample,angle_sample,&ray);
+                else ray = RuntimeCameraProjector3D_ApplyThinLens(&frame->projector, ray,
                     p->lens_focus_distance_m, p->lens_aperture_diameter_m,
                     radius_sample, angle_sample);
             }
             bool traced=p->trace_enabled && x==p->trace_x && y==p->trace_y && sample==p->trace_sample;
             bool audit=p->sample_audit_enabled && x==p->sample_audit_x && y==p->sample_audit_y;
             unsigned long long hits_before=out->surface_path.source_hit,volume_before=out->surface_path.volume_events;
-            PathSignal signal=spectral_path_trace(state,ray,draw.nm,draw.measure,&rng,&out->surface_path,traced?&out->surface_path:NULL);
+            PathSignal signal={0};
+            if(lens_weight>0) signal=spectral_path_trace(state,ray,draw.nm,draw.measure,&rng,&out->surface_path,traced?&out->surface_path:NULL);
+            if(state->optical_sites)
+                ((OpticalSite*)state->optical_sites)[pixel]=(OpticalSite){signal.face,signal.peer,
+                    signal.screen_xyz,signal.rho,signal.tau,signal.prim,signal.face_tri,signal.peer_tri};
             if(signal.failed) {snprintf(diag,size,"surface_path_v1: %s on %s at pixel(%d,%d), sample %d",signal.failure_reason?signal.failure_reason:"path evaluation failed",signal.failure_object?signal.failure_object:"scene",x,y,sample);ok=false;break;}
             double spectrum = p->native_sources || state->area_spectrum ? 1 : RuntimeSpectral_Value(state->spectrum, draw.nm, draw.measure);
-            double weight = spectrum / draw.probability;
+            double weight = (spectrum / draw.probability)*lens_weight;
             if(traced && out->surface_path.trace_count) {
                 RuntimeSpectralPathEvent *first=&out->surface_path.trace[0];
                 first->wavelength_pdf=draw.probability;first->wavelength_weight=weight;first->wavelength_is_line=draw.measure==SPECTRAL_LINE;
@@ -547,6 +583,10 @@ bool RuntimeSpectralSurfacePath_Region(RuntimeSpectralSurfacePath *state,
             value.caustic=vec3_add(value.caustic,vec3_scale(color,signal.caustic/spp));
             value.caustic_bounce=vec3_add(value.caustic_bounce,vec3_scale(color,signal.caustic_bounce/spp));
             double sy=color.y*(signal.direct+signal.indirect+signal.volume+signal.caustic+signal.caustic_bounce);
+            if (p->deposited_xyz) {
+                value.caustic=vec3_add(value.caustic,vec3_scale(signal.screen_xyz,1.0/spp));
+                sy+=signal.screen_xyz.y;
+            }
             sum_y2+=sy*sy;
             for(int k=0;k<4;++k) {
                 value.volume_order[k]=vec3_add(value.volume_order[k],vec3_scale(color,signal.volume_order[k]/spp));
@@ -616,6 +656,14 @@ bool RuntimeSpectralSurfacePath_Render(RuntimeSpectralSurfacePath *state,
         state->component_writer=spectral_components_begin(state->component_path,frame->width,frame->height);
         if(!state->component_writer) {snprintf(diag,size,"surface_path_v1: cannot open linear component output");return false;}
     }
+    if(getenv("OPTIC_V3_FILM")) {
+        const RuntimeSpectralSurfacePathConfig *cfg=&state->profile->surface_path;
+        if(frame->width!=OC_SIDE || frame->height!=OC_SIDE || !cfg->deposited_xyz ||
+            !cfg->diffuse_launch || cfg->samples!=1 || cfg->lens_aperture_diameter_m!=0 ||
+            !(state->optical_sites=calloc(OC_PIXELS,sizeof(OpticalSite)))) {
+            snprintf(diag,size,"V3 fixed ground-glass capture requires 1024 square deposited XYZ");goto abort;
+        }
+    }
     out->surface_path.film_threads=state->band_workers>1 ? state->band_workers : 1;
     int bands=(frame->height+7)/8;
     if (state->band_workers > 1) {
@@ -633,6 +681,10 @@ bool RuntimeSpectralSurfacePath_Render(RuntimeSpectralSurfacePath *state,
         if(callback && !callback(&progress,user)) {snprintf(diag,size,"surface_path_v1: progress consumer refused update");goto abort;}
     }
     if(RuntimeNative3DTileSchedulerCancelToken_IsRequested(cancel)) {snprintf(diag,size,"surface_path_v1: canceled before final commitment");goto abort;}
+    if(state->optical_sites) {
+        if(!optical_run(state,cancel)) {snprintf(diag,size,"V3 optical capture failed");goto abort;}
+        free(state->optical_sites);state->optical_sites=NULL;
+    }
     if(state->component_writer) {
         bool written=spectral_components_finish(state->component_writer,state->component_path,state->component_overwrite,&out->surface_path);
         state->component_writer=NULL;
@@ -640,6 +692,7 @@ bool RuntimeSpectralSurfacePath_Render(RuntimeSpectralSurfacePath *state,
     }
     snprintf(diag,size,"ok");return true;
 abort:
+    free(state->optical_sites);state->optical_sites=NULL;
     spectral_components_abort(state->component_writer);state->component_writer=NULL;return false;
 }
 

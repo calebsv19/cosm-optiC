@@ -146,3 +146,50 @@ static void lens_workflow(SceneEditor *editor, bool reopen) {
     assert(fclose(jobs) == 0);
     fprintf(stderr, "Lens sub-panel normal/compact, static/physical override, scene history and save PASS\n");
 }
+
+/* Exercise the actual SDL buttons, save, relaunch and render from the saved scene. */
+static void solar_workflow(SceneEditor *editor, bool reopen) {
+    RuntimeSpectralCameraLens lens;
+    assert(SceneEditorSpectralLensRead(&lens));
+    assert(lens.model == (reopen ? SPECTRAL_SOLAR_III : SPECTRAL_STANDARD));
+    SceneEditorWorkspaceProfileSelect(editor, SCENE_WORKSPACE_RENDER);
+    lens_draw_settle(editor);
+    render_mcp_control(editor,"toggle");
+    render_mcp_control(editor,"mode");
+    render_mcp_control(editor,"mode");
+    lens_edit(editor,"width","160");
+    lens_edit(editor,"height","112");
+    lens_edit(editor,"frame","24");
+    lens_edit(editor,"temporal_frames","24");
+    FILE *jobs=fopen(reopen ? "reopen.txt" : "solar.txt","w");
+    assert(jobs);
+    if(reopen) {
+        lens_capture_new_job(editor,jobs,"reopened",false,4,.028);
+    } else {
+        render_mcp_control(editor,"lens");
+        render_mcp_control(editor,"lens_original");
+        lens_edit(editor,"lens_focus","4");
+        lens_edit(editor,"lens_aperture","28");
+        render_mcp_control(editor,"lens_apply");
+        assert(SceneEditorSpectralLensRead(&lens) && lens.model==SPECTRAL_ORIGINAL);
+        lens_draw_settle(editor);
+        capture(editor,"original.ppm");
+        assert(SceneEditorChromeActionsSaveAuthoring());
+        lens_capture_new_job(editor,jobs,"original",false,4,.028);
+        render_mcp_control(editor,"lens");
+        render_mcp_control(editor,"lens_solar_iii");
+        lens_draw_settle(editor);
+        capture(editor,"solar-iii.ppm");
+        render_mcp_control(editor,"lens_apply");
+        assert(SceneEditorSpectralLensRead(&lens) && lens.model==SPECTRAL_SOLAR_III);
+        char message[256];
+        assert(SceneEditorDocumentUndo(message,sizeof(message)));
+        assert(SceneEditorSpectralLensRead(&lens) && lens.model==SPECTRAL_ORIGINAL);
+        assert(SceneEditorDocumentRedo(message,sizeof(message)));
+        assert(SceneEditorSpectralLensRead(&lens) && lens.model==SPECTRAL_SOLAR_III);
+        assert(SceneEditorChromeActionsSaveAuthoring());
+        lens_capture_new_job(editor,jobs,"solar-iii",false,4,.028);
+    }
+    assert(!fclose(jobs));
+    fprintf(stderr,"Solar native workflow PASS\n");
+}

@@ -9,7 +9,7 @@
 typedef enum { EDITOR_SPECTRAL_SCENE, EDITOR_SPECTRAL_DIRECT=EDITOR_SPECTRAL_SCENE, EDITOR_SPECTRAL_SURFACE, EDITOR_SPECTRAL_SURFACE_VOLUME } SceneEditorDeposition;
 typedef enum { EDITOR_GATHER_SCENE, EDITOR_GATHER_ADAPTIVE, EDITOR_GATHER_FIXED } SceneEditorGather;
 typedef struct SceneEditorRenderOptions {int width,height,temporal_frames,frame,integrator;uint32_t sample_sequence;SceneEditorDeposition deposition;int spectral_photons;int spectral_exposure_stops;SceneEditorGather gather;int spectral_sampling;int spectral_max_passes;int spectral_camera_samples; SceneEditorShutter shutter;
-    bool override_lens, lens_preview;
+    bool override_lens, lens_preview, lens_live;
     RuntimeSpectralCameraLens lens;
     int spectral_workers;
     int spectral_wavelength; /* scene, source, observer, paired observer */

@@ -53,7 +53,7 @@ static bool trace_closed_dielectric(const RuntimeScene3D *scene, const RuntimeSp
                                                .bsdf.roughness = p->glass_roughness};
     const double exterior = p->map.source_count ? p->exterior_ior : 1;
     bool inside = false;
-    const bool elements = p->surface_path.enabled && (p->glass_count > 1 || p->glasses[0].tinted);
+    const bool elements = p->surface_path.enabled && (RuntimeSpectralPencil_HasElementOptics(p));
     const RuntimeSpectralGlass *interior = NULL, *first = NULL;
     *out = (RuntimeSpectralPathReadout){.weight = camera ? 1 : line->watts};
     out->vacuum_nm = line->vacuum_nm;
@@ -68,6 +68,9 @@ static bool trace_closed_dielectric(const RuntimeScene3D *scene, const RuntimeSp
         bool surface = RuntimeRay3D_TraceSceneFirstHit(scene, &ray, min_distance,
                                                        RUNTIME_RAY_3D_UNBOUNDED_SCENE_DISTANCE, &hit);
         double limit = surface ? hit.t : INFINITY;
+        if (!camera && step && !inside && surface && p->surface_path.subject_half_slope>0 &&
+            vec3_dot(vec3_sub(hit.position,p->surface_path.pupil_center),
+                     vec3_cross(p->surface_path.pupil_u,p->surface_path.pupil_v))>0) return true;
         if (p->surface_path.enabled && (step || p->surface_path.diffuse_launch)) {
             double emitter = return_to_area_distance(&p->surface_path, ray, limit);
             if (isfinite(emitter)) limit = emitter;
@@ -143,7 +146,7 @@ static bool trace_closed_dielectric(const RuntimeScene3D *scene, const RuntimeSp
             for (int i=0; i<p->glass_count; ++i)
                 if (!strcmp(hit.source.objectId,p->glasses[i].id)) { element=&p->glasses[i]; break; }
             if (!element || (inside && interior != element)) return false;
-            index = element->bk7 ? RuntimeSpectralBK7Index(line->vacuum_nm) : element->ior;
+            index = spectral_element_index(element,line->vacuum_nm);
         } else if (strcmp(hit.source.objectId,p->glass_id)) return false;
         double from = inside ? index : exterior, to = inside ? exterior : index;
         RuntimeDielectricTransport3D event;
@@ -151,6 +154,8 @@ static bool trace_closed_dielectric(const RuntimeScene3D *scene, const RuntimeSp
             &material, &hit, ray.direction, from, to, &event);
         if (!resolved || event.entering == inside)
             return false;
+        if (element && !event.totalInternalReflection)
+            event.fresnel *= 1-element->reflection_reduction;
         ++out->interfaces;
         if (p->glass_roughness > 0 && from != to) {
             RuntimePhysicalGlass3DSample sample;

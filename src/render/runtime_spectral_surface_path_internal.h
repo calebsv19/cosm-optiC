@@ -31,7 +31,10 @@ typedef struct {
     double depth[SPECTRAL_PATH_DEPTHS];
     double volume_order[4];
     double nonscattered_indirect[5];
-    Vec3 surface_view;
+    Vec3 surface_view, screen_xyz;
+    Vec3 face,peer;
+    double rho,tau;
+    int prim,face_tri,peer_tri;
     bool failed;
     const char *failure_object, *failure_reason;
 } PathSignal;
@@ -86,6 +89,7 @@ typedef struct {
 } SpectralPrimitiveBinding;
 
 struct RuntimeSpectralSurfacePath {
+    void *optical_sites;
     char component_path[4096];
     int band_workers;
     bool component_overwrite;

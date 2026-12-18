@@ -20,6 +20,7 @@
 #include "app/agent_render_request_internal.h"
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -89,10 +90,10 @@ bool SceneEditorRenderOptionsValid(const SceneEditorRenderOptions* o) {
         (o->integrator!=RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL || o->deposition ||
          o->shutter.mode!=EDITOR_SHUTTER_OFF || o->spectral_workers<0 || o->spectral_workers>64 ||
          o->spectral_wavelength<0 || o->spectral_wavelength>3)) return false;
-    return o && (!o->lens_preview ||
+    return o && (!o->lens_live || (o->lens_preview && o->override_lens && o->lens.model)) && (!o->lens_preview ||
         (o->integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL &&
          !o->deposition && o->shutter.mode==EDITOR_SHUTTER_OFF &&
-         o->width<=320 && o->height<=144 && o->spectral_camera_samples==24)) &&
+         o->width<=320 && o->height<=144 && (o->spectral_camera_samples==24 || (o->lens_live && o->spectral_camera_samples==6)))) &&
         (!o->override_lens ||
         (o->integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL &&
          !o->deposition && RuntimeSpectralCameraLens_Valid(o->lens))) &&
@@ -215,7 +216,22 @@ static bool write_json(const char* path,json_object* o) {
     if(!o)return false;const char *bytes=json_object_to_json_string_ext(o,JSON_C_TO_STRING_PRETTY);if(!bytes)return false;
     RayTracingDurableOutput out;bool ok=ray_tracing_durable_output_begin(&out,path);if(ok) {ok=fputs(bytes,out.stream)>=0;if(ok) ok=ray_tracing_durable_output_commit(&out);else ray_tracing_durable_output_abort(&out);}return ok;
 }
+/* A live frame is scratch. Keep the verified BMP available for one readback,
+   without journaling the document on every slider movement. */
+static int live_dir = -1;
+static void retire_live(void) {
+    if (live_dir < 0) return;
+    struct stat held, current;
+    if (fstat(live_dir,&held)==0 && lstat(render.root,&current)==0 &&
+        held.st_dev==current.st_dev && held.st_ino==current.st_ino) {
+        unlinkat(live_dir,"frame.bmp",0);
+        rmdir(render.root);
+    }
+    close(live_dir);
+    live_dir=-1;
+}
 static bool persist(void) {
+    if (render.settings.lens_live) return true;
     if(render.transport.valid) {
         json_object *detail=RuntimeSpectralTransportSnapshot_JSON(&render.transport,true);
         bool written=write_json(render.transport_path,detail) && ray_tracing_sha256_file(render.transport_path,render.transport_hash);
@@ -339,6 +355,7 @@ static bool start_frame(const char* id,const SceneEditorRenderOptions* o,unsigne
             profile.surface_path.lens_focus_locked = true;
             profile.surface_path.lens_focus_distance_m = effective_lens.focus_distance_m;
             profile.surface_path.lens_aperture_diameter_m = effective_lens.aperture_diameter_m;
+            profile.surface_path.lens_model = effective_lens.model;
         }
     }
     if (o->lens_preview) profile.surface_path.linear_components = false;
@@ -359,7 +376,12 @@ static bool start_frame(const char* id,const SceneEditorRenderOptions* o,unsigne
     char root[4096],parent[4096];if(!path_for(id,root,sizeof(root))) return false;strcpy(parent,root);*strrchr(parent,'/')=0;
     if(!directory(parent,true)) return refuse(message,size,"Cannot create contained render root (symlinks are refused).");
     if(mkdir(root,0700)!=0) return refuse(message,size,"Render ID already exists or output is unavailable; inspect that ID rather than resubmitting.");
+    int scratch = -1;
+    if (o->lens_live && (scratch=open(root,O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC))<0)
+        return refuse(message,size,"Preview scratch unavailable.");
     release();
+    retire_live();
+    live_dir=scratch;
     free(render.focus_depths);
     if (render.recording) json_object_put(render.recording);
     memset(&render,0,sizeof(render));
@@ -394,7 +416,7 @@ static bool start_frame(const char* id,const SceneEditorRenderOptions* o,unsigne
         return accepted;
     }
     char source[4096];snprintf(source,sizeof(source),"%s/source_snapshot.json",root);json_object* scene=document_authoring_root();const char* bytes=json_object_to_json_string_ext(scene,JSON_C_TO_STRING_PRETTY);
-    if(!ray_tracing_sha256_bytes(bytes,strlen(bytes),render.source_hash) || !write_json(source,scene)) {strcpy(render.state,"failed");strcpy(render.diagnostic,"Source snapshot publication failed.");persist();return refuse(message,size,render.diagnostic);}
+    if(!o->lens_live && (!ray_tracing_sha256_bytes(bytes,strlen(bytes),render.source_hash) || !write_json(source,scene))) {strcpy(render.state,"failed");strcpy(render.diagnostic,"Source snapshot publication failed.");persist();return refuse(message,size,render.diagnostic);}
     SceneEditorTimelinePause();render.saved_config=animSettings;render.config_owned=true;
     if(o->integrator==RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL) animSettings.causticMode3D=0;
     animSettings.interactiveMode=false;animSettings.deepRenderMode=true;animSettings.useTiledRenderer=true;animSettings.tilePreviewEnabled=false;animSettings.renderScale3D=1;animSettings.integratorMode3D=o->integrator;animSettings.temporalFrames3D=o->temporal_frames;
@@ -502,7 +524,7 @@ void SceneEditorRenderPoll(void) {
     if(render.cancel_requested || poll.jobResult.canceled || poll.jobResult.cancelRequested) {strcpy(render.state,"canceled");strcpy(render.diagnostic,"Canceled; no final image published.");}
     else {
         RayTracingDeepRenderPresentationView view=RayTracingDeepRenderListener_GetView(&render.listener);RayTracingDeepRenderCompletionResult result;
-        if (render.settings.lens_preview && poll.jobResult.succeeded && poll.jobResult.published)
+        if (render.settings.lens_preview && !render.settings.lens_live && poll.jobResult.succeeded && poll.jobResult.published)
             capture_focus_depths(&render.session.frameRequest.preparedFrame);
         bool ok=RayTracingDeepRenderCompletion_Process(&render.session,render.job,&poll,&view,NULL,&result);
         render.verified=ok && result.outputVerified && result.sessionCompleted && ray_tracing_sha256_file(render.image,render.image_hash);
@@ -534,6 +556,7 @@ void SceneEditorRenderShutdown(void) {
         (void)RuntimeSpectralTransport_Capture(&render.session.frameRequest.preparedFrame,true,&render.transport);
         render.cancel_requested=true;strcpy(render.state,"canceled");strcpy(render.diagnostic,"Editor session closed; render canceled.");capture_terminal();release();persist();}
     else release();
+    retire_live();
     if (render.recording) json_object_put(render.recording);render.recording=NULL;
     free(render.focus_depths);
     render.focus_depths = NULL;

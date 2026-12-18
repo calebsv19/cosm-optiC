@@ -1,3 +1,4 @@
+#include "render/runtime_spectral_camera_lens.h"
 #include "runtime_spectral_surface_path_internal.h"
 #include "runtime_spectral_surface_path_budget.h"
 #include "render/runtime_spectral_transport.h"
@@ -122,7 +123,7 @@ bool RuntimeSpectralSurfacePath_AddCameraLensJSON(json_object *object,
     if (p->lens_aperture_diameter_m <= 0.0) return true;
     json_object *lens = json_object_new_object();
     if (!lens) return false;
-    S(lens, "mode", "thin_lens");
+    S(lens, "mode", SpectralLensMode(p->lens_model));
     N(lens, "focus_distance_m", p->lens_focus_distance_m);
     N(lens, "aperture_diameter_m", p->lens_aperture_diameter_m);
     return spectral_json_add(object, "camera_lens", lens);
@@ -349,16 +350,21 @@ json_object *RuntimeSpectralSurfacePath_GlassReadoutJSON(const RuntimeSpectralPe
                                                          const RuntimeSpectralReadout *r) {
     json_object *o=json_object_new_object();if(!o)return NULL;
     const RuntimeSpectralSurfacePathConfig *c=&p->surface_path;
-    S(o,"glass_id",p->glass_id);S(o,"glass_model",p->use_n_bk7?"schott_n_bk7":"constant");
+    S(o,"glass_id",p->glass_id);S(o,"glass_model",p->glasses[0].sampled_ior?"sampled":p->use_n_bk7?"schott_n_bk7":"constant");
     I(o,"passes",c->caustic_passes);I(o,"photons_per_pass",c->caustic_photons_per_pass);
     I(o,"seed",c->caustic_seed);I(o,"continuum_bins",c->caustic_bands);
-    if (p->glass_count>1 || p->glasses[0].tinted) {
+    if (RuntimeSpectralPencil_HasElementOptics(p)) {
         json_object *rows=json_object_new_array();
         for (int i=0;i<p->glass_count;++i) {
             const RuntimeSpectralGlass *g=&p->glasses[i];
             json_object *row=json_object_new_object();
-            S(row,"object_id",g->id);S(row,"glass",g->bk7?"schott_n_bk7":"constant");
-            if (!g->bk7) { N(row,"ior",g->ior); }
+            S(row,"object_id",g->id);S(row,"glass",g->sampled_ior?"sampled":g->bk7?"schott_n_bk7":"constant");
+            if (g->sampled_ior) {
+                json_object *a=json_object_new_array();
+                for (int j=0;j<3;j++) json_object_array_add(a,json_object_new_double(g->ior_samples[j]));
+                ADD(row,"ior_450_546_650",a);
+            } else if (!g->bk7) { N(row,"ior",g->ior); }
+            if (g->reflection_reduction!=0) { N(row,"reflection_reduction",g->reflection_reduction); }
             if (g->tinted) {
                 json_object *a=json_object_new_array();
                 for (int j=0;j<3;++j) json_object_array_add(a,json_object_new_double(g->extinction[j]));
@@ -368,16 +374,18 @@ json_object *RuntimeSpectralSurfacePath_GlassReadoutJSON(const RuntimeSpectralPe
         }
         ADD(o,"objects",rows);
     } else { N(o,"bulk_absorption_per_m",c->caustic_absorption); }
-    S(o,"photon_launch",c->diffuse_launch?"diffuse_glass_guided":c->caustic_guided?"glass_guided":"cosine");
+    if (c->deposited_xyz) { S(o,"screen_color","deposited_xyz"); }
+    S(o,"photon_launch",c->subject_half_slope>0?"pupil_subject":c->diffuse_launch?"diffuse_glass_guided":c->caustic_guided?"glass_guided":"cosine");
     if(c->area_continuation) S(o,"continuation","area_mis");
     S(o,"camera_fresnel",c->glass_split_camera_exit?"split_camera_exit":c->glass_split_bounded?"split_bounded":c->glass_split_first?"split_first":"roulette");
-    S(o,"launch_power_measure",c->diffuse_launch?"importance_weighted_reflected_flux":c->caustic_guided?"importance_weighted_estimate":"emitted_flux");
+    S(o,"launch_power_measure",c->subject_half_slope>0?"incident_pupil_flux":c->diffuse_launch?"importance_weighted_reflected_flux":c->caustic_guided?"importance_weighted_estimate":"emitted_flux");
     S(o,"pass_policy",c->caustic_passes?"one cumulative photon map with deterministic launch prefix":"camera continuation only");
     bool receivers=false;
     for (int i=0;i<c->material_count;++i)
         receivers |= c->materials[i].mesh_receiver || c->materials[i].ground_glass;
     S(o,"ownership",!c->caustic_passes?"camera paths; no photon map":c->medium ?
       "area to delta chain to first matte plane or first fog scatter; camera continues from both" :
+      c->subject_half_slope>0 ? "subject radiance at pupil through optics to receiver" :
       c->diffuse_launch ? "area to diffuse mesh to delta chain to first diffuse receiver" :
       receivers ? "area to delta chain to first diffuse receiver; camera gathers by incident side" :
       "area to delta chain to first matte plane; camera continues from the gather");
@@ -390,10 +398,34 @@ json_object *RuntimeSpectralSurfacePath_GlassReadoutJSON(const RuntimeSpectralPe
             N(o,"volume_cell_m",c->caustic_cell_m);
             I(o,"camera_volume_source_hits_owned_by_map",r->surface_path.replaced_volume_source_hits);
         }
+        if (c->pupil_guide) {
+            if(c->subject_half_slope>0){
+                S(o,"optical_sampling","studio");
+                S(o,"launch_bounds","pupil_square_slopes");
+                N(o,"subject_half_slope",c->subject_half_slope);
+                S(o,"glossy_sampling",c->subject_mis?"panel_mis":"bsdf");
+                S(o,"matte_bounce",c->subject_bounce?"one":"off");
+                I(o,"subject_rough",m->subject_rough);
+                I(o,"subject_panels",c->panel_count);
+                I(o,"subject_mirror",m->subject_mirror);
+                I(o,"subject_transmitted",m->subject_transmitted);
+                I(o,"subject_fresnel",m->subject_fresnel);
+                I(o,"subject_limited",m->subject_limited);
+                I(o,"wavelength_cdf_bins",128);
+            }else if(c->studio_sampling){
+                S(o,"optical_sampling","studio");
+                S(o,"launch_bounds","rectangle_guard_cosine");
+                N(o,"pupil_mix",.925);N(o,"guard_mix",.055);N(o,"guard_scale",1.8);
+                I(o,"wavelength_cdf_bins",128);
+            }else{
+                S(o,"launch_bounds","pupil_rectangle");
+                N(o,"pupil_mix",.90);
+            }
+        }
         if (p->glass_count>1 && c->caustic_passes) {
             I(o,"photon_interfaces",m->photon_interfaces);
             I(o,"multi_glass_deposits",m->multi_glass_deposits);
-            S(o,"launch_bounds",c->caustic_guided?"union_aabb_sphere":"none");
+            if (!c->pupil_guide) { S(o,"launch_bounds",c->caustic_guided?"union_aabb_sphere":"none"); }
         }
         if (m->mesh_deposits) {
             json_object *mesh=json_object_new_object();

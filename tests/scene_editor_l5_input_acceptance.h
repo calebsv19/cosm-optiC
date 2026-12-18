@@ -133,7 +133,7 @@ static void l5_render_small_final(SceneEditor *editor) {
 static void l5_set_saved_focus(double distance) {
     char diagnostic[256];
     const unsigned long long revision = SceneEditorDocumentRevision();
-    assert(SceneEditorSpectralLensSet((RuntimeSpectralCameraLens){distance, .1},
+    assert(SceneEditorSpectralLensSet((RuntimeSpectralCameraLens){distance, .1, SPECTRAL_STANDARD},
                                       revision, diagnostic, sizeof(diagnostic)));
     assert(SceneEditorDocumentRevision() > revision);
 }

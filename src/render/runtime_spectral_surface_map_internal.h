@@ -12,6 +12,10 @@ typedef struct {
     float scale;
 } Deposit;
 
+typedef struct SpectralMeshPatch {
+    int root, first, next;
+    unsigned boundary;
+} SpectralMeshPatch;
 struct RuntimeSpectralSurfaceMap {
     struct SpectralMeshPatch *patches;
     Deposit *records;

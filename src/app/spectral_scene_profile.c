@@ -9,6 +9,10 @@
 static const double lens_min_m = 1e-6, lens_focus_max_m = 1e6, lens_diameter_max_m = 100;
 
 bool RuntimeSpectralCameraLens_Valid(RuntimeSpectralCameraLens lens) {
+    if (lens.model)
+        return (lens.model==SPECTRAL_ORIGINAL || lens.model==SPECTRAL_SOLAR_III) &&
+            lens.focus_distance_m>=.30 && lens.focus_distance_m<=lens_focus_max_m &&
+            lens.aperture_diameter_m>=.004 && lens.aperture_diameter_m<=.028;
     return (lens.focus_distance_m == 0 && lens.aperture_diameter_m == 0) ||
            (lens.focus_distance_m >= lens_min_m && lens.focus_distance_m <= lens_focus_max_m &&
             lens.aperture_diameter_m >= lens_min_m && lens.aperture_diameter_m <= lens_diameter_max_m);
@@ -21,9 +25,11 @@ bool RuntimeSpectralCameraLens_Parse(json_object *object, RuntimeSpectralCameraL
         !RayTracingJsonGetString(object, "mode", &mode) ||
         strlen(mode) != (size_t)json_object_get_string_len(json_object_object_get(object, "mode")))
         return false;
+    if (!strcmp(mode,"solar_pair")) lens.model=SPECTRAL_ORIGINAL;
+    if (!strcmp(mode,"solar_iii")) lens.model=SPECTRAL_SOLAR_III;
     if (!strcmp(mode, "off")) {
         if (!ONLY(object, "mode")) return false;
-    } else if (strcmp(mode, "thin_lens") ||
+    } else if ((!lens.model && strcmp(mode, "thin_lens")) ||
                !ONLY(object, "mode", "focus_distance_m", "aperture_diameter_m") ||
                !number(json_object_object_get(object, "focus_distance_m"), lens_min_m,
                        lens_focus_max_m, &lens.focus_distance_m) ||
@@ -31,6 +37,7 @@ bool RuntimeSpectralCameraLens_Parse(json_object *object, RuntimeSpectralCameraL
                        lens_diameter_max_m, &lens.aperture_diameter_m)) {
         return false;
     }
+    if (!RuntimeSpectralCameraLens_Valid(lens)) return false;
     *out = lens;
     return true;
 }
@@ -40,7 +47,7 @@ json_object *RuntimeSpectralCameraLens_JSON(RuntimeSpectralCameraLens lens) {
     const bool active = lens.aperture_diameter_m > 0;
     json_object *object = json_object_new_object();
     if (!object) return NULL;
-    json_object *mode = json_object_new_string(active ? "thin_lens" : "off");
+    json_object *mode = json_object_new_string(active ? SpectralLensMode(lens.model) : "off");
     json_object *focus = active ? json_object_new_double(lens.focus_distance_m) : NULL;
     json_object *diameter = active ? json_object_new_double(lens.aperture_diameter_m) : NULL;
     if (!mode || (active && (!focus || !diameter))) goto fail;

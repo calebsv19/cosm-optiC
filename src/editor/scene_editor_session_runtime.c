@@ -4,6 +4,7 @@
 #include "scene_editor_animation_preview.h"
 #include "editor/scene_editor_scene_commands.h"
 #include "editor/scene_editor_render_control.h"
+#include "scene_editor_focus_preview.h"
 #include "editor/scene_editor_atmosphere_panel.h"
 #include "editor/scene_editor_agent_control.h"
 #include "editor/scene_editor_motion_paths.h"
@@ -301,7 +302,7 @@ void SceneEditorSessionRuntimeLoop(SceneEditor* editor) {
             if (!frame_dirty) {
                 SceneLoopWaitPolicyInput wait_input = {
                     .high_intensity_mode = false,
-                    .interaction_active = SceneEditorSessionInteractionActive(editor),
+                    .interaction_active = SceneEditorLiveLensBusy() || SceneEditorSessionInteractionActive(editor),
                     .background_busy = false,
                     .resize_pending = false,
                 };
@@ -356,7 +357,7 @@ void SceneEditorSessionRuntimeLoop(SceneEditor* editor) {
             }
 
             heartbeat_due = (last_render_ms == 0u) ||
-                            ((Uint32)(SDL_GetTicks() - last_render_ms) >= 250u);
+                            ((Uint32)(SDL_GetTicks() - last_render_ms) >= (SceneEditorLiveLensBusy() ? 20u : 250u));
             if (!frame_dirty && !heartbeat_due) {
                 if (perf_freq > 0u) {
                     double frame_elapsed_sec =

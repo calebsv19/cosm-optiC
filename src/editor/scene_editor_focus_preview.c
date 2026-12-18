@@ -40,11 +40,15 @@ static void clear_image(void) {
     preview.image = (SDL_Rect){0};
 }
 
+static void read_preview(SDL_Renderer *);
+#include "scene_editor_live_lens.h"
+bool SceneEditorLiveLensActive(void) {return live.open;}
 bool SceneEditorFocusPreviewIsOpen(void) { return preview.open; }
 
 void SceneEditorFocusPreviewClose(void) {
     clear_image();
     memset(&preview, 0, sizeof(preview));
+    memset(&live, 0, sizeof(live));
 }
 
 bool SceneEditorFocusPreviewOpen(const SceneEditorRenderOptions *draft, bool pick,
@@ -91,6 +95,7 @@ static bool upload_image(SDL_Renderer *renderer, const char *path) {
     preview.texture = SDL_CreateTextureFromSurface(renderer, image);
     const bool uploaded = preview.texture != NULL;
 #endif
+    if(uploaded) {preview.width=image->w;preview.height=image->h;}
     SDL_FreeSurface(image);
     return uploaded;
 }
@@ -124,6 +129,7 @@ static void read_preview(SDL_Renderer *renderer) {
 }
 
 void SceneEditorFocusPreviewDraw(SDL_Renderer *renderer, SDL_Rect panel) {
+    if(live.open){live_draw(renderer,panel);return;}
     const bool stale = retire_stale_preview();
     if (!stale) read_preview(renderer);
     const bool active = SceneEditorRenderActive();
@@ -164,6 +170,12 @@ void SceneEditorFocusPreviewDraw(SDL_Renderer *renderer, SDL_Rect panel) {
 
 bool SceneEditorFocusPreviewControl(const char *name, SDL_Rect *out) {
     if (!preview.open) return false;
+    if(live.open && !strncmp(name,"live_",5)) {
+        for(int i=0;i<LIVE_COUNT;i++)if(!strcmp(name+5,live_names[i])) {
+            *out=live.controls[i];return out->w>0;
+        }
+        return false;
+    }
     if (!strcmp(name, "focus_preview_back")) *out = preview.back;
     else if (!strcmp(name, "focus_preview_pick")) *out = preview.pick;
     else if (!strcmp(name, "focus_preview_refresh")) *out = preview.refresh;
@@ -176,6 +188,7 @@ bool SceneEditorFocusPreviewControl(const char *name, SDL_Rect *out) {
 bool SceneEditorFocusPreviewEvent(SDL_Event *event, SceneEditorRenderOptions *draft,
                                   RuntimeSpectralCameraLens starter) {
     if (!preview.open) return false;
+    if(live.open)return live_event(event,draft);
     (void)retire_stale_preview();
     const bool active = SceneEditorRenderActive();
     if (event->type == SDL_KEYDOWN && event->key.keysym.sym == SDLK_ESCAPE) {

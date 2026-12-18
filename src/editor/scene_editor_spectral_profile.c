@@ -108,7 +108,7 @@ bool SceneEditorSpectralLensSet(RuntimeSpectralCameraLens lens, unsigned long lo
         snprintf(diag, size, "Lens defaults require valid settings and an idle metric V3 surface scene.");
         return false;
     }
-    if (saved.focus_distance_m == lens.focus_distance_m &&
+    if (saved.model == lens.model && saved.focus_distance_m == lens.focus_distance_m &&
         saved.aperture_diameter_m == lens.aperture_diameter_m)
         return true;
 

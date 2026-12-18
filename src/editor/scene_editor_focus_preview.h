@@ -3,6 +3,10 @@
 
 #include "editor/scene_editor_render_control.h"
 
+bool SceneEditorLiveLensOpen(const SceneEditorRenderOptions *, RuntimeSpectralCameraLens);
+bool SceneEditorLiveLensSliderEvent(const SDL_Event *);
+bool SceneEditorLiveLensBusy(void);
+bool SceneEditorLiveLensActive(void);
 bool SceneEditorFocusPreviewOpen(const SceneEditorRenderOptions *draft, bool pick,
                                  char *diagnostic, size_t diagnostic_size);
 bool SceneEditorFocusPreviewIsOpen(void);

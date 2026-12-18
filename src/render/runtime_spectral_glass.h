@@ -2,6 +2,17 @@
 #include "render/runtime_spectral_pencil.h"
 #include <math.h>
 
+static inline double spectral_element_index(const RuntimeSpectralGlass *g,double nm) {
+    if (!g->sampled_ior) return g->bk7 ? RuntimeSpectralBK7Index(nm) : g->ior;
+    /* Interpolate in inverse squared wavelength. Hold the measured end values. */
+    if (nm<=450) return g->ior_samples[0];
+    if (nm>=650) return g->ior_samples[2];
+    int i=nm<546?0:1;
+    double a=i?546:450,b=i?650:546;
+    double f=(1/(nm*nm)-1/(a*a))/(1/(b*b)-1/(a*a));
+    return (1-f)*g->ior_samples[i]+f*g->ior_samples[i+1];
+}
+
 static inline double spectral_glass_extinction(const RuntimeSpectralGlass *g,double nm) {
     if (!g->tinted) return g->absorption;
     int i=nm<550 ? 0 : 1;

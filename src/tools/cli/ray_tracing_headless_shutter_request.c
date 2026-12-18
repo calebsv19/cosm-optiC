@@ -254,7 +254,7 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
     }
     if (q->profile.surface_path.disk_count)
         return refuse(diag,size,"studio disks require sharp V3 frames");
-    if (q->profile.glass_count>1 || q->profile.glasses[0].tinted)
+    if (RuntimeSpectralPencil_HasElementOptics(&q->profile) || q->profile.surface_path.pupil_guide)
         return refuse(diag,size,"multiple or spectrally absorbing glasses require sharp V3 frames");
     if (q->override_lens) {
         if (recorded_volume || !q->profile.surface_path.enabled)
@@ -262,6 +262,7 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
         q->profile.surface_path.lens_focus_locked = true;
         q->profile.surface_path.lens_focus_distance_m = q->lens.focus_distance_m;
         q->profile.surface_path.lens_aperture_diameter_m = q->lens.aperture_diameter_m;
+        q->profile.surface_path.lens_model = q->lens.model;
     }
     if (recorded_volume) {
         if (q->rigid || q->rigid_subtick)

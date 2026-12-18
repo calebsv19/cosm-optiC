@@ -21,7 +21,7 @@ static bool surface_glass_parse(json_object *m, RuntimeSpectralPencil *out) {
     if (out->glass_count >= SPECTRAL_PATH_MATERIALS) return false;
     RuntimeSpectralGlass *g = &out->glasses[out->glass_count];
     json_object *curve = NULL;
-    if (!ONLY(m, "object_id", "model", "glass", "ior", "absorption_per_m", "absorption_450_550_650_per_m") ||
+    if (!ONLY(m, "object_id", "model", "glass", "ior", "ior_450_546_650", "reflection_reduction", "absorption_per_m", "absorption_450_550_650_per_m") ||
         !object_id(m, "object_id", g->id) ||
         (json_object_object_get_ex(m, "glass", NULL) && !RayTracingJsonGetString(m, "glass", &model)))
         return false;
@@ -36,7 +36,16 @@ static bool surface_glass_parse(json_object *m, RuntimeSpectralPencil *out) {
     } else if (json_object_object_get_ex(m,"absorption_per_m",NULL) &&
                !number(json_object_object_get(m,"absorption_per_m"),0,10000,&g->absorption)) return false;
     g->bk7 = !strcmp(model, "schott_n_bk7");
-    if (g->bk7) {
+    if (json_object_object_get_ex(m,"reflection_reduction",NULL) &&
+        !number(json_object_object_get(m,"reflection_reduction"),0,1,&g->reflection_reduction)) return false;
+    if (json_object_object_get_ex(m,"ior_450_546_650",&curve)) {
+        if (strcmp(model,"sampled") || json_object_object_get_ex(m,"ior",NULL) ||
+            !json_object_is_type(curve,json_type_array) || json_object_array_length(curve)!=3) return false;
+        for (int i=0;i<3;i++)
+            if (!number(json_object_array_get_idx(curve,i),1.0001,3,&g->ior_samples[i])) return false;
+        g->sampled_ior=true;
+        g->ior=g->ior_samples[1];
+    } else if (g->bk7) {
         if (json_object_object_get_ex(m,"ior",NULL)) return false;
     } else if (strcmp(model,"constant") || !number(json_object_object_get(m,"ior"),1.0001,3,&g->ior))
         return false;
@@ -102,6 +111,7 @@ static bool surface_lens_parse(json_object *options, RuntimeSpectralSurfacePathC
     if (!RuntimeSpectralCameraLens_Parse(object, &lens)) return false;
     path->lens_focus_distance_m = lens.focus_distance_m;
     path->lens_aperture_diameter_m = lens.aperture_diameter_m;
+    path->lens_model = lens.model;
     return true;
 }
 
@@ -118,6 +128,35 @@ static bool surface_fresnel_choice(json_object *options,RuntimeSpectralSurfacePa
     }
     return surface_sampling_choice(options,"camera_fresnel","roulette","split_first",&p->glass_split_first);
 }
+static bool subject_panels(json_object *options, RuntimeSpectralSurfacePathConfig *p) {
+    json_object *list=NULL;
+    if (!json_object_object_get_ex(options,"subject_panels",&list)) return true;
+    if (!(p->subject_half_slope>0) || !json_object_is_type(list,json_type_array) ||
+        !json_object_array_length(list) || json_object_array_length(list)>2) return false;
+    p->panel_count=(int)json_object_array_length(list);
+    for (int i=0;i<p->panel_count;++i) {
+        RuntimeSubjectPanel *a=p->panels+i;
+        json_object *obj=json_object_array_get_idx(list,i);
+        if (!json_object_is_type(obj,json_type_object) ||
+            !ONLY(obj,"origin_m","axis_u","axis_v","width_m","height_m","radiance_450_550_650") ||
+            !vector(json_object_object_get(obj,"origin_m"),&a->origin) ||
+            !vector(json_object_object_get(obj,"axis_u"),&a->axis_u) ||
+            !vector(json_object_object_get(obj,"axis_v"),&a->axis_v) ||
+            !number(json_object_object_get(obj,"width_m"),.0001,100,&a->width) ||
+            !number(json_object_object_get(obj,"height_m"),.0001,100,&a->height) ||
+            !(vec3_length(a->axis_u)>1e-9 && vec3_length(a->axis_v)>1e-9)) return false;
+        a->axis_u=vec3_normalize(a->axis_u);
+        a->axis_v=vec3_normalize(a->axis_v);
+        if (!(fabs(vec3_dot(a->axis_u,a->axis_v))<=1e-8)) return false;
+        a->normal=vec3_cross(a->axis_u,a->axis_v);
+        json_object *g=json_object_object_get(obj,"radiance_450_550_650");
+        if (!json_object_is_type(g,json_type_array) || json_object_array_length(g)!=3) return false;
+        for (int j=0;j<3;j++)
+            if (!number(json_object_array_get_idx(g,j),0,10,a->gain+j)) return false;
+    }
+    return true;
+}
+
 static bool surface_caustics_parse(json_object *q, RuntimeSpectralPencil *out) {
     RuntimeSpectralSurfacePathConfig *p = &out->surface_path;
     json_object *options = NULL;
@@ -139,7 +178,23 @@ static bool surface_caustics_parse(json_object *q, RuntimeSpectralPencil *out) {
         json_object_get_string_len(launch)==(int)sizeof(diffuse)-1 &&
         !strcmp(json_object_get_string(launch),diffuse))
         p->diffuse_launch=p->caustic_guided=true;
-    if (!ONLY(options, "passes", "photons_per_pass", "seed", "bins", "radius_m", "photon_launch", "camera_fresnel", "continuation", "dielectric_interface_reserve") ||
+    json_object *guide=NULL;
+    if (json_object_object_get_ex(options,"pupil_guide_m",&guide)) {
+        if (!json_object_is_type(guide,json_type_object) || !ONLY(guide,"center","half_u","half_v") ||
+            !vector(json_object_object_get(guide,"center"),&p->pupil_center) ||
+            !vector(json_object_object_get(guide,"half_u"),&p->pupil_u) ||
+            !vector(json_object_object_get(guide,"half_v"),&p->pupil_v)) return false;
+        p->pupil_guide=true;
+    }
+    if (!surface_sampling_choice(options,"screen_color","camera_band","deposited_xyz",&p->deposited_xyz))
+        return false;
+    if (!surface_sampling_choice(options,"optical_sampling","standard","studio",&p->studio_sampling) ||
+        (json_object_object_get_ex(options,"subject_half_slope",NULL) &&
+         !number(json_object_object_get(options,"subject_half_slope"),.01,2,&p->subject_half_slope)) ||
+        !subject_panels(options,p) ||
+        !surface_sampling_choice(options,"glossy_sampling","bsdf","panel_mis",&p->subject_mis) ||
+        !surface_sampling_choice(options,"matte_bounce","off","one",&p->subject_bounce) ||
+        !ONLY(options, "glossy_sampling","matte_bounce","subject_panels", "subject_half_slope", "optical_sampling", "screen_color", "pupil_guide_m", "passes", "photons_per_pass", "seed", "bins", "radius_m", "photon_launch", "camera_fresnel", "continuation", "dielectric_interface_reserve") ||
         !surface_sampling_choice(options,"continuation","bsdf","area_mis",&p->area_continuation) ||
         (!p->diffuse_launch && !surface_sampling_choice(options,"photon_launch","cosine","glass_guided",&p->caustic_guided)) ||
         !surface_fresnel_choice(options,p) ||
@@ -334,8 +389,14 @@ static bool surface_path_parse(json_object *s, const char *dir, int width, int h
             ++p->material_count;
             continue;
         }
-        if (!ONLY(m, "object_id", "reflectance", "model", "roughness", "two_sided") ||
+        if (!ONLY(m, "object_id", "reflectance", "model", "roughness", "two_sided", "brush_strength", "brush_axis") ||
             !bounded_curve(json_object_object_get(m, "reflectance"), &mat->reflectance)) return false;
+        if (json_object_object_get_ex(m,"brush_strength",NULL) || json_object_object_get_ex(m,"brush_axis",NULL)) {
+            if (strcmp(model,"ggx") || !number(json_object_object_get(m,"brush_strength"),0,1,&mat->brush_strength) ||
+                !vector(json_object_object_get(m,"brush_axis"),&mat->brush_axis) ||
+                !(vec3_length(mat->brush_axis)>1e-9)) return false;
+            mat->brush_axis=vec3_normalize(mat->brush_axis);
+        }
         if (!strcmp(model, "ggx")) {
             mat->ggx = true;
             if (!number(json_object_object_get(m, "roughness"), .03, 1, &mat->roughness)) return false;

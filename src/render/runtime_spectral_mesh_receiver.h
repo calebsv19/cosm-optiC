@@ -6,10 +6,7 @@
 
 /* Scene triangle indices are stable for the lifetime of a map. Connect only
  * oppositely traversed, exactly shared edges of the same coplanar receiver. */
-typedef struct SpectralMeshPatch {
-    int root, first, next;
-    unsigned boundary;
-} SpectralMeshPatch;
+
 
 typedef struct {
     Vec3 a,b;

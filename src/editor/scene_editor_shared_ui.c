@@ -3,6 +3,7 @@
 #include "editor/scene_editor_shared_fields.h"
 #include "editor/object_editor_selection_tracker.h"
 #include "editor/scene_editor_shared_ui.h"
+#include "scene_editor_focus_preview.h"
 #include "editor/scene_editor_session_runtime.h"
 #include "editor/scene_editor_shared_text.h"
 #include "editor/scene_editor_workspace_layout.h"
@@ -41,7 +42,7 @@ static unsigned modal(void) {
     if(SceneEditorLifecycleClosePending())return 3;
     if(SceneEditorRenameActive())return 4;
     if(SceneEditorWorkspaceProfileMenuOpen())return 2;
-    if(SceneEditorRenderActive())return 6;
+    if(SceneEditorRenderActive() || SceneEditorLiveLensActive())return 6;
     return 0;
 }
 static void scope(void) {
@@ -106,6 +107,10 @@ bool SceneEditorSharedUiFilter(SceneEditor *editor,const SDL_Event *e) {
 }
 bool SceneEditorSharedUiRoute(SceneEditor *editor,SDL_Event *e) {
     if(ui.dispatching)return false;scope();
+    /* Slider drags use continuous coordinates rather than button activation.
+       Keep the same input owner across draft and refinement transitions. */
+    if (ui.modal==6 && !ui.controls.interaction.pointer_owned &&
+        SceneEditorLiveLensSliderEvent(e)) return false;
     bool key=e->type==SDL_KEYDOWN || e->type==SDL_KEYUP;
     if(key && (SDL_IsTextInputActive() || SceneEditorRenameActive() || SceneEditorSceneDialogActive() || SceneEditorSidebarTextActive()))return false;
     if(SceneEditorSessionInteractionActive(editor) && !SceneEditorTransformPanelInteractionActive() && !ui.controls.interaction.pointer_owned)return false;

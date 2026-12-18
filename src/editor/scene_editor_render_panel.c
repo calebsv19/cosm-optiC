@@ -22,7 +22,8 @@
 static bool open,result_verified,lens_open;
 static unsigned long long result_revision;
 enum { LENS_FOCUS_FIELD = 7, LENS_APERTURE_FIELD, PANEL_FIELD_COUNT };
-static RuntimeSpectralCameraLens last_thin_lens = {5, .030};
+static RuntimeSpectralCameraLens last_thin_lens = {5, .030, SPECTRAL_STANDARD};
+static SDL_Rect original_button, solar_button;
 static SDL_Rect lens_tab, lens_back, lens_mode, lens_default, lens_apply, lens_pick, lens_preview;
 static int field=-1;
 static SceneEditorRenderOptions draft_options={.width=320,.height=200,.temporal_frames=1};
@@ -47,7 +48,7 @@ void SceneEditorRenderPanelReset(void) {
     SceneEditorPreviewPanelClose();
     open = lens_open = false;
     SceneEditorFocusPreviewClose();
-    last_thin_lens = (RuntimeSpectralCameraLens){5, .030};
+    last_thin_lens = (RuntimeSpectralCameraLens){5, .030, SPECTRAL_STANDARD};
     result_verified = false;
     result_summary[0] = 0;
     feedback[0] = 0;
@@ -60,6 +61,8 @@ bool SceneEditorRenderPanelControl(const char* name,SDL_Rect* out) {
     else if (!strcmp(name,"panel")) *out=panel;
     else if (!strcmp(name,"lens")) *out=lens_tab;
     else if (!strcmp(name,"lens_back")) *out=lens_back;
+    else if (!strcmp(name,"lens_original")) *out=original_button;
+    else if (!strcmp(name,"lens_solar_iii")) *out=solar_button;
     else if (!strcmp(name,"lens_mode")) *out=lens_mode;
     else if (!strcmp(name,"lens_use_default")) *out=lens_default;
     else if (!strcmp(name,"lens_apply")) *out=lens_apply;
@@ -125,12 +128,22 @@ static bool lens_click(int x, int y) {
         SceneEditorRenderPanelReleaseFocus();
         RuntimeSpectralCameraLens lens;
         lens_open = lens_settings(&lens);
-        if (lens_open && lens.aperture_diameter_m > 0) last_thin_lens = lens;
+        if (lens_open && !lens.model && lens.aperture_diameter_m > 0) last_thin_lens = lens;
+    } else if (hit(original_button,x,y) || hit(solar_button,x,y)) {
+        RuntimeSpectralCameraLens lens;
+        if (!lens_settings(&lens)) return true;
+        if (!lens.model && lens.aperture_diameter_m>0) last_thin_lens=lens;
+        if (lens.focus_distance_m<.30) lens.focus_distance_m=5;
+        if (lens.aperture_diameter_m<.004 || lens.aperture_diameter_m>.028) lens.aperture_diameter_m=.028;
+        lens.model=hit(original_button,x,y)?SPECTRAL_ORIGINAL:SPECTRAL_SOLAR_III;
+        draft_options.lens=lens;
+        draft_options.override_lens=true;
+        SceneEditorRenderPanelReleaseFocus();
     } else if (hit(lens_mode, x, y)) {
         RuntimeSpectralCameraLens lens;
         if (!lens_settings(&lens)) return true;
         if (lens.aperture_diameter_m > 0) {
-            last_thin_lens = lens;
+            if (!lens.model) last_thin_lens = lens;
             draft_options.lens = (RuntimeSpectralCameraLens){0};
         } else draft_options.lens = last_thin_lens;
         draft_options.override_lens = true;
@@ -138,6 +151,12 @@ static bool lens_click(int x, int y) {
     } else if (hit(lens_pick, x, y) || hit(lens_preview, x, y)) {
         SceneEditorRenderPanelReleaseFocus();
         feedback[0] = 0;
+        RuntimeSpectralCameraLens effective;
+        if (hit(lens_preview,x,y) && lens_settings(&effective) && effective.model) {
+            if(!SceneEditorLiveLensOpen(&draft_options,effective))
+                snprintf(feedback,sizeof(feedback),"Check the modeled lens settings.");
+            return true;
+        }
         SceneEditorFocusPreviewOpen(&draft_options, hit(lens_pick, x, y), feedback, sizeof(feedback));
         return true;
     } else if (hit(lens_default, x, y)) {
@@ -180,6 +199,7 @@ static void read_final_result(void) {
 
 bool SceneEditorRenderPanelEvent(SDL_Event* e) {
     if(!e) return false;
+    if(SceneEditorLiveLensActive())return SceneEditorFocusPreviewEvent(e,&draft_options,last_thin_lens);
     if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_LEFT) {
         SDL_Rect button;
         if (SceneEditorPreviewPanelControl("preview_toggle", &button) && hit(button, e->button.x, e->button.y)) {
@@ -222,7 +242,7 @@ bool SceneEditorRenderPanelEvent(SDL_Event* e) {
                 feedback[0]=0;
                 SceneEditorRenderPanelReleaseFocus();
             } else if (field >= LENS_FOCUS_FIELD) {
-                snprintf(feedback, sizeof(feedback), "Enter a positive focus or aperture in range.");
+                snprintf(feedback, sizeof(feedback), copy.lens.model ? "Focus ≥ 0.30 m, iris 4–28 mm" : "Enter a positive focus or aperture in range.");
             } else snprintf(feedback,sizeof(feedback),"Invalid render setting. Enter seconds as N/D.");
             return true;
         }return true;
@@ -312,14 +332,18 @@ bool SceneEditorRenderPanelEvent(SDL_Event* e) {
 static void label(SDL_Renderer* r,const char* text,int x,int y) {scene_editor_shared_label_at(r,text,x,y,(SDL_Color){225,230,240,255},12);}
 static void draw_lens_settings(SDL_Renderer *renderer, RuntimeSpectralCameraLens lens, bool editable) {
     const bool thin = lens.aperture_diameter_m > 0;
-    lens_back = (SDL_Rect){panel.x+8, panel.y+8, 170, 28};
-    lens_mode = (SDL_Rect){panel.x+184, panel.y+8, 166, 28};
+    lens_back = (SDL_Rect){panel.x+8, panel.y+8, 170, 24};
+    lens_mode = (SDL_Rect){panel.x+184, panel.y+8, 166, 24};
     SceneEditorSharedUiPanelButton(renderer, 6, 420, lens_back, "< Render settings", false, editable);
     SceneEditorSharedUiPanelButton(renderer, 6, 421, lens_mode,
-                                   thin ? "Lens: Thin lens" : "Lens: Off", false, editable);
+                                   lens.model ? "Turn lens off" : thin ? "Lens: Thin lens" : "Lens: Off", false, editable);
+    original_button=(SDL_Rect){panel.x+8,panel.y+35,170,24};
+    solar_button=(SDL_Rect){panel.x+184,panel.y+35,166,24};
+    SceneEditorSharedUiPanelButton(renderer,6,429,original_button,"Original 135 mm",lens.model==SPECTRAL_ORIGINAL,editable);
+    SceneEditorSharedUiPanelButton(renderer,6,430,solar_button,"Solar III 135 mm",lens.model==SPECTRAL_SOLAR_III,editable);
     if (thin) {
-        fields[LENS_FOCUS_FIELD] = (SDL_Rect){panel.x+8, panel.y+40, 170, 28};
-        fields[LENS_APERTURE_FIELD] = (SDL_Rect){panel.x+184, panel.y+40, 166, 28};
+        fields[LENS_FOCUS_FIELD] = (SDL_Rect){panel.x+8, panel.y+62, 170, 24};
+        fields[LENS_APERTURE_FIELD] = (SDL_Rect){panel.x+184, panel.y+62, 166, 24};
         const char *names[] = {"Focus (m)", "Aperture (mm)"};
         const double values[] = {lens.focus_distance_m, lens.aperture_diameter_m * 1000};
         for (int i = 0; i < 2; ++i) {
@@ -330,16 +354,16 @@ static void draw_lens_settings(SDL_Renderer *renderer, RuntimeSpectralCameraLens
                                            field == index, editable);
         }
     }
-    lens_default = (SDL_Rect){panel.x+8, panel.y+72, 170, 28};
-    lens_apply = (SDL_Rect){panel.x+184, panel.y+72, 166, 28};
+    lens_default = (SDL_Rect){panel.x+8, panel.y+89, 170, 24};
+    lens_apply = (SDL_Rect){panel.x+184, panel.y+89, 166, 24};
     SceneEditorSharedUiPanelButton(renderer, 6, 424, lens_default, "Use saved lens", false,
                                    editable && draft_options.override_lens);
     SceneEditorSharedUiPanelButton(renderer, 6, 425, lens_apply, "Apply lens defaults", false,
                                    editable && draft_options.override_lens);
-    lens_pick = (SDL_Rect){panel.x+8, panel.y+104, 170, 28};
-    lens_preview = (SDL_Rect){panel.x+184, panel.y+104, 166, 28};
+    lens_pick = (SDL_Rect){panel.x+8, panel.y+116, 170, 24};
+    lens_preview = (SDL_Rect){panel.x+184, panel.y+116, 166, 24};
     SceneEditorSharedUiPanelButton(renderer, 6, 427, lens_pick, "Pick Focus", false, editable);
-    SceneEditorSharedUiPanelButton(renderer, 6, 428, lens_preview, "Quick Preview", false, editable);
+    SceneEditorSharedUiPanelButton(renderer, 6, 428, lens_preview, lens.model ? "Live View" : "Quick Preview", false, editable);
 }
 
 static void draw_render_settings(SDL_Renderer *r, bool shutter, bool held,
@@ -414,11 +438,12 @@ static void draw_render_settings(SDL_Renderer *r, bool shutter, bool held,
 
 void SceneEditorRenderPanelDraw(SDL_Renderer* r) {
     memset(fields,0,sizeof(fields));
-    lens_pick=lens_preview=lens_tab=lens_back=lens_mode=lens_default=lens_apply=(SDL_Rect){0};
+    original_button=solar_button=lens_pick=lens_preview=lens_tab=lens_back=lens_mode=lens_default=lens_apply=(SDL_Rect){0};
     worker_limit=wavelength_mode=shutter_mode=shutter_alignment=shutter_save=shutter_rigid=sampling=gather=exposure=photons=deposition=mode=start=cancel=results_button=close_button=toggle=panel=(SDL_Rect){0};SceneEditorPaneLayout layout;
     if (!r || !SceneEditorGetPaneLayout(&layout)) return;
     const bool render_workspace = SceneEditorWorkspaceProfileGet() == SCENE_WORKSPACE_RENDER;
     SceneEditorPreviewPanelDraw(r, render_workspace ? layout.viewport_rect : (SDL_Rect){0});
+    if (!render_workspace && SceneEditorLiveLensActive())SceneEditorFocusPreviewClose();
     if (!render_workspace && !SceneEditorRenderActive()) return;
     const char* current=SceneEditorRenderLatestFinalId();
     if(strcmp(current,panel_job_id)) {snprintf(panel_job_id,sizeof(panel_job_id),"%s",current);SceneEditorRenderPanelReleaseFocus();SceneEditorFocusPreviewClose();lens_open=false;draft_options=SceneEditorRenderOptionsGet();if(draft_options.shutter.mode!=EDITOR_SHUTTER_OFF)shutter_for_v3();result_summary[0]=0;result_verified=false;if(SceneEditorRenderActive()) open=true;}
@@ -434,12 +459,12 @@ void SceneEditorRenderPanelDraw(SDL_Renderer* r) {
         SceneEditorFocusPreviewClose();
         lens_open = false;
     }
-    const int footer = lens_open ? 140 : 144 + extra;
+    const int footer = lens_open ? 144 : 144 + extra;
     panel = (SDL_Rect){toggle.x, toggle.y+34, 360, lens_open ? 224 : 350+extra};
     SDL_SetRenderDrawColor(r, 30, 34, 43, 255);
     SDL_RenderFillRect(r, &panel);
     if (lens_open && SceneEditorFocusPreviewIsOpen()) {
-        SceneEditorFocusPreviewDraw(r, panel);
+        SceneEditorFocusPreviewDraw(r, SceneEditorLiveLensActive()?layout.viewport_rect:panel);
         return;
     }
     bool editable=!SceneEditorRenderActive();
@@ -473,7 +498,7 @@ void SceneEditorRenderPanelDraw(SDL_Renderer* r) {
         ? "Verified result from an earlier scene revision" : result_summary;
     if (lens_open) {
         label(r, draft_options.override_lens ? "This render only" : "Using saved lens default",
-              panel.x+8, panel.y+174);
+              panel.x+8, panel.y+176);
         if (*feedback) label(r, feedback, panel.x+8, panel.y+198);
         else if (*result_label) label(r, result_label, panel.x+8, panel.y+198);
         else label(r,status,panel.x+8,panel.y+198);

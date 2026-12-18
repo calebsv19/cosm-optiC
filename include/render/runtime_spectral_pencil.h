@@ -142,7 +142,8 @@ enum { SPECTRAL_PATH_MATERIALS = 32, SPECTRAL_PATH_PROBES = 8, SPECTRAL_PATH_DEP
 typedef struct {
     char object_id[64];
     RuntimeSpectralCurve reflectance;
-    double roughness;
+    double roughness, brush_strength;
+    Vec3 brush_axis;
     bool ggx, mirror, two_sided, opaque_dielectric;
     double dielectric_f0;
     bool mesh_receiver, ground_glass;
@@ -223,9 +224,19 @@ typedef struct {
     RuntimeSpectralThermalCell cells[SPECTRAL_THERMAL_VOLUME_CELLS];
 } RuntimeSpectralThermalVolume;
 typedef struct {
+    Vec3 origin, axis_u, axis_v, normal;
+    double width, height, gain[3];
+} RuntimeSubjectPanel;
+typedef struct {
     bool enabled, sky;
     int caustic_passes, caustic_photons_per_pass, caustic_seed, caustic_bands;
     double caustic_absorption;
+    Vec3 pupil_center, pupil_u, pupil_v; /* World-space guide and half-edges in metres. */
+    bool pupil_guide, deposited_xyz, studio_sampling;
+    int panel_count;
+    RuntimeSubjectPanel panels[2];
+    bool subject_mis, subject_bounce;
+    double subject_half_slope;
     bool caustic_guided, diffuse_launch, glass_split_first, glass_split_bounded;
     bool medium_split_first, glass_split_camera_exit, fog_survival, volume_light_mis, volume_light_only, volume_rectangle_mis;
     bool native_sources, native_materials; /* Explicitly reported RGB compatibility adapters. */
@@ -251,6 +262,7 @@ typedef struct {
     Vec3 medium_lo, medium_hi;
     RuntimeSpectralCurve sigma_a, sigma_s;
     double g, caustic_cell_m;
+    int lens_model;
     double lens_focus_distance_m, lens_aperture_diameter_m;
     bool lens_focus_locked; /* Explicit one-render lens override. */
     bool observer_sampling;
@@ -345,6 +357,9 @@ typedef struct {
     /* Optional piecewise linear extinction at 450, 550 and 650 nm. */
     bool tinted;
     double extinction[3];
+    double ior_samples[3]; /* Optional n at 450, 546 and 650 nm. */
+    double reflection_reduction; /* Lossless idealized coating. Zero is bare. */
+    bool sampled_ior;
 } RuntimeSpectralGlass;
 typedef struct {
     int glass_count;
@@ -375,6 +390,11 @@ typedef struct {
     RuntimeSpectralPencilLine lines[RUNTIME_SPECTRAL_PENCIL_MAX_LINES];
 } RuntimeSpectralPencil;
 
+static inline bool RuntimeSpectralPencil_HasElementOptics(const RuntimeSpectralPencil *p) {
+    const RuntimeSpectralGlass *g=&p->glasses[0];
+    return p->glass_count>1 || g->tinted || g->sampled_ior || g->reflection_reduction!=0;
+}
+
 typedef struct {
     Vec3 position, direction, receiver_rgb;
     double weight, glass_m, vacuum_nm;
@@ -404,6 +424,8 @@ typedef struct {
     int band_count, launched, deposits, direct_arrivals, missed, depth_limited;
     int expanded_deposits;
     int multi_glass_deposits;
+    int subject_rough;
+    int subject_mirror,subject_transmitted,subject_fresnel,subject_limited;
     int mesh_deposits, mesh_edge_deposits;
     double mesh_incident_w, mesh_reflected_w, mesh_transmitted_w, mesh_absorbed_w;
     unsigned long long photon_interfaces;

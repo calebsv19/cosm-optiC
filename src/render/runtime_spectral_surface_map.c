@@ -47,7 +47,7 @@ static void surface_map_key(const RuntimeSpectralPencil *p, const RuntimeScene3D
     if (p->fresnel_camera_samples)
         ray_tracing_sha256_update(&h, "fresnel-sampled-v1", sizeof("fresnel-sampled-v1"));
     if (p->surface_path.enabled) {
-        if (p->glass_count>1 || p->glasses[0].tinted) {
+        if (RuntimeSpectralPencil_HasElementOptics(p)) {
             const char tag[]="disjoint-glass-union-v1";
             ray_tracing_sha256_update(&h,tag,sizeof(tag));
             ray_tracing_sha256_update(&h,&p->glass_count,sizeof(p->glass_count));
@@ -57,6 +57,13 @@ static void surface_map_key(const RuntimeSpectralPencil *p, const RuntimeScene3D
                 ray_tracing_sha256_update(&h,&g->bk7,sizeof(g->bk7));
                 ray_tracing_sha256_update(&h,&g->ior,sizeof(g->ior));
                 ray_tracing_sha256_update(&h,&g->tinted,sizeof(g->tinted));
+                if (g->sampled_ior || g->reflection_reduction!=0) {
+                    const char tag2[]="element-optics-v1";
+                    ray_tracing_sha256_update(&h,tag2,sizeof(tag2));
+                    ray_tracing_sha256_update(&h,&g->reflection_reduction,sizeof(double));
+                    ray_tracing_sha256_update(&h,&g->sampled_ior,sizeof(g->sampled_ior));
+                    if (g->sampled_ior) ray_tracing_sha256_update(&h,g->ior_samples,sizeof(g->ior_samples));
+                }
                 if (g->tinted) ray_tracing_sha256_update(&h,g->extinction,sizeof(g->extinction));
                 else ray_tracing_sha256_update(&h,&g->absorption,sizeof(g->absorption));
             }
@@ -65,7 +72,53 @@ static void surface_map_key(const RuntimeSpectralPencil *p, const RuntimeScene3D
         ray_tracing_sha256_update(&h, area_tag, sizeof(area_tag));
         if (p->surface_path.diffuse_launch)
             ray_tracing_sha256_update(&h,"diffuse-v1",sizeof("diffuse-v1"));
-        if (p->surface_path.caustic_guided)
+        if (p->surface_path.pupil_guide) {
+            if(p->surface_path.subject_half_slope>0){
+                for(int i=0;i<p->surface_path.panel_count;i++){
+                    const RuntimeSubjectPanel *a=p->surface_path.panels+i;
+                    const char tag[]="subject-panel-v1";
+                    ray_tracing_sha256_update(&h,tag,sizeof(tag));
+                    Vec3 axes[]={a->origin,a->axis_u,a->axis_v};
+                    double data[]={a->width,a->height,a->gain[0],a->gain[1],a->gain[2]};
+                    ray_tracing_sha256_update(&h,axes,sizeof(axes));
+                    ray_tracing_sha256_update(&h,data,sizeof(data));
+                }
+                if (p->surface_path.subject_mis || p->surface_path.subject_bounce) {
+                    const char version[]="subject-nee-v1";
+                    unsigned char flags[]={p->surface_path.subject_mis,p->surface_path.subject_bounce};
+                    ray_tracing_sha256_update(&h,version,sizeof(version));
+                    ray_tracing_sha256_update(&h,flags,sizeof(flags));
+                }
+                const char tag[]="pupil-subject-v1";
+                ray_tracing_sha256_update(&h,tag,sizeof(tag));
+                ray_tracing_sha256_update(&h,&p->surface_path.subject_half_slope,sizeof(double));
+                for(int j=0;j<p->surface_path.material_count;j++){
+                    const RuntimeSpectralPathMaterial *r=p->surface_path.materials+j;
+                    if(!r->mirror && !r->ggx)continue;
+                    if(r->ggx){
+                        if (r->brush_strength>0) {
+                            double brush[]={r->brush_strength,r->brush_axis.x,r->brush_axis.y,r->brush_axis.z};
+                            ray_tracing_sha256_update(&h,brush,sizeof(brush));
+                        }
+                        const char ggx[]="subject-ggx-v1";
+                        ray_tracing_sha256_update(&h,ggx,sizeof(ggx));
+                        ray_tracing_sha256_update(&h,&r->roughness,sizeof(double));
+                    }
+                    ray_tracing_sha256_update(&h,r->object_id,strlen(r->object_id)+1);
+                    ray_tracing_sha256_update(&h,&r->reflectance.count,sizeof(r->reflectance.count));
+                    ray_tracing_sha256_update(&h,r->reflectance.points,
+                        (size_t)r->reflectance.count*sizeof(r->reflectance.points[0]));
+                }
+            }
+            if(p->surface_path.studio_sampling){
+                const char studio[]="xyz128-square925-guard055-v2";
+                ray_tracing_sha256_update(&h,studio,sizeof(studio));
+            }
+            const char tag3[]="pupil-rectangle-90-v1";
+            Vec3 pupil[]={p->surface_path.pupil_center,p->surface_path.pupil_u,p->surface_path.pupil_v};
+            ray_tracing_sha256_update(&h,tag3,sizeof(tag3));
+            ray_tracing_sha256_update(&h,pupil,sizeof(pupil));
+        } else if (p->surface_path.caustic_guided)
             ray_tracing_sha256_update(&h,"guided_cone_90",sizeof("guided_cone_90"));
         const RuntimeSpectralSurfacePathConfig *a = &p->surface_path;
         Vec3 frame[] = {a->origin, a->axis_u, a->axis_v, a->normal};
@@ -211,10 +264,26 @@ static Ray3D area_launch(const RuntimeSpectralSurfacePathConfig *a, uint64_t id)
                          vec3_add(vec3_scale(a->axis_u, r*cos(phi)), vec3_scale(a->axis_v, r*sin(phi))));
     return RuntimeRay3D_Make(position, direction);
 }
-typedef struct {Vec3 center; double radius;} LaunchGuide;
+typedef struct {
+    Vec3 center, u, v, normal;
+    double radius, area;
+    bool studio;
+} LaunchGuide;
+#include "runtime_spectral_studio.h"
+#include "runtime_spectral_subject.h"
 
 static LaunchGuide launch_guide(const RuntimeScene3D *scene,const RuntimeSpectralPencil *p) {
     LaunchGuide g={0};
+    if (p->surface_path.pupil_guide) {
+        g.studio=p->surface_path.studio_sampling;
+        g.center=p->surface_path.pupil_center;
+        g.u=p->surface_path.pupil_u;
+        g.v=p->surface_path.pupil_v;
+        Vec3 cross=vec3_cross(g.u,g.v);
+        g.area=4*vec3_length(cross);
+        g.normal=vec3_normalize(cross);
+        return g;
+    }
     RuntimeSceneAcceleration3DInstanceBounds *bounds=NULL;
     int count=0;
     if (!RuntimeSceneAcceleration3D_CaptureInstanceBounds(scene,&bounds,&count,NULL)) return g;
@@ -239,10 +308,41 @@ static LaunchGuide launch_guide(const RuntimeScene3D *scene,const RuntimeSpectra
     return g;
 }
 
+/* The rectangle is a proposal, never an aperture test. Convert its area
+ * density to solid angle for both proposals, including cosine draws that
+ * happen to hit the rectangle. Keep cosine support for indirect paths. */
+static Ray3D pupil_ray(Ray3D ray,Vec3 normal,LaunchGuide g,uint64_t id,double *weight) {
+    Vec3 delta=vec3_sub(g.center,ray.origin);
+    double height=vec3_dot(delta,g.normal);
+    if (fabs(height)<1e-8) return ray;
+    const double mix=.90;
+    bool chosen=RuntimeSpectral_Uniform64(id ^ UINT64_C(0xd6e8feb86659fd93))<mix;
+    if (chosen) {
+        double u=2*RuntimeSpectral_Uniform64(id ^ UINT64_C(0x589965cc75374cc3))-1;
+        double v=2*RuntimeSpectral_Uniform64(id ^ UINT64_C(0xa0761d6478bd642f))-1;
+        ray.direction=vec3_normalize(vec3_add(delta,vec3_add(vec3_scale(g.u,u),vec3_scale(g.v,v))));
+    }
+    double cosine=vec3_dot(ray.direction,g.normal);
+    double t=cosine!=0 ? height/cosine : 0;
+    double pdf=0;
+    if (t>0) {
+        Vec3 offset=vec3_sub(vec3_scale(ray.direction,t),delta);
+        if (chosen || (fabs(vec3_dot(offset,g.u))<=vec3_dot(g.u,g.u) &&
+                       fabs(vec3_dot(offset,g.v))<=vec3_dot(g.v,g.v)))
+            pdf=t*t/(g.area*fabs(cosine));
+    }
+    double base=fmax(0,vec3_dot(ray.direction,normal))/M_PI;
+    double q=(1-mix)*base+mix*pdf;
+    *weight=q>0 ? base/q : 0;
+    return ray;
+}
+
 /* The cosine component keeps full support. The cone encloses the glass;
  * the physical cosine density divided by the complete mixture preserves flux. */
 static Ray3D guide_ray(Ray3D ray, Vec3 normal, LaunchGuide g, uint64_t id,double *weight) {
     *weight=1;
+    if(g.studio)return studio_pupil(ray,normal,g,id,weight);
+    if (g.area>0) return pupil_ray(ray,normal,g,id,weight);
     Vec3 delta=vec3_sub(g.center,ray.origin);
     double distance=vec3_length(delta);
     if (!(g.radius>0 && distance>g.radius)) return ray;
@@ -313,7 +413,9 @@ static bool populate(RuntimeSpectralSurfaceMap *m, const RuntimeSpectralPencil *
     double shift = RuntimeSpectral_Uniform64(((uint64_t)cfg->seed << 32) + 1);
     bool guided=p->surface_path.enabled && p->surface_path.caustic_guided;
     LaunchGuide guide=guided?launch_guide(scene,p):(LaunchGuide){0};
-    if (guided && !(guide.radius>0)) return false;
+    StudioCDF table;
+    if(guide.studio && !studio_prepare(&table,profile))return false;
+    if (guided && !(guide.radius>0 || guide.area>0)) return false;
     for (int j = 0; j < cfg->samples; ++j) {
         uint64_t id = ((uint64_t)cfg->seed << 32) + (unsigned)j * 3u + 1;
         /* Area-map budgets share a deterministic launch prefix. The earlier
@@ -323,8 +425,11 @@ static bool populate(RuntimeSpectralSurfaceMap *m, const RuntimeSpectralPencil *
             fmin(nextafter(1.0, 0.0), (j + shift) / cfg->samples);
         RuntimeSpectralDraw draw;
         double watts;
-        if (!RuntimeSpectral_Sample(profile, q, &draw) ||
-            !RuntimeSpectral_EmissionWatts(profile, draw, 1, cfg->samples, &watts))
+        double ratio=1;
+        if(guide.studio)q=studio_wavelength(&table,q,&ratio);
+        if (!RuntimeSpectral_Sample(profile, q, &draw)) return false;
+        draw.probability*=ratio;
+        if (!RuntimeSpectral_EmissionWatts(profile, draw, 1, cfg->samples, &watts))
             return false;
         double r = sqrt(RuntimeSpectral_Uniform64(id + 1)) * s->aperture_m,
                theta = 2 * M_PI * RuntimeSpectral_Uniform64(id + 2);
@@ -343,7 +448,11 @@ static bool populate(RuntimeSpectralSurfaceMap *m, const RuntimeSpectralPencil *
             line.sample_id ^= (uint64_t)(source + 1) * UINT64_C(0xa48d43df8523ccad);
         RuntimeSpectralPathReadout hit={0};
         Ray3D ray;
-        if (guided) {
+        if(p->surface_path.subject_half_slope>0){
+            double correction;
+            if(!subject_launch(scene,p,guide,id,j,draw.nm,&ray,&correction,st))return false;
+            line.watts=watts*=correction;
+        }else if (guided) {
             double correction;
             ray=area_launch(&p->surface_path,id);
             ray=p->surface_path.diffuse_launch ?
