@@ -1,6 +1,6 @@
 # Camera-dependent Workshop texture export
 
-From the private optiC checkout, run the tool with a scene containing sampled UV3 assets, a camera sample file and an unused prefix.
+From the optiC repository root, run the tool with a scene containing sampled UV3 assets, a camera sample file and an unused prefix.
 
     python3 -B tools/workshop_camera_detail.py /path/to/SourceH.json /path/to/Path.json TakeA
 

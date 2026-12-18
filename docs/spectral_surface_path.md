@@ -597,6 +597,65 @@ source/material adapters, editor job controls and shared diagnostics follow the
 estimator remains separate. Historical calibration and V2/Direct Light behavior
 are unchanged.
 
+## Modeled cameras and Live View
+
+For a metric V3 scene choose **Render frame → V3 Spectral → Scene transport →
+Lens**. Select **Original 135 mm** (two elements) or **Solar III 135 mm**
+(three elements). **Live View** shows the render camera at the selected
+frame, with shutter off. Switch designs to compare them at the same focus and
+iris. The ordinary solid modeling view is unchanged.
+
+Drag Focus from 0.30 to 100 m or enter an exact value in Lens up to 1,000,000 m.
+Iris sets the side of the square stop from 4 to 28 mm. Reducing the opening
+reduces light throughput. These designs use analytic glass surfaces and
+wavelength-dependent refraction. Zoom and field of view define a virtual gate
+at a nominal 135 mm. The prescriptions are fixed. Ghosts and diffraction are
+outside this model.
+
+Live View shows the last verified frame while updating. Drafts use six samples
+per pixel within 100 × 56. After 450 ms idle, refinement uses 24 within
+256 × 144. Both preserve the requested aspect ratio to pixel precision.
+A new adjustment interrupts refinement. Use a final render to judge fine
+detail. The original Quick Preview remains available for Off and Thin Lens.
+
+| Starting point | Focus | Square opening |
+| --- | ---: | ---: |
+| Close-up | 0.40 m | 10 mm |
+| Tabletop | 0.60 m | 28 mm |
+| Portrait | 2 m | 24 mm |
+| Distant | 100 m | 14 mm |
+
+**Reset** restores the entry settings. Cycle **Slot A** through A, B and C.
+**Store** writes the model, focus and iris to a hidden file in the scene
+folder, for example `.optic-lens-A-v1.json`. Press Store again within three
+seconds to replace a valid occupied slot. **Recall** loads the slot into the
+draft. Scenes sharing a folder share these slots. Return with **< Lens**
+and choose **Apply lens defaults**, then save the scene to persist the active
+setting independently of the slot.
+
+Under `surface_path_v1`, use the following object. Distances in the file
+are meters. Substitute `solar_pair` for the Original. A shutter request
+can also override `camera_lens` at the top level.
+
+```json
+{
+  "camera_lens": {
+    "mode": "solar_iii",
+    "focus_distance_m": 0.6,
+    "aperture_diameter_m": 0.028
+  }
+}
+```
+
+A modeled taking lens requires camera-band transport. For an explicit
+physical camera assembly using deposited XYZ on a screen, leave the
+taking lens off. Earlier readers may reject the new camera modes.
+
+For a native desktop check, build `make scene-editor-workspace-visual-test`
+and run `python3 -B tests/integration/test_editor_modeled_lenses.py` with
+`--editor` pointing to the built `tests/scene_editor_workspace_visual_test`
+and `--output-root` pointing to an unused directory.
+
 ## Thin-lens stills
 
 In the Render workspace, open **Render frame**, select **V3 Spectral**

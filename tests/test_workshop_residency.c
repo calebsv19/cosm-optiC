@@ -33,7 +33,14 @@ static void drop(SurfaceSampling *set) {
 }
 int main(int argc,char **argv) {
     assert(argc>=4);
-    assert(RuntimeSurfaceSamplingSetCacheBudgetForTests(strtoull(argv[1],NULL,10)));
+    /* Test the startup policy separately from the small-budget fault injector. */
+    if (!strncmp(argv[1], "startup:", 8)) {
+        RuntimeSurfaceSamplingCacheStats stats;
+        RuntimeSurfaceSamplingGetCacheStats(&stats);
+        assert(stats.budget_bytes == strtoull(argv[1]+8, NULL, 10));
+    } else {
+        assert(RuntimeSurfaceSamplingSetCacheBudgetForTests(strtoull(argv[1],NULL,10)));
+    }
     SurfaceSampling *active=stage(argv[2],true);
     size_t live=sampling_unique_bytes(active);
     for(int i=3;i<argc;++i) {

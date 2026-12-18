@@ -340,7 +340,7 @@ static int test_mode_backend_scene_digest_status_ps4d_fixture(void) {
 
     memset(&animSettings, 0, sizeof(animSettings));
     assert_true("digestps4d_apply_file_ok",
-                runtime_scene_bridge_apply_file("../physics_sim/config/samples/ps4d_runtime_scene_visual_test.json",
+                runtime_scene_bridge_apply_file("tests/fixtures/ps4d_runtime_scene_visual_test.json",
                                                 &summary));
 
     route = RayTracingModeBackend_ResolveRoute();

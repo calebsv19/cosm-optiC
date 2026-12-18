@@ -1,3 +1,14 @@
+## Development after 0.25.0
+
+The local integration baseline is tag `v0.25.0` at `42f60a29` (app 0.25.0,
+worker 0.21.0). Use the [current checkout readback](#start-or-resume-readback)
+before resuming. The registered development branch is
+`codex/ray-tracing-main-edit`. Earlier release and installation notes below
+are historical. The [modeled cameras and Live View](spectral_surface_path.md#modeled-cameras-and-live-view)
+and [Workshop camera detail](workshop_camera_detail.md) are development changes
+after that tag. Build from the combined sources, without reapplying prototype
+patches.
+
 ## October 31 — Linux camera leak checking completed
 
 The exact released source `805c1c9` (`v0.22.0`, worker `0.16.0`) now passes all

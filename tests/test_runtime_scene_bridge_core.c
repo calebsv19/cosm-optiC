@@ -602,7 +602,7 @@ static int test_runtime_scene_bridge_apply_ps4d_fixture_retains_digest_truth(voi
     RuntimeSceneBridgePreflight summary;
     RuntimeSceneBridge3DScaffoldState scaffold;
     RuntimeSceneBridge3DDigestState digest;
-    bool ok = runtime_scene_bridge_apply_file("../physics_sim/config/samples/ps4d_runtime_scene_visual_test.json",
+    bool ok = runtime_scene_bridge_apply_file("tests/fixtures/ps4d_runtime_scene_visual_test.json",
                                               &summary);
     assert_true("runtime_scene_ps4d_apply_ok", ok);
     if (!ok) return 0;
@@ -655,7 +655,7 @@ static int test_runtime_scene_bridge_apply_ps4d_fixture_retains_primitive_seed_t
     const RuntimeSceneBridgePrimitiveSeed *plane_seed = NULL;
     const RuntimeSceneBridgePrimitiveSeed *center_seed = NULL;
     const RuntimeSceneBridgePrimitiveSeed *offset_seed = NULL;
-    bool ok = runtime_scene_bridge_apply_file("../physics_sim/config/samples/ps4d_runtime_scene_visual_test.json",
+    bool ok = runtime_scene_bridge_apply_file("tests/fixtures/ps4d_runtime_scene_visual_test.json",
                                               &summary);
     assert_true("runtime_scene_ps4d_seed_apply_ok", ok);
     if (!ok) return 0;
