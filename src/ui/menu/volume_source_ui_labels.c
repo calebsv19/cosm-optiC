@@ -1,3 +1,4 @@
+#include "menu_scene_metadata.h"
 #include "ui/volume_source_ui_labels.h"
 
 #include <stdio.h>
@@ -22,6 +23,7 @@ bool volume_source_ui_read_scene_attachment(SceneAtmosphereAttachment* out) {
         *out = *SceneAtmosphereRuntimeRead();
         return out->present;
     }
+    if (menu_scene_metadata_attachment(out)) return out->present;
     if (stat(animSettings.runtimeScenePath, &current) != 0) return false;
 #ifdef __APPLE__
 #define MODIFIED(s) (s).st_mtimespec
@@ -70,7 +72,7 @@ static bool volume_source_is_auto_paired(void) {
     if (!animSettings.runtimeScenePath[0] || !animSettings.volumeSourcePath[0]) {
         return false;
     }
-    if (!runtime_scene_volume_defaults_resolve(animSettings.runtimeScenePath,
+    if (!menu_scene_metadata_pair(animSettings.runtimeScenePath,
                                                &default_kind,
                                                default_path,
                                                sizeof(default_path))) {
@@ -97,6 +99,10 @@ void volume_source_ui_format_active_button_label(char* out, size_t out_size) {
     if (!out || out_size == 0u) return;
     out[0] = '\0';
 
+    if (menu_scene_metadata_waiting()) {
+        snprintf(out,out_size,"Reading scene... Check folder access");
+        return;
+    }
     SceneAtmosphereAttachment saved;
     volume_source_ui_read_scene_attachment(&saved);
     const SceneAtmosphereAttachment* v=&saved;

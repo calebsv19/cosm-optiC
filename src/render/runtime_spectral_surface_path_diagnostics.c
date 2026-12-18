@@ -231,8 +231,9 @@ static json_object *sources_json(const RuntimeSpectralPencil *profile,const Runt
     json_object *a=json_object_new_array();if(!a)return NULL;
     int count=profile->surface_path.native_sources ? (scene?RuntimeLightSet3D_EnabledCount(&scene->lightSet):readout?readout->surface_path.source_count:0):1;
     for(int i=0;i<count;++i) {
-        json_object *o=json_object_new_object();if(!o)goto fail;
         const RuntimeLightSource3D *s=profile->surface_path.native_sources && scene?RuntimeLightSet3D_GetEnabled(&scene->lightSet,i):NULL;
+        if (s && s->origin == RUNTIME_LIGHT_SOURCE_3D_ORIGIN_MATERIAL_EMITTER) continue;
+        json_object *o=json_object_new_object();if(!o)goto fail;
         const char *id=s?s->id:profile->surface_path.native_sources && readout?readout->surface_path.sources[i].id:profile->surface_path.sky?"sky":"area";
         int radiometry=s?s->radiometryMode:readout?readout->surface_path.sources[i].radiometry:-1;
         int kind=s?s->kind:readout?readout->surface_path.sources[i].kind:-1;
@@ -319,6 +320,8 @@ static json_object *termination_json(const RuntimeSpectralSurfacePathReadout *s)
     json_object *o=json_object_new_object();if(!o)return NULL;
     I(o,"fog_roulette_events",s->fog_roulette_events);I(o,"fog_roulette_survived",s->fog_roulette_survived);
     I(o,"medium_split_branches",s->medium_splits);I(o,"additional_glass_split_branches",s->internal_interface_splits);I(o,"specular_roulette_skipped",s->specular_roulette_skipped);
+    I(o,"native_emission_hits",s->native_emission_hits);
+    I(o,"native_emitter_connections",s->native_emitter_connections);
     I(o,"camera_paths",s->paths);I(o,"source_hit",s->source_hit);I(o,"dark_escape",s->dark_escape);
     I(o,"zero_surface_throughput",s->surface_absorbed);I(o,"medium_absorption",s->medium_absorbed);
     I(o,"one_sided_backface",s->backface);I(o,"bsdf_rejected",s->bsdf_rejected);I(o,"roulette",s->roulette);

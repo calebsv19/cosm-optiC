@@ -1,4 +1,5 @@
 #include "ui/sdl_menu_render.h"
+#include "menu_scene_metadata.h"
 
 #include <math.h>
 #include "ui/menu_numeric_controls.h"
@@ -18,10 +19,10 @@
 #define MENU_MARGIN_Y 30
 #define SLIDER_WIDTH 250
 #define SLIDER_HEIGHT 6
-#define SLIDER_SPACING 4
+#define SLIDER_SPACING 1
 #define SLIDER_MARGIN_X (MENU_WIDTH - SLIDER_WIDTH - MENU_MARGIN_X - 40)
 #define SLIDER_MARGIN_Y MENU_MARGIN_Y
-#define SLIDER_SECTION_GAP 30
+#define SLIDER_SECTION_GAP 8
 
 static int max_int(int a, int b) {
     return (a > b) ? a : b;
@@ -104,7 +105,8 @@ void menu_render_build_slider_layout(TTF_Font* font,
     ADD_SLIDER(&animSettings.frameLimit, 0, 5000, "Frame Limit");
     ADD_SLIDER(&animSettings.framesForTravel, 1, 5000, "Path Points");
     ADD_SLIDER(&animSettings.fps, 1, 240, "FPS");
-    ADD_SLIDER(&sceneSettings.rays,
+    const bool spectral = is_3d && animSettings.integratorMode3D == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL;
+    if (!spectral) ADD_SLIDER(&sceneSettings.rays,
                RAY_TRACING_RUNTIME_RAY_COUNT_MIN,
                RAY_TRACING_RUNTIME_RAY_COUNT_MAX,
                "Num Rays");
@@ -120,34 +122,41 @@ void menu_render_build_slider_layout(TTF_Font* font,
         ADD_SLIDER(&state->rouletteSliderValue, 1, 2000, "Roulette Threshold");
     }
     if (is_3d) {
-        ADD_SLIDER(&state->bounceDepth3DSliderValue,
-                   RUNTIME_3D_BOUNCE_DEPTH_MIN,
-                   RUNTIME_3D_BOUNCE_DEPTH_MAX,
-                   "3D Bounce Depth");
-        ADD_SLIDER(&state->rouletteThreshold3DSliderValue,
-                   0,
-                   100,
-                   "3D Roulette Threshold");
-        ADD_SLIDER(&state->secondaryDiffuseSamples3DSliderValue,
-                   RUNTIME_3D_SECONDARY_SAMPLES_MIN,
-                   RUNTIME_3D_SECONDARY_SAMPLES_MAX,
-                   "3D Secondary Samples");
-        ADD_SLIDER(&state->transmissionSamples3DSliderValue,
-                   RUNTIME_3D_TRANSMISSION_SAMPLES_MIN,
-                   RUNTIME_3D_TRANSMISSION_SAMPLES_MAX,
-                   "3D Transmission Samples");
-        ADD_SLIDER(&state->temporalFrames3DSliderValue,
-                   RUNTIME_3D_TEMPORAL_FRAMES_MIN,
-                   RUNTIME_3D_TEMPORAL_FRAMES_MAX,
-                   "3D Temporal Frames");
+        MenuReview review = {0};
+        if (spectral) {
+            if (!(menu_review_current(&review) && review.recipe.authored)) {
+                ADD_SLIDER(&animSettings.spectralSamples3D, 1, 512, "V3 Samples per Pixel");
+                ADD_SLIDER(&animSettings.spectralDepth3D, 1, 12, "V3 Path Depth");
+            }
+        } else if (RayTracingIntegratorCatalog_UsesTemporalPasses(animSettings.integratorMode3D)) {
+            ADD_SLIDER(&state->bounceDepth3DSliderValue,
+                       RUNTIME_3D_BOUNCE_DEPTH_MIN,
+                       RUNTIME_3D_BOUNCE_DEPTH_MAX,
+                       "3D Bounce Depth");
+            ADD_SLIDER(&state->rouletteThreshold3DSliderValue,
+                       0,
+                       100,
+                       "3D Roulette Threshold");
+            ADD_SLIDER(&state->secondaryDiffuseSamples3DSliderValue,
+                       RUNTIME_3D_SECONDARY_SAMPLES_MIN,
+                       RUNTIME_3D_SECONDARY_SAMPLES_MAX,
+                       "3D Secondary Samples");
+            ADD_SLIDER(&state->transmissionSamples3DSliderValue,
+                       RUNTIME_3D_TRANSMISSION_SAMPLES_MIN,
+                       RUNTIME_3D_TRANSMISSION_SAMPLES_MAX,
+                       "3D Transmission Samples");
+            ADD_SLIDER(&state->temporalFrames3DSliderValue,
+                       RUNTIME_3D_TEMPORAL_FRAMES_MIN,
+                       RUNTIME_3D_TEMPORAL_FRAMES_MAX,
+                       "Temporal Passes per Frame");
+        }
         ADD_SLIDER(&state->renderScale3DSliderValue,
                    RUNTIME_3D_RENDER_SCALE_MIN,
                    RUNTIME_3D_RENDER_SCALE_MAX,
                    "3D Render Scale");
     }
-    layout.nextY += SLIDER_SECTION_GAP;
-
-    if (RayTracingIntegratorCatalog_BuildMenuState(&animSettings).showPathToggles) {
+    if (!is_3d && RayTracingIntegratorCatalog_BuildMenuState(&animSettings).showPathToggles) {
+        layout.nextY += SLIDER_SECTION_GAP;
         ADD_SLIDER(&animSettings.pathSamplesPerPixel, 1, 128, "Path SPP");
         ADD_SLIDER(&animSettings.pathMaxDepth, 1, 16, "Path Depth");
     }

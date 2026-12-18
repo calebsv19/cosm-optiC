@@ -1,3 +1,5 @@
+#include "../src/ui/menu/menu_run_actions.h"
+#include "../src/ui/menu/menu_review.h"
 #include "ui/menu_path_edit.h"
 #include "ui/menu_batch_panel.h"
 #include "ui/volume_source_ui_labels.h"
@@ -10,7 +12,45 @@
 #include <string.h>
 
 int run_test_menu_render_workflow_tests(void) {
+    {
+    json_object *scene = json_tokener_parse(
+        "{\"extensions\":{\"ray_tracing\":{\"authoring\":{\"object_materials\":["
+        "{\"object_id\":\"bunny\",\"material_id\":5,\"alpha\":0.66},"
+        "{\"object_id\":\"dragon\",\"material_id\":4,\"emissive_strength\":1},"
+        "{\"object_id\":\"matte\",\"material_id\":0,\"alpha\":0.5}]}}}}");
+    MenuReview review = review_scene(scene);
+    assert_true("review_lists_all_legacy_flags", review.issues == 2 &&
+                strstr(review.issue[0],"bunny") && strstr(review.issue[1],"dragon"));
+    AnimationConfig cfg = {.spectralSamples3D=8,.spectralDepth3D=6};
+    RenderRecipe recipe = RenderRecipeResolve(scene,&cfg);
+    assert_true("review_menu_recipe",!recipe.authored && recipe.samples==8 && recipe.depth==6);
+    json_object *ray = json_object_object_get(json_object_object_get(scene,"extensions"),"ray_tracing");
+    json_object_object_add(ray,"spectral_transport_v1",json_tokener_parse(
+        "{\"surface_path_v1\":{\"samples\":37,\"max_depth\":4}}"));
+    review = review_scene(scene);
+    assert_true("review_profile_owns_recipe", review.recipe.authored && review.recipe.surface &&
+                review.recipe.samples==37 && review.recipe.depth==4 && review.issues==0);
+    json_object_put(scene);
+    }
     AnimationConfig saved=animSettings;MenuRuntimeState s={0};SDL_Event e={0};
+    animSettings.spaceMode = SPACE_MODE_3D;
+    menu_run_action(RUN_MODE + RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL, &s);
+    menu_run_action(RUN_DRAFT, &s);
+    assert_true("run_draft_spectral", animSettings.integratorMode3D == 6 &&
+                animSettings.spectralSamples3D == 1 && animSettings.spectralDepth3D == 3);
+    animSettings.reviewCrease3D = 60;
+    menu_run_action(RUN_NORMAL + 3, &s);
+    menu_run_action(RUN_ANGLE_UP, &s);
+    assert_true("run_crease_edited", animSettings.reviewNormals3D == 3 &&
+                animSettings.reviewCrease3D == 65);
+    animSettings.reviewOpaque3D = true;
+    menu_run_action(RUN_MODE + RAY_TRACING_3D_INTEGRATOR_DISNEY_V2, &s);
+    assert_true("run_v2_clears_study", animSettings.integratorMode3D == 5 && !animSettings.reviewOpaque3D);
+    animSettings.resumeFromExistingFrames = true;
+    menu_run_action(RUN_STILL, &s);
+    assert_true("run_still_resets_resume", animSettings.frameLimit == 1 &&
+                !animSettings.startFrameIndex && !animSettings.resumeFromExistingFrames);
+    animSettings = saved;
     s.editingFrameDir=true;strcpy(s.pathInputBuffer,"/old/frames");menu_path_edit_begin(&s);
     assert_true("path_initial_selection_replaces",menu_path_edit_insert(&s,"/tmp/new frames"));
     assert_true("path_new_value",!strcmp(s.pathInputBuffer,"/tmp/new frames"));

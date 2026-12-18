@@ -1,5 +1,6 @@
 #include "ui/menu_shared_controls.h"
 #include "ui/menu_batch_panel.h"
+#include "ui/menu_numeric_controls.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -19,7 +20,7 @@
 #include "ui/shared_theme_font_adapter.h"
 
 #define BATCH_PANEL_MIN_HEIGHT 150
-#define BATCH_PANEL_MAX_HEIGHT 272
+#define BATCH_PANEL_MAX_HEIGHT 324
 #define BATCH_PANEL_MIN_WIDTH 340
 #define BATCH_PANEL_TARGET_WIDTH 432
 #define BATCH_PANEL_INSET 12
@@ -166,8 +167,8 @@ void menu_batch_panel_build_layout(TTF_Font* font,
         layout.panelRect.h = BATCH_PANEL_MIN_HEIGHT;
     }
 
-    value_width = layout.panelRect.w - (BATCH_PANEL_CTRL_BUTTON_W * 3) - 22 - BATCH_PANEL_INSET * 2;
-    if (value_width < 180) value_width = 180;
+    value_width = layout.panelRect.w - (BATCH_PANEL_CTRL_BUTTON_W * 3) - 10 - BATCH_PANEL_INSET * 2;
+    if (value_width < 1) value_width = 1;
 
     layout.videoFileLabelRect = (SDL_Rect){
         layout.panelRect.x + BATCH_PANEL_INSET,
@@ -229,31 +230,21 @@ void menu_batch_panel_build_layout(TTF_Font* font,
                                                row_y,
                                                layout.panelRect.w - BATCH_PANEL_INSET * 2 - BATCH_PANEL_ACTION_W - 8,
                                                BATCH_PANEL_ROW_HEIGHT};
-    if (layout.workerPackageValueRect.w < 180) {
-        layout.workerPackageValueRect.w = 180;
-    }
     layout.workerExportRect = (SDL_Rect){layout.panelRect.x + layout.panelRect.w - BATCH_PANEL_INSET - BATCH_PANEL_ACTION_W,
                                          row_y,
                                          BATCH_PANEL_ACTION_W,
                                          BATCH_PANEL_ROW_HEIGHT};
 
-    footer_y = layout.panelRect.y + layout.panelRect.h - BATCH_PANEL_ACTION_HEIGHT - BATCH_PANEL_INSET;
-    layout.frameCountValueRect = (SDL_Rect){layout.panelRect.x + BATCH_PANEL_INSET,
-                                            footer_y,
-                                            150,
-                                            BATCH_PANEL_ACTION_HEIGHT};
-    layout.fpsValueRect = (SDL_Rect){layout.frameCountValueRect.x + layout.frameCountValueRect.w + 8,
-                                     footer_y,
-                                     92,
-                                     BATCH_PANEL_ACTION_HEIGHT};
-    layout.makeVideoRect = (SDL_Rect){layout.panelRect.x + layout.panelRect.w - BATCH_PANEL_INSET - BATCH_PANEL_ACTION_W,
-                                      footer_y,
-                                      BATCH_PANEL_ACTION_W,
-                                      BATCH_PANEL_ACTION_HEIGHT};
-    layout.clearFramesRect = (SDL_Rect){layout.makeVideoRect.x - 8 - BATCH_PANEL_ACTION_W,
-                                        footer_y,
-                                        BATCH_PANEL_ACTION_W,
-                                        BATCH_PANEL_ACTION_HEIGHT};
+    footer_y = row_y + BATCH_PANEL_ROW_HEIGHT + BATCH_PANEL_ROW_GAP;
+    int left = layout.panelRect.x + BATCH_PANEL_INSET;
+    int width = layout.panelRect.w - 2 * BATCH_PANEL_INSET;
+    int fps_width = SDL_min(width / 2, 116);
+    layout.frameCountValueRect = (SDL_Rect){left, footer_y, width - fps_width - 8, BATCH_PANEL_ACTION_HEIGHT};
+    layout.fpsValueRect = (SDL_Rect){left + width - fps_width, footer_y, fps_width, BATCH_PANEL_ACTION_HEIGHT};
+    footer_y += BATCH_PANEL_ACTION_HEIGHT + BATCH_PANEL_ROW_GAP;
+    int action_width = SDL_min((width - 8) / 2, BATCH_PANEL_ACTION_W);
+    layout.makeVideoRect = (SDL_Rect){left + width - action_width, footer_y, action_width, BATCH_PANEL_ACTION_HEIGHT};
+    layout.clearFramesRect = (SDL_Rect){layout.makeVideoRect.x - 8 - action_width, footer_y, action_width, BATCH_PANEL_ACTION_HEIGHT};
 
     *out_layout = layout;
 }
@@ -333,6 +324,17 @@ bool menu_batch_panel_handle_click(const SDL_Event* event,
     progress_ctx.font = font;
     progress_ctx.state = state;
 
+    if (point_in_rect(&layout->fpsValueRect, x, y)) {
+        MenuNumericEdit *edit = &state->numericEdit;
+        menu_numeric_begin(edit, &animSettings.fps, menu_numeric_spec(state, &animSettings.fps, 1, 240));
+        edit->ownsTextInput = !SDL_IsTextInputActive();
+        edit->anchor = 0;
+        edit->cursor = strlen(edit->text);
+        edit->blinkEpoch = SDL_GetTicks();
+        SDL_StartTextInput();
+        SDL_SetTextInputRect(&layout->fpsValueRect);
+        return true;
+    }
     if (point_in_rect(&layout->frameDirValueRect, x, y)) {
         if (event->button.clicks >= 2) {
             (void)menu_input_begin_folder_picker(state,
@@ -479,7 +481,7 @@ void menu_batch_panel_render(SDL_Renderer* renderer,
     menu_render_draw_root_row(renderer,
                               font,
                               &layout->frameDirValueRect,
-                              "Render Frames Root",
+                              state->editingFrameDir ? "" : "Frames",
                               state->editingFrameDir ? state->pathInputBuffer : animSettings.frameDir,
                               state->editingFrameDir);
     menu_shared_controls_button(state, MENU_CONTROL_batch_frameDirEditRect, renderer, font, &layout->frameDirEditRect, "Edit", state->editingFrameDir);
@@ -489,7 +491,7 @@ void menu_batch_panel_render(SDL_Renderer* renderer,
     menu_render_draw_root_row(renderer,
                               font,
                               &layout->videoRootValueRect,
-                              "Video Output Root",
+                              state->editingVideoOutputRoot ? "" : "Video",
                               state->editingVideoOutputRoot ? state->pathInputBuffer : animSettings.videoOutputRoot,
                               state->editingVideoOutputRoot);
     menu_shared_controls_button(state, MENU_CONTROL_batch_videoRootEditRect, renderer, font, &layout->videoRootEditRect, "Edit", state->editingVideoOutputRoot);
@@ -508,7 +510,7 @@ void menu_batch_panel_render(SDL_Renderer* renderer,
     menu_render_draw_root_row(renderer,
                               font,
                               &layout->workerPackageValueRect,
-                              "Worker Package",
+                              "Queue",
                               "Scene-only",
                               false);
     menu_shared_controls_button(state, MENU_CONTROL_batch_workerExportRect, renderer, font, &layout->workerExportRect, "Export Queue", true);
@@ -520,8 +522,13 @@ void menu_batch_panel_render(SDL_Renderer* renderer,
                               "Frames",
                               frame_count + strlen("Frames: "),
                               false);
-    snprintf(fps_label, sizeof(fps_label), "FPS: %d", animSettings.fps);
-    menu_shared_controls_button(state, MENU_CONTROL_batch_fpsValueRect, renderer, font, &layout->fpsValueRect, fps_label, false);
+    bool editing_fps = state->numericEdit.active && state->numericEdit.target == &animSettings.fps;
+    if (editing_fps)
+        snprintf(fps_label, sizeof(fps_label), "FPS: %.20s", state->numericEdit.text);
+    else
+        snprintf(fps_label, sizeof(fps_label), "FPS: %.2f",
+                 animSettings.frameDuration > 0 ? 1.0 / animSettings.frameDuration : animSettings.fps);
+    menu_shared_controls_button(state, MENU_CONTROL_batch_fpsValueRect, renderer, font, &layout->fpsValueRect, fps_label, editing_fps);
     menu_shared_controls_button(state, MENU_CONTROL_batch_clearFramesRect, renderer, font, &layout->clearFramesRect, "Clear Frames", false);
     menu_shared_controls_button(state, MENU_CONTROL_batch_makeVideoRect, renderer, font, &layout->makeVideoRect, "Make Video", true);
 }

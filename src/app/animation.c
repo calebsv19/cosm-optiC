@@ -10,6 +10,8 @@
 #include "app/animation_output.h"
 #include "app/data_paths.h"
 #include "app/ray_tracing_runtime_host.h"
+#include "../ui/menu/menu_render_start.h"
+#include "render/ray_tracing_integrator_catalog.h"
 #include "app/ray_tracing_window_lifecycle.h"
 #include "app/ray_tracing_core_sim_runtime_frame.h"
 #include "app/ray_tracing_deep_render_desktop_host.h"
@@ -17,6 +19,10 @@
 #include "app/render_export_batch.h"
 #include "app/runtime_time.h"
 #include "config/config_manager.h"
+#include "config/config_file_io.h"
+#include <sys/stat.h>
+#include <time.h>
+#include <stdlib.h>
 #include "scene/object_manager.h"
 #include "render/ray_tracing2.h"
 #include "render/pipeline/ray_tracing2_preview_present.h"
@@ -182,6 +188,10 @@ int AnimationInit(void) {
     LoadSceneConfig();
     ApplyAnimationWindowSizeOverride();
     if (!AnimationRestoreActiveSceneSource(true)) {
+        if (animSettings.deepRenderMode) {
+            AnimationApplyPreservedEnvironmentAfterSceneRestore();
+            return -2;
+        }
         fprintf(stderr,
                 "[startup] active scene source could not be applied; selection preserved for editor/menu recovery.\n");
     }
@@ -769,8 +779,9 @@ void RunMainLoop(void) {
         running = false;
     }
     if (running) {
-        (void)RayTracingDeepRenderDesktopHost_BeginRun(
-            s_deepRenderStartFrameIndex, animSettings.frameLimit);
+        if (!RayTracingDeepRenderDesktopHost_BeginRun(
+                s_deepRenderStartFrameIndex, animSettings.frameLimit) && window &&
+            (SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN)) SDL_ShowWindow(window);
     }
     
     while ((running && !quitRequested) ||
@@ -887,25 +898,28 @@ void RunMainLoop(void) {
         SDL_Delay(16);  // Prevent CPU overload, ~60FPS
     }
  
+    bool review_still = animSettings.frameLimit == 1 && !animSettings.autoMP4 &&
+                        RayTracingDeepRenderDesktopHost_CompletedSuccessfully();
     if (animSettings.deepRenderMode && !quitRequested &&
-        !RayTracingDeepRenderDesktopHost_IsSelected()) {
-        printf("Deep render mode complete. Press close on the window to exit.\n");
-        bool waitingForExit = true;
-        SDL_Event event; 
-        while (waitingForExit && !quitRequested) {
-        while (SDL_PollEvent(&event)) {
-            if (event.type == SDL_QUIT ||
-                (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE)) {
-                waitingForExit = false; // return to menu
-            } else if (event.type == SDL_KEYDOWN) {
-                if (animation_handle_text_zoom_shortcut(&event.key)) {
-                    continue;
-                }
-                animation_handle_fluid_overlay_key(event.key.keysym.sym);
+        (!RayTracingDeepRenderDesktopHost_IsSelected() || review_still)) {
+        if (review_still) SDL_SetWindowTitle(window, "optiC — Frame saved • Esc to return to menu");
+        bool redraw = review_still;
+        SDL_Event event;
+        while (!quitRequested) {
+            if (redraw) {
+                redraw = !RayTracingDeepRenderDesktopHost_DrawStill(window, renderer);
+                if (render_device_lost()) break;
             }
+            if (!SDL_WaitEventTimeout(&event, redraw ? 60 : 250)) continue;
+            if (event.type == SDL_QUIT ||
+                (event.type == SDL_WINDOWEVENT && event.window.windowID == SDL_GetWindowID(window) &&
+                 event.window.event == SDL_WINDOWEVENT_CLOSE) ||
+                (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_ESCAPE)) break;
+            if (review_still && event.type == SDL_WINDOWEVENT) redraw = true;
+            if (!review_still && event.type == SDL_KEYDOWN &&
+                !animation_handle_text_zoom_shortcut(&event.key))
+                animation_handle_fluid_overlay_key(event.key.keysym.sym);
         }
-        SDL_Delay(10);
-    }
     }
     AnimationExportRenderMetricsDatasetIfEnabled();
 }
@@ -942,6 +956,38 @@ int AnimationRunAppSession(void) {
             SaveAllSettings();
         }
 
+        // Initialize animation
+        int init_status = AnimationInit();
+        if (init_status != 0) {
+            const char *detail = init_status == -2 ? "Could not restore the selected scene. Check the scene and its linked assets." :
+                ray_tracing_runtime_host_last_failure_detail();
+            MenuReportRenderFailure(detail, animSettings.startFrameIndex, false);
+            continue;
+        }
+
+        // AnimationInit reloads persisted paths. Apply transient output overrides
+        // afterwards and restore them before saving the next menu session.
+        // A diagnostic pass must never replace final frames or resume an existing sequence.
+        char previous_dir[sizeof(animSettings.frameDir)];
+        bool previous_resume = animSettings.resumeFromExistingFrames;
+        bool study = animSettings.reviewOpaque3D;
+        if (study) {
+            snprintf(previous_dir,sizeof(previous_dir),"%s",animSettings.frameDir);
+            char path[sizeof(previous_dir)];
+            size_t len = strlen(previous_dir);
+            const char *separator = len && previous_dir[len - 1] == '/' ? "" : "/";
+            int written = snprintf(path, sizeof(path), "%s%sopaque-study-%lld-%u",
+                                   previous_dir, separator, (long long)time(NULL), SDL_GetTicks());
+            if (!len || written < 0 || written >= (int)sizeof(path) ||
+                !config_io_ensure_directory_exists(previous_dir) || mkdir(path, 0700) != 0) {
+                AnimationCleanup();
+                MenuReportRenderFailure("Cannot create a new study folder. Check the frame directory.",
+                                        animSettings.startFrameIndex, false);
+                continue;
+            }
+            snprintf(animSettings.frameDir,sizeof(animSettings.frameDir),"%s",path);
+            animSettings.resumeFromExistingFrames=false;
+        }
         // Print selected settings
         printf("Selected Mode: %s\n",
                animSettings.interactiveMode ? "Interactive" :
@@ -967,18 +1013,18 @@ int AnimationRunAppSession(void) {
             }
         }
 
-        // Initialize animation
-        if (AnimationInit() != 0) {
-            printf("Error: Animation initialization failed. Exiting program.\n");
-            return -1;
-        }
-
         t_increment = 1.0 / animSettings.framesForTravel;
 
         printf("Starting animation loop...\n");
         RunMainLoop();
 
-        if (animSettings.autoMP4 && animSettings.deepRenderMode &&
+        int failed_frame = 0;
+        const char *failure = RayTracingDeepRenderDesktopHost_Failure(&failed_frame);
+        if (failure && !quitRequested)
+            MenuReportRenderFailure(failure, failed_frame,
+                animSettings.integratorMode3D == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL);
+
+        if (!study && animSettings.autoMP4 && animSettings.deepRenderMode &&
             (!RayTracingDeepRenderDesktopHost_IsSelected() ||
              RayTracingDeepRenderDesktopHost_CompletedSuccessfully())) {
             RayTracingRenderExportStatus export_status;
@@ -993,6 +1039,10 @@ int AnimationRunAppSession(void) {
         }
 
         AnimationCleanup();
+        if (study) {
+            snprintf(animSettings.frameDir,sizeof(animSettings.frameDir),"%s",previous_dir);
+            animSettings.resumeFromExistingFrames=previous_resume;
+        }
         SaveAllSettings();
 
         // If run ended without a quit request, drop back to the menu

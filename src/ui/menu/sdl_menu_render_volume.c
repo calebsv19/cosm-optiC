@@ -20,7 +20,10 @@ static bool volume_option_is_selected(const VolumeSourceOption *option) {
 void menu_render_format_volume_button_label(MenuRuntimeState* state,
                                             char *out,
                                             size_t out_size) {
-    (void)state;
+    if (state && state->volumeDropdownOpen) {
+        snprintf(out, out_size, "Back to scenes");
+        return;
+    }
     volume_source_ui_format_active_button_label(out, out_size);
 }
 
@@ -34,24 +37,13 @@ void menu_render_draw_volume_dropdown(SDL_Renderer *renderer,
     SDL_Rect panel_rect = {0, 0, 0, 0};
     if (!state || !buttons) return;
 
-    {
-        int available = 0;
-        panel_rect.x = buttons->attachVolumeRect.x;
-        panel_rect.y = buttons->volumeClearRect.y + buttons->volumeClearRect.h + 6;
-        panel_rect.w = (buttons->inputRootApplyRect.x + buttons->inputRootApplyRect.w) - panel_rect.x;
-        available = (screen_layout ? (screen_layout->leftPanelRect.y + screen_layout->leftPanelRect.h - 18)
-                                   : SDL_MENU_RENDER_MANIFEST_FALLBACK_BOTTOM_Y) - panel_rect.y;
-        panel_rect.h = SDL_MENU_RENDER_MANIFEST_PANEL_MIN_HEIGHT;
-        if (available > SDL_MENU_RENDER_MANIFEST_PANEL_MIN_HEIGHT) panel_rect.h = available;
-        if (panel_rect.h > SDL_MENU_RENDER_MANIFEST_PANEL_MAX_HEIGHT) {
-            panel_rect.h = SDL_MENU_RENDER_MANIFEST_PANEL_MAX_HEIGHT;
-        }
-    }
-
-    {
-        const int min_h = SDL_MENU_MANIFEST_ITEM_HEIGHT +
-                          SDL_MENU_RENDER_MANIFEST_ITEM_PADDING * 2 + 4;
-        if (panel_rect.h < min_h) panel_rect.h = min_h;
+    // The source lists are mutually exclusive and share one scroll viewport.
+    if (screen_layout) panel_rect = screen_layout->manifestReserveRect;
+    if (panel_rect.w <= 0 || panel_rect.h <= 0) {
+        panel_rect.x = buttons->inputRootValueRect.x;
+        panel_rect.y = buttons->loadSceneRect.y + buttons->loadSceneRect.h + 6;
+        panel_rect.w = buttons->inputRootApplyRect.x + buttons->inputRootApplyRect.w - panel_rect.x;
+        panel_rect.h = buttons->inputRootValueRect.y - panel_rect.y - 6;
     }
     if (panel_rect.w <= 0 || panel_rect.h <= 0) {
         state->volumePanelRect = (SDL_Rect){0, 0, 0, 0};
@@ -122,7 +114,7 @@ void menu_render_draw_volume_dropdown(SDL_Renderer *renderer,
             int item_y = list_y + y_offset + (i - first_index) * SDL_MENU_MANIFEST_ITEM_HEIGHT;
             SDL_Rect item_rect = {list_x, item_y, list_w, SDL_MENU_MANIFEST_ITEM_HEIGHT};
             bool is_selected = volume_option_is_selected(&state->volumeOptions[i]);
-            if (item_y > list_y + list_h - SDL_MENU_MANIFEST_ITEM_HEIGHT) break;
+            if (item_y >= list_y + list_h) break;
 
             if (has_shared_palette) {
                 SDL_Color fill = is_selected ? palette.accent_primary : palette.button_fill;

@@ -1,3 +1,4 @@
+#include "menu_scene_metadata.h"
 #include "ui/scene_source_ui_labels.h"
 
 #include <stdbool.h>
@@ -39,7 +40,7 @@ static RuntimeSceneVolumeUiState scene_source_ui_resolve_runtime_volume_state(
     int default_kind = VOLUME_SOURCE_NONE;
     char default_path[PATH_MAX] = {0};
     const bool has_default =
-        runtime_scene_volume_defaults_resolve(runtime_scene_path,
+        menu_scene_metadata_pair(runtime_scene_path,
                                               &default_kind,
                                               default_path,
                                               sizeof(default_path));

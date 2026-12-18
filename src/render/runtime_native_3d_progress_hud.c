@@ -33,6 +33,7 @@ typedef struct RuntimeNative3DProgressHUDState {
     RayTracing3DIntegratorId integratorId;
     uint64_t frameStartCounter;
     uint64_t frameCompleteCounter;
+    int spectralSamples;
     int startedSubpasses;
     int completedSubpasses;
     int totalSubpasses;
@@ -110,7 +111,9 @@ static const char* runtime_native_3d_progress_hud_integrator_label(
         case RAY_TRACING_3D_INTEGRATOR_DISNEY:
             return "Disney";
         case RAY_TRACING_3D_INTEGRATOR_DISNEY_V2:
-            return "Disney v2";
+            return "Disney V2";
+        case RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL:
+            return "Disney V3";
         default:
             return "Native 3D";
     }
@@ -443,6 +446,12 @@ void RuntimeNative3DProgressHUD_BeginFrame(RayTracing3DIntegratorId integrator_i
     state->eta.displayRemainingSeconds = 0.0;
 }
 
+void RuntimeNative3DProgressHUD_SetSpectralSamples(int samples) {
+    RuntimeNative3DProgressHUDState* state = &g_runtime_native_3d_progress_hud;
+    if (state->active && state->integratorId == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL)
+        state->spectralSamples = samples > 0 ? samples : 0;
+}
+
 void RuntimeNative3DProgressHUD_UpdateTemporal(int started_subpasses,
                                                int completed_subpasses,
                                                int total_subpasses) {
@@ -536,6 +545,7 @@ void RuntimeNative3DProgressHUD_Snapshot(RuntimeNative3DProgressHUDSnapshot* out
     memset(out_snapshot, 0, sizeof(*out_snapshot));
     out_snapshot->active = state->active;
     out_snapshot->integratorId = state->integratorId;
+    out_snapshot->spectralSamples = state->spectralSamples;
     out_snapshot->startedSubpasses = state->startedSubpasses;
     out_snapshot->completedSubpasses = state->completedSubpasses;
     out_snapshot->totalSubpasses = state->totalSubpasses;
@@ -606,7 +616,11 @@ void RuntimeNative3DProgressHUD_Draw(SDL_Renderer* renderer) {
                                                        frame_estimate_value,
                                                        sizeof(frame_estimate_value));
     }
-    if (estimated_batch_remaining_seconds < 0.0) {
+    // Before a whole frame or pass has finished, only the frame ETA is known.
+    if (estimated_batch_remaining_seconds < 0.0 ||
+        (runtime_native_3d_progress_hud_remaining_full_frames(state) > 0 &&
+         (estimated_batch_remaining_seconds <= 0.0 ||
+          runtime_native_3d_progress_hud_estimated_full_frame_seconds(state) <= 0.0))) {
         (void)snprintf(batch_estimate_value, sizeof(batch_estimate_value), "--");
     } else {
         runtime_native_3d_progress_hud_format_duration(estimated_batch_remaining_seconds,
@@ -629,7 +643,12 @@ void RuntimeNative3DProgressHUD_Draw(SDL_Renderer* renderer) {
                        display_frame_index,
                        state->pathFrameCount);
     }
-    (void)snprintf(subpass_line,
+    if (state->integratorId == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL) {
+        if (state->spectralSamples > 0)
+            snprintf(subpass_line, sizeof(subpass_line), "%d SPP", state->spectralSamples);
+        else
+            snprintf(subpass_line, sizeof(subpass_line), "Spectral");
+    } else (void)snprintf(subpass_line,
                    sizeof(subpass_line),
                    "pass %d/%d",
                    state->startedSubpasses > 0 ? state->startedSubpasses : 1,

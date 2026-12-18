@@ -331,6 +331,10 @@ bool SaveAnimationConfigChecked(void) {
     json_object_object_add(config, "integratorMode", json_object_new_int(animSettings.integratorMode));
     json_object_object_add(config, "integratorMode3D", json_object_new_int(animSettings.integratorMode3D));
     json_object_object_add(config, "previewDuration", json_object_new_double(animSettings.previewDuration));
+    json_object_object_add(config, "spectralEV3D", json_object_new_int(animSettings.spectralEV3D));
+    json_object_object_add(config, "spectralComponents3D", json_object_new_boolean(animSettings.spectralComponents3D));
+    json_object_object_add(config, "spectralSamples3D", json_object_new_int(animSettings.spectralSamples3D));
+    json_object_object_add(config, "spectralDepth3D", json_object_new_int(animSettings.spectralDepth3D));
     json_object_object_add(config, "pathSamplesPerPixel", json_object_new_int(animSettings.pathSamplesPerPixel));
     json_object_object_add(config, "pathMaxDepth", json_object_new_int(animSettings.pathMaxDepth));
     json_object_object_add(config, "pathDirectLighting", json_object_new_boolean(animSettings.pathDirectLighting));
@@ -570,6 +574,14 @@ void LoadAnimationConfig(void) {
     if (json_object_object_get_ex(config, "fps", &temp)) {
         animSettings.fps = json_object_get_int(temp);
         animSettings.frameDuration = (animSettings.fps > 0) ? 1.0 / animSettings.fps : 1.0 / 30.0;
+        // Keep fractional timeline rates only when consistent with the integer FPS field.
+        if (json_object_object_get_ex(config, "frameDuration", &temp) &&
+            json_object_is_type(temp, json_type_double)) {
+            const double duration = json_object_get_double(temp);
+            if (duration >= 1.0 / 240 && duration <= 1.0 &&
+                (int)(1.0 / duration + 0.5) == animSettings.fps)
+                animSettings.frameDuration = duration;
+        }
     }
     if (json_object_object_get_ex(config, "inputRoot", &temp) && json_object_is_type(temp, json_type_string)) {
         const char* path = json_object_get_string(temp);
@@ -693,6 +705,18 @@ void LoadAnimationConfig(void) {
     } else {
         animSettings.previewDuration = 5.0;
     }
+    animSettings.spectralEV3D = 0;
+    if (json_object_object_get_ex(config,"spectralEV3D",&temp) && json_object_get_int(temp)>=-8 && json_object_get_int(temp)<=8)
+        animSettings.spectralEV3D = json_object_get_int(temp);
+    animSettings.spectralComponents3D = json_object_get_boolean(json_object_object_get(config,"spectralComponents3D"));
+    animSettings.spectralSamples3D = 8;
+    animSettings.spectralDepth3D = 6;
+    if (json_object_object_get_ex(config, "spectralSamples3D", &temp) &&
+        json_object_is_type(temp,json_type_int) && json_object_get_int(temp)>=1 && json_object_get_int(temp)<=512)
+        animSettings.spectralSamples3D = json_object_get_int(temp);
+    if (json_object_object_get_ex(config, "spectralDepth3D", &temp) &&
+        json_object_is_type(temp,json_type_int) && json_object_get_int(temp)>=1 && json_object_get_int(temp)<=12)
+        animSettings.spectralDepth3D = json_object_get_int(temp);
     if (json_object_object_get_ex(config, "pathSamplesPerPixel", &temp))
         animSettings.pathSamplesPerPixel = json_object_get_int(temp);
     if (json_object_object_get_ex(config, "pathMaxDepth", &temp))

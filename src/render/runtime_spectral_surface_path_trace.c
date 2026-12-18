@@ -1,3 +1,4 @@
+#include "runtime_spectral_native_transport.h"
 #include "runtime_spectral_glass.h"
 #include "runtime_spectral_surface_path_internal.h"
 #include "runtime_spectral_surface_path_budget.h"
@@ -225,6 +226,7 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
     const RuntimeScene3D *scene=context->scene;
     PathSignal signal={0};
     double beta=initial_beta,previous_pdf=state.previous_pdf;
+    int native_interior = -1;
     int depth=state.depth,previous_depth=state.previous_depth,volume_events=state.volume_events;
     bool inside_glass=state.inside_glass,delta_tail=state.delta_tail,after_diffuse=state.after_diffuse,last_nondelta_volume=state.last_nondelta_volume;
     /* Only the single-object route admits recursive splits. */
@@ -544,6 +546,43 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             const char *id=scene->primitives[hit.primitiveIndex].source.objectId;
             Vec3 normal=HitInfo3D_BoundaryNormal(&hit),view=vec3_scale(ray.direction,-1);
             bool front=vec3_dot(normal,view)>0;
+            bool exiting = native_interior == hit.primitiveIndex;
+            if (exiting) beta *= exp(-material.absorption_per_m * hit.t);
+            if (material.emission > 0) {
+                const RuntimeEmissiveLightSet3D *set = &scene->emissiveLightSet;
+                double pdf = native_emitter_pdf(set, native_emitter(set,hit.triangleIndex),ray.direction,hit.t);
+                double weight = !event || delta_tail || !pdf ? 1 : mis_weight(previous_pdf,pdf);
+                double value = beta * material.emission * fabs(vec3_dot(hit.normal,view)) * weight;
+                spectral_nonscattered_add(&signal,value,previous_depth,volume_events,after_diffuse,gr,gt);
+                add_signal(&signal,value,previous_depth,volume_events);
+                if (value > 0) ++stats->native_emission_hits;
+                RuntimeSpectralPathEvent *emitted = spectral_path_event(trace,"surface_emission",id,
+                    "native_rgb_emission",hit.position,ray.direction,nm,beta,beta,depth,volume_events);
+                if (emitted) { emitted->contribution=value; emitted->mis_weight=weight; emitted->light_pdf=pdf; }
+            }
+            // Choose one lobe with its physical mixture probability. A ray
+            // leaving the same solid already paid the coverage on entry.
+            if (material.transmission > 0 && (exiting || spectral_path_random(rng) < material.transmission)) {
+                ++stats->surface_events;
+                if (!spectral_can_continue(p->max_depth,reserve,depth,gr+gt+1)) {
+                    ++stats->limited; ++stats->depth_limited; return signal;
+                }
+                bool reflected = false;
+                double before = beta;
+                if (!native_glass_step(&material,&hit,exiting,&ray,rng,&beta,&reflected)) {
+                    ++stats->absorbed; ++stats->bsdf_rejected; return signal;
+                }
+                if (reflected) { ++gr; ++stats->glass_reflections; }
+                else {
+                    ++gt; ++stats->glass_transmissions;
+                    native_interior = exiting || material.thin_walled ? -1 : hit.primitiveIndex;
+                }
+                spectral_path_event(trace,"dielectric",id,reflected?"native_reflection":"native_transmission",
+                                    hit.position,ray.direction,nm,before,beta,depth,volume_events);
+                previous_depth=depth++;
+                delta_tail=true;
+                continue;
+            }
             int thermal = spectral_thermal_plane_index(context, hit.primitiveIndex);
             if (measure!=SPECTRAL_LINE && thermal >= 0 && context->thermal_planes[thermal].emits &&
                 (front || p->emission[thermal].two_sided)) {
@@ -650,6 +689,11 @@ static PathSignal trace_path(const RuntimeSpectralSurfacePath *context, Ray3D ra
             }
             double epsilon=context->glass_primitive>=0 ? boundary_epsilon(hit.position) : 1e-7;
             position=vec3_add(hit.position,vec3_scale(normal,epsilon));
+            if (context->native_transport && scene->emissiveLightSet.candidateCount > 0) {
+                double value = beta * native_emitter_sample(context,&material,&hit,position,view,nm,can_continue,rng);
+                if (value > 0) ++stats->native_emitter_connections;
+                add_signal(&signal,value,depth,volume_events);
+            }
             /* A surface vertex retains its area/sky/native light proposal even
              * after earlier fog collisions. Its BSDF-hit MIS uses that same PDF. */
             /* Choose before light sampling, independent of shadow visibility. */

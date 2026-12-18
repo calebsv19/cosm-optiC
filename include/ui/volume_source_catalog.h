@@ -6,7 +6,7 @@
 
 typedef struct {
     char path[PATH_MAX];
-    int kind;
+    int kind; /* VolumeSourceKind for animation config and UI selection. */
 } VolumeSourceCatalogEntry;
 
 size_t volume_source_catalog_collect(VolumeSourceCatalogEntry *out_entries,

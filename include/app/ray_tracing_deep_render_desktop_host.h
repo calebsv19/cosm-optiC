@@ -33,8 +33,10 @@ bool RayTracingDeepRenderDesktopHost_SubmitFrame(SDL_Window* window,
                                                 double light_y,
                                                 int* frame_counter,
                                                 bool* running);
+bool RayTracingDeepRenderDesktopHost_DrawStill(SDL_Window *window, SDL_Renderer *renderer);
 bool RayTracingDeepRenderDesktopHost_HasActiveWork(void);
 bool RayTracingDeepRenderDesktopHost_IsSelected(void);
+const char *RayTracingDeepRenderDesktopHost_Failure(int *frame);
 bool RayTracingDeepRenderDesktopHost_CompletedSuccessfully(void);
 void RayTracingDeepRenderDesktopHost_Shutdown(void);
 

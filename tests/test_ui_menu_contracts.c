@@ -1,3 +1,6 @@
+#include "../src/ui/menu/menu_setup.h"
+#include "../src/ui/menu/menu_run_actions.h"
+#include "../src/ui/menu/menu_render_start.h"
 #include "ui/menu_numeric_controls.h"
 #include "ui/sdl_menu_input.h"
 #include <limits.h>
@@ -693,6 +696,17 @@ static int test_menu_resume_panel_layout_owns_frame_resume_controls(void) {
     menu_layout_build_base(NULL, &state, TEST_MENU_WIDTH, TEST_MENU_HEIGHT, &screen);
     menu_resume_panel_build_layout(NULL, &state, &screen, &resume);
 
+    assert_true("run_options_in_3d", resume.count > 0);
+    for (int i = 0; i < resume.count; ++i) {
+        SDL_Rect r = resume.items[i].rect;
+        assert_true("run_item_inside_panel", r.x >= resume.panelRect.x &&
+                    test_rect_right(&r) <= test_rect_right(&resume.panelRect) &&
+                    test_rect_bottom(&r) <= test_rect_bottom(&resume.panelRect));
+        for (int j = 0; j < i; ++j)
+            assert_true("run_actions_disjoint", !SDL_HasIntersection(&r, &resume.items[j].rect));
+    }
+    menu_numeric_apply(&state, &animSettings.fps, 48);
+    assert_true("fps_updates_duration", fabs(animSettings.frameDuration - 1.0/48) < 1e-10);
     assert_true("menu_resume_panel_inside_zone_left",
                 resume.panelRect.x >= screen.centerResumeRect.x);
     assert_true("menu_resume_panel_inside_zone_right",
@@ -846,6 +860,11 @@ static int test_menu_batch_panel_header_does_not_overlap_route_rows(void) {
     menu_layout_finalize_with_buttons(&screen, &buttons, &state);
     menu_batch_panel_build_layout(NULL, &state, &screen, &batch);
 
+    assert_true("batch_fps_does_not_overlap_clear",
+                test_rect_bottom(&batch.fpsValueRect) < batch.clearFramesRect.y);
+    assert_true("batch_actions_inside_panel",
+                test_rect_bottom(&batch.makeVideoRect) <= test_rect_bottom(&batch.panelRect) &&
+                test_rect_right(&batch.videoRootApplyRect) <= test_rect_right(&batch.panelRect));
     assert_true("menu_batch_header_label_inside_panel",
                 batch.videoFileLabelRect.y >= batch.panelRect.y + MENU_PANEL_CHROME_TITLE_BAND);
     assert_true("menu_batch_header_divider_below_label",
@@ -935,6 +954,16 @@ static int test_integrator_catalog_menu_routes_by_space_mode(void) {
                 buttons.denoiseRect.x >= screen.centerControlsRect.x &&
                 buttons.denoiseRect.x + buttons.denoiseRect.w <=
                     screen.centerControlsRect.x + screen.centerControlsRect.w);
+    animSettings.integratorMode3D = RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL;
+    state.rendererControlsTab = MENU_RENDERER_CONTROLS_CAUSTICS;
+    menu_render_build_button_layout(NULL, &state, &screen, &buttons);
+    assert_true("spectral_hides_inactive_filter_and_photon_controls",
+                state.rendererControlsTab == MENU_RENDERER_CONTROLS_PERFORMANCE &&
+                !buttons.denoiseRect.w && !buttons.rendererCausticsTabRect.w && buttons.upscaleModeRect.w);
+    animSettings.integratorMode3D = RAY_TRACING_3D_INTEGRATOR_DISNEY_V2;
+    menu_render_build_button_layout(NULL, &state, &screen, &buttons);
+    assert_true("v2_restores_filter_and_photon_controls",
+                buttons.denoiseRect.w && buttons.rendererCausticsTabRect.w);
     assert_true("integrator_menu_performance_tile_buttons_share_top_row",
                 buttons.tileRect.y == buttons.tilePreviewRect.y);
     assert_true("integrator_menu_performance_tile_size_slider_present",
@@ -1578,6 +1607,7 @@ static int test_menu_slider_layout_routes_bounce_controls_by_space_mode(void) {
     found_legacy_bounce = false;
     found_legacy_roulette = false;
     animSettings.spaceMode = SPACE_MODE_3D;
+    animSettings.integratorMode3D = RAY_TRACING_3D_INTEGRATOR_DISNEY_V2;
     animSettings.bounceDepth3D = 4;
     animSettings.rouletteThreshold3D = 0.02;
     menu_layout_build_base(NULL, &state, TEST_MENU_WIDTH, TEST_MENU_HEIGHT, &screen);
@@ -1611,6 +1641,53 @@ static int test_menu_slider_layout_routes_bounce_controls_by_space_mode(void) {
     assert_true("menu_slider_layout_3d_roulette_synced",
                 state.rouletteThreshold3DSliderValue == 20);
 
+    animSettings.meshImportNormalMode = RAY_TRACING_MESH_IMPORT_NORMAL_MODE_SMOOTH;
+    menu_setup_begin();
+    assert_true("smooth_default_applies_to_render", animSettings.reviewNormals3D == 2);
+    menu_run_action(RUN_NORMAL, &state);
+    assert_true("authored_override_preserves_default", animSettings.reviewNormals3D == 0 &&
+                animSettings.meshImportNormalMode == RAY_TRACING_MESH_IMPORT_NORMAL_MODE_SMOOTH);
+    menu_setup_begin();
+    assert_true("next_menu_restores_smooth", animSettings.reviewNormals3D == 2);
+    animSettings.meshImportNormalMode = RAY_TRACING_MESH_IMPORT_NORMAL_MODE_CREASE_AWARE;
+    animSettings.meshImportCreaseAngleDegrees = 55;
+    menu_apply_mesh_normal_default();
+    assert_true("crease_default_applies_angle", animSettings.reviewNormals3D == 3 && animSettings.reviewCrease3D == 55);
+    animSettings.meshImportNormalMode = RAY_TRACING_MESH_IMPORT_NORMAL_MODE_NONE;
+    menu_apply_mesh_normal_default();
+    assert_true("flat_default_applies_to_render", animSettings.reviewNormals3D == 1);
+    animSettings.deepRenderMode = true;
+    animSettings.sceneSource = SCENE_SOURCE_CONFIG_2D;
+    animSettings.integratorMode3D = RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL;
+    animation_config_set_volume_source_selection(&animSettings, VOLUME_SOURCE_PACK, "external.pack");
+    char reason[256] = {0};
+    assert_true("v3_blocks_external_volume_before_start",
+                !MenuValidateRenderStart(reason,sizeof(reason)) && strstr(reason,"Disney V2"));
+    animSettings.volumeInteractionEnabled = false;
+    assert_true("disabled_attachment_preserved",
+                MenuValidateRenderStart(reason,sizeof(reason)) && !strcmp(animSettings.volumeSourcePath,"external.pack"));
+    animSettings.temporalFrames3D = 16;
+    animSettings.spectralSamples3D = 23;
+    animSettings.frameLimit = 890;
+    const int modes[] = {RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL,
+                         RAY_TRACING_3D_INTEGRATOR_DIRECT_LIGHT, RAY_TRACING_3D_INTEGRATOR_DISNEY_V2};
+    for (size_t m = 0; m < SDL_arraysize(modes); ++m) {
+        animSettings.integratorMode3D = modes[m];
+        menu_render_build_slider_layout(NULL, &state, &screen, &sliders);
+        bool passes = false, spp = false, depth = false, limit = false, bounce = false;
+        for (size_t i = 0; i < sliders.count; ++i) {
+            int *v = sliders.items[i].value;
+            passes |= v == &state.temporalFrames3DSliderValue;
+            spp |= v == &animSettings.spectralSamples3D;
+            depth |= v == &animSettings.spectralDepth3D;
+            limit |= v == &animSettings.frameLimit;
+            bounce |= v == &state.bounceDepth3DSliderValue;
+        }
+        assert_true("mode_routes_sampling_controls", limit && spp == (m == 0) && depth == spp &&
+                    passes == (m == 2) && bounce == passes);
+        assert_true("mode_preserves_separate_sampling_values", animSettings.temporalFrames3D == 16 &&
+                    animSettings.spectralSamples3D == 23 && animSettings.frameLimit == 890);
+    }
     animSettings = saved_anim;
     return 0;
 }
@@ -2240,9 +2317,26 @@ static int test_volume_source_catalog_collects_bundle_and_direct_files(void) {
     assert_true("volume_source_catalog_write_pack", write_text_file(pack_path, "pack"));
     assert_true("volume_source_catalog_write_vf3d", write_text_file(vf3d_path, "vf3d"));
 
+    char scene_json[PATH_MAX], volume_json[PATH_MAX];
+    snprintf(scene_json,sizeof(scene_json),"%s/scene_runtime.json", child_dir);
+    snprintf(volume_json,sizeof(volume_json),"%s/smoke.json", child_dir);
+    assert_true("volume_write_unrelated_json",write_text_file(scene_json,"{}"));
+    assert_true("volume_write_named_manifest",write_text_file(volume_json,
+        "{\"frame_contract\":\"vf3d\",\"frames\":[{}]}"));
     roots[0] = root;
     count = volume_source_catalog_collect(entries, 16, roots, 1, "");
     assert_true("volume_source_catalog_count_nonzero", count >= 3u);
+    assert_true("volume_excludes_unrelated_json", !test_volume_catalog_entry_path(entries,count,scene_json));
+    assert_true("volume_preserves_named_manifest", test_volume_catalog_entry_path(entries,count,volume_json));
+    remove(scene_json);
+    remove(volume_json);
+    bool raw = false, pack = false, bundle = false;
+    for (size_t i = 0; i < count; ++i) {
+        if (strstr(entries[i].path,"/frame_000000.vf3d")) raw = entries[i].kind == VOLUME_SOURCE_RAW_VF3D;
+        if (strstr(entries[i].path,"/frame_000000.pack")) pack = entries[i].kind == VOLUME_SOURCE_PACK;
+        if (strstr(entries[i].path,"/scene_bundle.json")) bundle = entries[i].kind == VOLUME_SOURCE_MANIFEST;
+    }
+    assert_true("volume_catalog_uses_config_kinds", raw && pack && bundle);
     assert_true("volume_source_catalog_has_bundle",
                 test_volume_catalog_entry_path(entries, count, bundle_path));
     assert_true("volume_source_catalog_has_pack",
@@ -2634,6 +2728,19 @@ int run_test_ui_menu_contract_tests(void) {
     test_scene_source_catalog_runtime_discovery_is_filename_based();
     test_volume_source_catalog_collects_bundle_and_direct_files();
     test_menu_state_manifest_label_uses_scene_directory_name();
+    {
+        MenuRuntimeState library={0};
+        ManifestOption row={.source=SCENE_SOURCE_RUNTIME_SCENE,.name="runtime: dragon_bunny_plane_v4"};
+        int saved_mode=animSettings.spaceMode;
+        animSettings.spaceMode=SPACE_MODE_3D;
+        strcpy(library.sceneFilter,"Bunny");
+        assert_true("library filter accepts mixed case",menu_state_manifest_option_visible(&library,&row));
+        strcpy(library.sceneFilter,"v3");
+        assert_true("library filter distinguishes versions",!menu_state_manifest_option_visible(&library,&row));
+        library.sceneFilter[0]=0;
+        assert_true("clear restores scene",menu_state_manifest_option_visible(&library,&row));
+        animSettings.spaceMode=saved_mode;
+    }
     test_menu_state_manifest_option_visibility_matrix();
     test_scene_source_ui_runtime_labels_expose_paired_and_disabled_state();
     test_volume_source_ui_labels_expose_auto_custom_and_none();

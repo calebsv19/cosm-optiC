@@ -1,3 +1,4 @@
+#include "../src/render/runtime_spectral_native_transport.h"
 #include "render/fast_rng.h"
 #include "render/runtime_spectral_observer.h"
 #include "render/runtime_spectral_profile.h"
@@ -207,8 +208,47 @@ static void test_boundaries(void) {
     RuntimeSpectral_Free(disabled);
 }
 
+static void test_native_rgb_transport(void) {
+    RuntimeMaterialPayload3D payload = {.valid=true, .baseColorR=1, .baseColorB=.1,
+        .emissive=.5, .transparency=.66, .opticalIor=1.45, .absorptionDistance=2};
+    RuntimeOpaqueResponse3D response;
+    assert_true("native_preserves_mixed_glass_emitter",
+        spectral_native_response(&payload,NULL,true,&response) &&
+        payload.emissive==.5 && payload.transparency==.66 && response.baseColor.x==1);
+    assert_true("explicit_profile_remains_strict", !spectral_native_response(&payload,NULL,false,&response));
+    near_value("native_emitter_rgb_red",spectral_native_emission(&payload,630,1),.5,1e-12);
+    near_value("native_emitter_rgb_blue",spectral_native_emission(&payload,430,1),.05,1e-12);
+    payload.opticalIor=NAN;
+    assert_true("native_invalid_ior_rejected", !spectral_native_response(&payload,NULL,true,&response));
+    RuntimeEmissiveLightCandidate3D faces[2] = {
+        {.triangleIndex=2}, {.triangleIndex=7,.weight=3,.area=2,.normal={0,0,1}}};
+    RuntimeEmissiveLightSet3D set={.valid=true,.candidateCount=2,.totalWeight=4,.candidates=faces};
+    assert_true("native_missing_face",!native_emitter(&set,3));
+    near_value("native_area_to_solid_angle",native_emitter_pdf(&set,native_emitter(&set,7),
+        vec3(0,0,-1),2),1.5,1e-12);
+    HitInfo3D hit={.normal={0,0,1},.geometricNormal={0,0,1},.shadingNormal={0,0,1}};
+    PathMaterial glass={.transmission=1,.ior=1.5,.interface_tint=.8};
+    int transmitted=0, reflected=0;
+    for (unsigned i=0;i<256;i++) {
+        Ray3D ray=RuntimeRay3D_Make(vec3(0,0,1),vec3(0,0,-1));
+        PathRandom rng=spectral_path_random_init(i,19,0,false);
+        double beta=1;
+        bool reflection=false;
+        assert_true("native_glass_valid",native_glass_step(&glass,&hit,false,&ray,&rng,&beta,&reflection));
+        if (reflection) {
+            ++reflected;
+            near_value("native_fresnel_reflection",beta,1,1e-12);
+        } else {
+            ++transmitted;
+            near_value("native_glass_eta_and_tint",beta,.8/(1.5*1.5),1e-12);
+        }
+    }
+    assert_true("native_fresnel_both_branches",transmitted>200 && reflected>0);
+}
+
 int run_test_runtime_spectral(void) {
     int before = test_support_failures();
+    test_native_rgb_transport();
     test_measure_and_grid();
     test_observer();
     test_proposals();

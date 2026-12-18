@@ -22,6 +22,12 @@ typedef enum {
     RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL = 6
 } RayTracing3DIntegratorId;
 
+/* V3 owns its camera samples. Direct lighting also has no outer accumulation. */
+static inline bool RayTracingIntegratorCatalog_UsesTemporalPasses(RayTracing3DIntegratorId id) {
+    return id != RAY_TRACING_3D_INTEGRATOR_DIRECT_LIGHT &&
+           id != RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL;
+}
+
 typedef enum {
     RAY_TRACING_INTEGRATOR_FALLBACK_NONE = 0,
     RAY_TRACING_INTEGRATOR_FALLBACK_2D_INVALID = 1,

@@ -1741,7 +1741,10 @@ static LIGHT_CASE_NOINLINE int test_light_timeline_cubic_operability_and_validit
 
 #undef LIGHT_CASE_NOINLINE
 
+#include "test_scene_upgrade.h"
+
 int run_test_runtime_timeline_light_persistence_tests(void) {
+    test_editor_runtime_upgrade();
     test_light_timeline_responsive_geometry();
     test_light_timeline_roundtrip_and_evaluation();
     test_light_timeline_legacy_path_and_transactional_refusal();

@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "config/config_manager.h"
+#include "render/ray_tracing_integrator_catalog.h"
 #include "editor/scene_editor_material_face_metrics.h"
 #include "editor/scene_editor_material_face_placement.h"
 #include "editor/scene_editor_material_stack.h"
@@ -720,6 +721,13 @@ static bool runtime_material_payload_3d_resolve(int scene_object_index,
     payload.hairOptics = RuntimeHairOptics3D_Normalize(&payload.hairOptics);
 
     if(hit && !RuntimeSurfaceSamplingApply(hit,&payload))payload.valid=false;
+    // Diagnostic pass only. Keep authored objects and source files untouched.
+    if (animSettings.reviewOpaque3D &&
+        animSettings.integratorMode3D == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL) {
+        payload.emissive = 0;
+        payload.transparency = 0;
+        payload.hasGlassTransportOverride = false;
+    }
     *out_payload = payload;
     return payload.valid;
 }

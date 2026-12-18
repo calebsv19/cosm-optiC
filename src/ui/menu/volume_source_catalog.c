@@ -3,6 +3,7 @@
 #endif
 
 #include "ui/volume_source_catalog.h"
+#include "config/config_manager.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -11,6 +12,8 @@
 #include <unistd.h>
 
 #include "import/fluid_volume_import_3d.h"
+#include "import/runtime_scene_volume_defaults.h"
+#include "core_scene.h"
 
 static bool file_exists_regular(const char *path) {
     struct stat st;
@@ -53,7 +56,22 @@ static void maybe_add_supported_path(VolumeSourceCatalogEntry *entries,
     RuntimeVolume3DSourceKind kind = RUNTIME_VOLUME_3D_SOURCE_NONE;
     if (!path || !*path) return;
     if (!fluid_volume_import_3d_classify_path(path, &kind)) return;
-    add_catalog_entry(entries, max_entries, entry_count, path, (int)kind);
+    // Runtime and saved configuration use different numeric IDs.
+    VolumeSourceKind selection;
+    switch (kind) {
+        case RUNTIME_VOLUME_3D_SOURCE_RAW_VF3D: selection = VOLUME_SOURCE_RAW_VF3D; break;
+        case RUNTIME_VOLUME_3D_SOURCE_PACK: selection = VOLUME_SOURCE_PACK; break;
+        case RUNTIME_VOLUME_3D_SOURCE_MANIFEST:
+            // Extension classification also matches scene_runtime.json and editor metadata.
+            // Only inspect regular files here, on the background catalog thread.
+            if (!file_exists_regular(path)) return;
+            if (!core_scene_path_is_scene_bundle(path) &&
+                !runtime_scene_volume_defaults_manifest_is_vf3d(path)) return;
+            selection = VOLUME_SOURCE_MANIFEST;
+            break;
+        default: return;
+    }
+    add_catalog_entry(entries, max_entries, entry_count, path, selection);
 }
 
 static void scan_root(VolumeSourceCatalogEntry *entries,

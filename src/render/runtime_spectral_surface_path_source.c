@@ -80,6 +80,9 @@ bool spectral_path_prepare_sources(RuntimeSpectralSurfacePath *state, char *diag
     if (state->profile->surface_path.native_sources) {
         for (int i = 0; i < scene->lightSet.lightCount; ++i) {
             const RuntimeLightSource3D *light = &scene->lightSet.lights[i];
+            // Sample the actual emitting triangles once, excluding registry proxies.
+            if (state->native_transport && light->origin == RUNTIME_LIGHT_SOURCE_3D_ORIGIN_MATERIAL_EMITTER)
+                continue;
             /* Opt-in thermal scenes use only the sources the author supplied. */
             if (!light->enabled || (thermal &&
                 light->origin == RUNTIME_LIGHT_SOURCE_3D_ORIGIN_COMPAT_SCENE_LIGHT)) continue;

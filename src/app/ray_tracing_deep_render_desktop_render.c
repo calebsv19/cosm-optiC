@@ -38,7 +38,7 @@ static RuntimeNative3DSamplingContext deep_render_desktop_next_sampling(void) {
 static int deep_render_desktop_temporal_frames(
     RayTracing3DIntegratorId integrator_id) {
     int frames = animSettings.temporalFrames3D;
-    if (integrator_id == RAY_TRACING_3D_INTEGRATOR_DIRECT_LIGHT || integrator_id == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL) return 1;
+    if (!RayTracingIntegratorCatalog_UsesTemporalPasses(integrator_id)) return 1;
     if (frames < RUNTIME_3D_TEMPORAL_FRAMES_MIN) {
         frames = RUNTIME_3D_TEMPORAL_FRAMES_MIN;
     }

@@ -1,3 +1,4 @@
+#include "ui/menu_shared_controls.h"
 #include "ui/menu/sdl_menu_render_internal.h"
 
 #include <stdio.h>
@@ -51,7 +52,9 @@ void menu_render_draw_manifest_dropdown(SDL_Renderer *renderer,
     int line_height=18;
     (void)ray_tracing_text_line_height(renderer,font,&line_height);
     if (line_height<18) line_height=18;
-    int item_height=line_height*2+10;
+    bool library=animSettings.spaceMode==SPACE_MODE_3D;
+    int item_height=library?line_height+10:line_height*2+10;
+    state->sceneFilterRect=state->sceneClearRect=(SDL_Rect){0};
     state->manifestItemHeight=item_height;
 
     if (screen_layout && screen_layout->manifestReserveRect.w > 0 &&
@@ -59,7 +62,7 @@ void menu_render_draw_manifest_dropdown(SDL_Renderer *renderer,
         panel_rect = screen_layout->manifestReserveRect;
     } else {
         int available = 0;
-        panel_rect.x = buttons->loadSceneRect.x;
+        panel_rect.x = buttons->inputRootValueRect.x;
         panel_rect.y = buttons->loadSceneRect.y + buttons->loadSceneRect.h + 6;
         panel_rect.w = (buttons->inputRootApplyRect.x + buttons->inputRootApplyRect.w) - panel_rect.x;
         available = (screen_layout ? (screen_layout->leftPanelRect.y + screen_layout->leftPanelRect.h - 18)
@@ -74,7 +77,7 @@ void menu_render_draw_manifest_dropdown(SDL_Renderer *renderer,
     {
         const int min_h = item_height +
                           SDL_MENU_RENDER_MANIFEST_ITEM_PADDING * 2 + 4;
-        if (panel_rect.h < min_h) panel_rect.h = min_h;
+        if (!library && panel_rect.h < min_h) panel_rect.h = min_h;
     }
     if (panel_rect.w <= 0 || panel_rect.h <= 0) {
         state->manifestPanelRect = (SDL_Rect){0, 0, 0, 0};
@@ -110,7 +113,7 @@ void menu_render_draw_manifest_dropdown(SDL_Renderer *renderer,
                  SDL_MENU_RENDER_MANIFEST_SCROLLBAR_WIDTH - 4;
     if (list_w < 40) list_w = 40;
     int list_h = panel_rect.h - SDL_MENU_RENDER_MANIFEST_ITEM_PADDING * 2;
-    state->manifestListRect = (SDL_Rect){list_x, list_y, list_w, list_h};
+
 
     int visible_indices[SDL_MENU_MAX_MANIFEST_OPTIONS];
     int visible_count = 0;
@@ -120,6 +123,40 @@ void menu_render_draw_manifest_dropdown(SDL_Renderer *renderer,
         }
     }
 
+    int filter_h=line_height+12;
+    if (library && list_h>=filter_h+item_height+4) {
+        int full=panel_rect.w-2*SDL_MENU_RENDER_MANIFEST_ITEM_PADDING;
+        int clear=0;
+        ray_tracing_text_measure_utf8(renderer,font,"Clear",&clear,NULL);
+        clear+=22;
+        state->sceneFilterRect=(SDL_Rect){list_x,list_y,full-clear-6,filter_h};
+        state->sceneClearRect=(SDL_Rect){list_x+full-clear,list_y,clear,filter_h};
+        char prompt[144];
+        if (state->sceneFilter[0] || state->filteringScenes)
+            snprintf(prompt,sizeof(prompt),"Find   %s%s",state->sceneFilter,state->filteringScenes?"|":"");
+        else snprintf(prompt,sizeof(prompt),"Search scenes   (%d)",visible_count);
+        menu_shared_controls_button(state,MENU_CONTROL_sceneFilter,renderer,font,&state->sceneFilterRect,
+                                    prompt,state->filteringScenes || state->sceneFilter[0]);
+        menu_shared_controls_button(state,MENU_CONTROL_sceneClear,renderer,font,&state->sceneClearRect,
+                                    "Clear",false);
+        list_y+=filter_h+4;
+        list_h-=filter_h+4;
+    }
+    if (library && list_h>=item_height) {
+        int spare=list_h%item_height;
+        list_y+=spare/2;
+        list_h-=spare;
+    }
+    state->manifestListRect=(SDL_Rect){list_x,list_y,list_w,list_h};
+    if (library && state->revealScene) {
+        for(int row=0;row<visible_count;row++)
+            if(manifest_option_is_selected(&state->manifestOptions[visible_indices[row]])) {
+                int start=(row+1)*item_height-list_h;
+                state->manifestScroll=start>0?(float)start:0;
+                break;
+            }
+        state->revealScene=false;
+    }
     const char *catalog_paths[SDL_MENU_MAX_MANIFEST_OPTIONS];
     for (size_t i=0;i<state->manifestOptionCount;++i) catalog_paths[i]=state->manifestOptions[i].path;
 
@@ -152,7 +189,7 @@ void menu_render_draw_manifest_dropdown(SDL_Renderer *renderer,
     for (int row = first_index; row < visible_count; ++row) {
         int i = visible_indices[row];
         int item_y = list_y + y_offset + (row - first_index) * item_height;
-        if (item_y > list_y + list_h - item_height) break;
+        if (item_y >= list_y + list_h) break;
         SDL_Rect item_rect = {list_x, item_y, list_w, item_height};
         bool is_selected = manifest_option_is_selected(&state->manifestOptions[i]);
         if (has_shared_palette) {
@@ -192,6 +229,23 @@ void menu_render_draw_manifest_dropdown(SDL_Renderer *renderer,
                                      : (SDL_Color){230, 230, 230, 255};
         }
         char label_fit[256];
+        if (library) {
+            // Keep source badges. Only duplicate leaf names need a parent qualifier.
+            const char *name=state->manifestOptions[i].name;
+            if (!strncmp(name,"runtime: ",9)) name+=9;
+            char directory[PATH_MAX], line[PATH_MAX];
+            scene_catalog_directory_label(catalog_paths[i],catalog_paths,state->manifestOptionCount,
+                                          directory,sizeof(directory));
+            char *leaf=strrchr(directory,'/');
+            if (leaf) {
+                *leaf=0;
+                snprintf(line,sizeof(line),"%s   /   %s",name,directory);
+            } else snprintf(line,sizeof(line),"%s",name);
+            menu_render_fit_text_to_width(font,line,item_rect.w-16,label_fit,sizeof(label_fit));
+            ray_tracing_shared_hud_text(renderer,font,
+                (SDL_Rect){item_rect.x+8,item_rect.y+5,item_rect.w-16,line_height},label_fit,text_color);
+            continue;
+        }
         menu_render_fit_text_to_width(font,
                                       state->manifestOptions[i].name,
                                       item_rect.w - 12,
@@ -216,7 +270,7 @@ void menu_render_draw_manifest_dropdown(SDL_Renderer *renderer,
                                     list_x,
                                     list_y + 4,
                                     color,
-                                    "No scene sources found");
+                                    library && state->sceneFilter[0]?"No matches. Clear the search.":"No scene sources found");
     }
     if (clip_was_enabled) {
         SDL_RenderSetClipRect(renderer, &prev_clip);

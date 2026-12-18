@@ -74,6 +74,8 @@ static void merge_band(RuntimeSpectralReadout *out, const SpectralBand *band) {
     total->replaced_source_hits += part->replaced_source_hits;
     total->replaced_volume_source_hits += part->replaced_volume_source_hits;
     total->first_interface_splits += part->first_interface_splits;
+    total->native_emission_hits += part->native_emission_hits;
+    total->native_emitter_connections += part->native_emitter_connections;
     total->thermal_surface_hits += part->thermal_surface_hits;
     total->thermal_volume_segments += part->thermal_volume_segments;
     total->thermal_volume_scattering += part->thermal_volume_scattering;

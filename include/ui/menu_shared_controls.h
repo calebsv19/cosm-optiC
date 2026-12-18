@@ -90,12 +90,16 @@ enum MenuSharedControlKey {
     MENU_CONTROL_resume_resumeToggleRect = 2002,
     MENU_CONTROL_resume_startFrameRect = 2003,
     MENU_CONTROL_resume_nextExistingRect = 2004,
+    MENU_CONTROL_runAction = 2100,
+    MENU_CONTROL_sceneFilter = 4001, MENU_CONTROL_sceneClear = 4002,
+    MENU_CONTROL_SETUP = 5000,
     MENU_CONTROL_WORKSPACE = 3000
 };
 void menu_shared_controls_cancel(MenuRuntimeState *state);
 bool menu_shared_controls_filter_window(MenuRuntimeState *state, SDL_Window *window, const SDL_Event *event);
 void menu_shared_controls_begin(MenuRuntimeState *state);
 void menu_shared_controls_end(MenuRuntimeState *state);
+bool menu_shared_controls_route_key(MenuRuntimeState *,const SDL_Event *, SDL_Event *, unsigned *);
 bool menu_shared_controls_route(MenuRuntimeState *state, const SDL_Event *event, SDL_Event *activation);
 void menu_shared_controls_button(MenuRuntimeState *state, unsigned key, SDL_Renderer *renderer,
     TTF_Font *font, const SDL_Rect *rect, const char *label, bool selected);

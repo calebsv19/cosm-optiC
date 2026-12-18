@@ -1,3 +1,4 @@
+#include "scene_editor_runtime_upgrade.h"
 #include "import/particle_recording.h"
 #include "scene_editor_animation_preview.h"
 #include "scene_editor_particle_recording.h"
@@ -151,6 +152,11 @@ static json_object* document_parse_valid(const char* bytes, const char* scene_pa
     if (!valid) {
         json_object_put(root);
         document_diag(diagnostics, diagnostics_size, summary.diagnostics);
+        return NULL;
+    }
+    if (!SceneEditorUpgradeRuntime(root)) {
+        json_object_put(root);
+        document_diag(diagnostics, diagnostics_size, "Unsupported or conflicting runtime scene or light timeline version.");
         return NULL;
     }
     return root;

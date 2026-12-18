@@ -53,6 +53,9 @@ typedef struct {
     double rho, diffuse, specular, probability;
     RuntimePrincipledBSDF3D ggx;
     bool two_sided, mirror, opaque_dielectric;
+    double emission, transmission, ior, interface_tint, absorption_per_m;
+    bool thin_walled;
+    double glass_roughness;
     Vec3 base_color;
     double height, coverage, layer_coverage, slope_u, slope_v;
     bool detail_active, limited, graph_detail, authored;
@@ -101,6 +104,7 @@ struct RuntimeSpectralSurfacePath {
     Vec3 thermal_light_center;
     double thermal_light_radius;
     double native_normalization;
+    bool native_transport;
     int glass_primitive;
     RuntimeSpectralGlass fallback;
     Vec3 guide_lo,guide_hi;

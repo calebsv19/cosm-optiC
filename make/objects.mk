@@ -328,6 +328,7 @@ NATIVE3D_AUDIT_DEPS = \
 	$(BUILD_DIR)/import/runtime_mesh_asset_loader_authored_material.o \
 	$(BUILD_DIR)/import/runtime_mesh_asset_loader_cache.o \
 	$(BUILD_DIR)/import/runtime_mesh_asset_loader_utils.o \
+	$(BUILD_DIR)/import/runtime_scene_legacy_np2.o \
 	$(BUILD_DIR)/import/runtime_scene_bridge.o \
 	$(BUILD_DIR)/import/runtime_scene_lighting_writeback.o \
 	$(BUILD_DIR)/path/path_system.o \

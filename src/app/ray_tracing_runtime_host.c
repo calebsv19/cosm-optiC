@@ -1,6 +1,7 @@
 #include "app/ray_tracing_runtime_host.h"
 #include "app/ray_tracing_build_identity.h"
 
+#include "config/config_manager.h"
 #include "app/animation.h"
 #include "editor/material_editor_face_preview.h"
 #include "engine/Render/render_font.h"
@@ -136,7 +137,7 @@ static int ray_tracing_runtime_host_create_window(int window_width, int window_h
                               SDL_WINDOWPOS_CENTERED,
                               window_width,
                               window_height,
-                              SDL_WINDOW_SHOWN | SDL_WINDOW_VULKAN | SDL_WINDOW_ALLOW_HIGHDPI);
+                              ((animSettings.deepRenderMode && animSettings.asyncDeepRender) ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN) | SDL_WINDOW_VULKAN | SDL_WINDOW_ALLOW_HIGHDPI);
     if (!window) {
         ray_tracing_runtime_host_set_last_failure("window_create",
                                                   "SDL_CreateWindow failed width=%d height=%d: %s",

@@ -47,7 +47,14 @@ static int test_runtime_native_3d_progress_hud_eta_learns_completed_frame(void) 
     RuntimeNative3DProgressHUDSnapshot snapshot = {0};
 
     RuntimeNative3DProgressHUD_Reset();
+    RuntimeNative3DProgressHUD_BeginFrame(RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL, 1, 0, 890);
+    RuntimeNative3DProgressHUD_SetSpectralSamples(16);
+    RuntimeNative3DProgressHUD_Snapshot(&snapshot);
+    assert_true("v3_spp_separate_from_animation_length", snapshot.spectralSamples == 16 &&
+                snapshot.totalSubpasses == 1 && snapshot.pathFrameCount == 890);
     RuntimeNative3DProgressHUD_BeginFrame(RAY_TRACING_3D_INTEGRATOR_DISNEY_V2, 4, 0, 3);
+    RuntimeNative3DProgressHUD_Snapshot(&snapshot);
+    assert_true("v2_clears_spectral_samples", snapshot.spectralSamples == 0 && snapshot.totalSubpasses == 4);
     SDL_Delay(2);
     RuntimeNative3DProgressHUD_UpdateTemporal(1, 1, 4);
     RuntimeNative3DProgressHUD_Snapshot(&snapshot);

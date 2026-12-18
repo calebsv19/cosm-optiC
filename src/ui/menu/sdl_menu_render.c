@@ -4,6 +4,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "app/animation.h"
 #include "app/scene_atmosphere_runtime.h"
@@ -13,6 +14,7 @@
 #include "engine/Render/render_font.h"
 #include "engine/Render/render_pipeline.h"
 #include "render/ray_tracing_integrator_catalog.h"
+#include "menu_scene_metadata.h"
 #include "render/ray_tracing_mode_backend.h"
 #include "render/render_helper.h"
 #include "render/text_draw.h"
@@ -233,6 +235,39 @@ static void menu_render_draw_render_information(
              readback.runtimeHeight,
              readback.runtimeRayCount,
              menu_settings_applied_state_label(readback.appliedState));
+    const bool native = animSettings.spaceMode == SPACE_MODE_3D;
+    const bool spectral = native && animSettings.integratorMode3D == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL;
+    if (spectral) {
+        MenuReview review = {0};
+        bool authored = menu_review_current(&review) && review.recipe.authored;
+        high_cost = false;
+        snprintf(lines[0], sizeof(lines[0]), "Disney V3 Spectral · %s", authored ? "Scene profile" : "Menu");
+        snprintf(lines[1], sizeof(lines[1]), "Sampling is per pixel");
+        snprintf(lines[2], sizeof(lines[2]), "%d × %d · %d fps", readback.configuredWidth,
+                 readback.configuredHeight, animSettings.fps);
+        if (authored && !review.recipe.surface)
+            snprintf(lines[3], sizeof(lines[3]), "V3 · Scene profile");
+        else
+            snprintf(lines[3], sizeof(lines[3]), "%s · %d SPP · depth %d",
+                     authored ? "Profile" : "V3", authored ? review.recipe.samples : animSettings.spectralSamples3D,
+                     authored ? review.recipe.depth : animSettings.spectralDepth3D);
+    } else if (native) {
+        if (RayTracingIntegratorCatalog_UsesTemporalPasses(animSettings.integratorMode3D)) {
+            snprintf(lines[1], sizeof(lines[1]), "%d secondary · %d transmission",
+                     animSettings.secondaryDiffuseSamples3D, animSettings.transmissionSamples3D);
+            snprintf(lines[3], sizeof(lines[3]), "Depth %d · %d %s per frame",
+                     animSettings.bounceDepth3D, animSettings.temporalFrames3D,
+                     animSettings.temporalFrames3D == 1 ? "pass" : "passes");
+        } else {
+            high_cost = false;
+            snprintf(lines[1], sizeof(lines[1]), "Direct lighting");
+            snprintf(lines[3], sizeof(lines[3]), "Single pass per frame");
+        }
+    } else {
+        high_cost = false;
+        snprintf(lines[0], sizeof(lines[0]), "%s", RayTracingModeBackend_IntegratorStatusLabel(route));
+        snprintf(lines[1], sizeof(lines[1]), "Bounce limit %d", animSettings.bounceLimit);
+    }
     if (!digest->valid) {
         snprintf(lines[4],
                  sizeof(lines[4]),
@@ -251,7 +286,7 @@ static void menu_render_draw_render_information(
     line_colors[1] = high_cost ? warning : muted;
     line_colors[2] = muted;
     line_colors[3] =
-        readback.appliedState == MENU_SETTINGS_APPLIED_STATE_APPLIED
+        native || readback.appliedState == MENU_SETTINGS_APPLIED_STATE_APPLIED
             ? muted
             : warning;
     line_colors[4] = route_color;
@@ -360,7 +395,7 @@ void menu_render_frame(SDL_Renderer* renderer,
                                      : "Deep Render",
                                  animSettings.deepRenderMode);
     menu_shared_controls_button(state, MENU_CONTROL_asyncDeepRenderRect, renderer, font, &buttons.asyncDeepRenderRect,
-                                 animation_config_space_mode_clamp(animSettings.spaceMode)==SPACE_MODE_3D ? "Responsive render: Auto" : "Async Render",
+                                 animation_config_space_mode_clamp(animSettings.spaceMode)==SPACE_MODE_3D ? "Async: Auto" : "Async Render",
                                  animation_config_space_mode_clamp(animSettings.spaceMode)==SPACE_MODE_3D || animSettings.asyncDeepRender);
     menu_shared_controls_button(state, MENU_CONTROL_bounceRect, renderer, font, &buttons.bounceRect,
                                  animation_config_space_mode_clamp(animSettings.spaceMode) == SPACE_MODE_3D
@@ -386,10 +421,22 @@ void menu_render_frame(SDL_Renderer* renderer,
         state->manifestDropdownOpen ||
         animation_config_space_mode_clamp(animSettings.spaceMode) == SPACE_MODE_3D;
     menu_render_format_manifest_button_label(state, manifestLabel, sizeof(manifestLabel));
-    menu_shared_controls_button(state, MENU_CONTROL_loadSceneRect, renderer, font, &buttons.loadSceneRect, manifestLabel, sceneListVisible);
-    if (sceneListVisible) {
+    if (animSettings.spaceMode==SPACE_MODE_3D) {
+        int x=buttons.inputRootValueRect.x;
+        char selected[256]="", title[300];
+        if (animSettings.sceneSource==SCENE_SOURCE_RUNTIME_SCENE)
+            menu_state_build_manifest_label(animSettings.runtimeScenePath,selected,sizeof(selected));
+        snprintf(title,sizeof(title),"%s",*selected?selected:"Scene library");
+        if (state->volumeDropdownOpen) snprintf(title,sizeof(title),"Choose a volume");
+        menu_render_fit_text_to_width(font,title,buttons.loadSceneRect.x-x-8,title,sizeof(title));
+        menu_render_draw_text_color(renderer,font,x+2,buttons.loadSceneRect.y+8,palette.text_primary,title);
+        snprintf(manifestLabel,sizeof(manifestLabel),"Refresh");
+    }
+    menu_shared_controls_button(state, MENU_CONTROL_loadSceneRect, renderer, font, &buttons.loadSceneRect, manifestLabel, sceneListVisible && animSettings.spaceMode!=SPACE_MODE_3D);
+    if (sceneListVisible && !state->volumeDropdownOpen) {
         menu_render_draw_manifest_dropdown(renderer, font, state, &buttons, &screenLayout);
     } else {
+        state->sceneFilterRect = state->sceneClearRect = (SDL_Rect){0};
         state->manifestPanelRect = (SDL_Rect){0, 0, 0, 0};
         state->manifestListRect = (SDL_Rect){0, 0, 0, 0};
         state->manifestScrollbarRect = (SDL_Rect){0, 0, 0, 0};
@@ -397,16 +444,22 @@ void menu_render_frame(SDL_Renderer* renderer,
         state->manifestThumbHeight = 0.0f;
         state->manifestTrackHeight = 0.0f;
     }
+    if (animSettings.spaceMode==SPACE_MODE_3D) {
+        char caption[64]="Scene folder";
+        menu_render_fit_text_to_width(font,caption,buttons.inputRootEditRect.x-buttons.inputRootValueRect.x-6,caption,sizeof(caption));
+        menu_render_draw_text_color(renderer,font,buttons.inputRootValueRect.x+2,buttons.inputRootEditRect.y+8,palette.text_primary,caption);
+    }
     menu_render_draw_root_row(renderer, font, &buttons.inputRootValueRect,
-                              "Input Root",
+                              animSettings.spaceMode==SPACE_MODE_3D?"":"Input Root",
                               state->editingInputRoot ? state->pathInputBuffer : animSettings.inputRoot,
                               state->editingInputRoot);
     menu_shared_controls_button(state, MENU_CONTROL_inputRootEditRect, renderer, font, &buttons.inputRootEditRect, "Edit", state->editingInputRoot);
     menu_shared_controls_button(state, MENU_CONTROL_inputRootFolderRect, renderer, font, &buttons.inputRootFolderRect, "Folder", false);
     menu_shared_controls_button(state, MENU_CONTROL_inputRootApplyRect, renderer, font, &buttons.inputRootApplyRect, "Apply", false);
     menu_render_draw_root_row(renderer, font, &buttons.meshAssetRootValueRect,
-                              "Mesh Root",
-                              state->editingMeshAssetRoot ? state->pathInputBuffer : animSettings.meshAssetRoot,
+                              state->editingMeshAssetRoot ? "" : "Mesh",
+                              state->editingMeshAssetRoot ? state->pathInputBuffer :
+                                  (animSettings.meshAssetRoot[0] ? animSettings.meshAssetRoot : "Default"),
                               state->editingMeshAssetRoot);
     menu_shared_controls_button(state, MENU_CONTROL_meshAssetRootEditRect, renderer, font, &buttons.meshAssetRootEditRect, "Edit", state->editingMeshAssetRoot);
     menu_shared_controls_button(state, MENU_CONTROL_meshAssetRootFolderRect, renderer, font, &buttons.meshAssetRootFolderRect, "Folder", false);
@@ -418,14 +471,15 @@ void menu_render_frame(SDL_Renderer* renderer,
                                                     sizeof(mesh_policy_label));
         menu_shared_controls_button(state, MENU_CONTROL_meshImportNormalPolicyRect, renderer, font, &buttons.meshImportNormalPolicyRect,
                                      mesh_policy_label,
-                                     animSettings.meshImportNormalMode ==
-                                         RAY_TRACING_MESH_IMPORT_NORMAL_MODE_CREASE_AWARE);
+                                     animSettings.reviewNormals3D == animSettings.meshImportNormalMode + 1);
     }
     if (buttons.attachVolumeRect.w > 0 && buttons.attachVolumeRect.h > 0) {
         SceneAtmosphereAttachment saved_atmosphere;
         bool scene_atmosphere = volume_source_ui_read_scene_attachment(&saved_atmosphere);
         char volumeLabel[160];
         menu_render_format_volume_button_label(state, volumeLabel, sizeof(volumeLabel));
+        menu_render_fit_text_to_width(font, volumeLabel, buttons.attachVolumeRect.w - 16,
+                                      volumeLabel, sizeof(volumeLabel));
         menu_shared_controls_button(state, MENU_CONTROL_attachVolumeRect, renderer, font, &buttons.attachVolumeRect, volumeLabel, state->volumeDropdownOpen);
         if (state->volumeDropdownOpen) {
             menu_render_draw_volume_dropdown(renderer, font, state, &buttons, &screenLayout);
@@ -438,15 +492,23 @@ void menu_render_frame(SDL_Renderer* renderer,
             state->volumeTrackHeight = 0.0f;
         }
         menu_shared_controls_button(state, MENU_CONTROL_volumeToggleRect, renderer, font, &buttons.volumeToggleRect,
-                                     scene_atmosphere ? (saved_atmosphere.enabled ? "Scene atmosphere: ON" : "Scene atmosphere: OFF") : animSettings.volumeInteractionEnabled ? "External volume: ON"
-                                                                          : "External volume: OFF",
+                                     scene_atmosphere ? (saved_atmosphere.enabled ? "Atmosphere: ON" : "Atmosphere: OFF") : animSettings.volumeInteractionEnabled ? "Volume: ON"
+                                                                          : "Volume: OFF",
                                      scene_atmosphere ? saved_atmosphere.enabled : animSettings.volumeInteractionEnabled);
-        menu_shared_controls_button(state, MENU_CONTROL_volumeClearRect, renderer, font, &buttons.volumeClearRect, scene_atmosphere ? "Edit in Environment" : "Clear Volume", false);
+        menu_shared_controls_button(state, MENU_CONTROL_volumeClearRect, renderer, font, &buttons.volumeClearRect, scene_atmosphere ? "Edit scene" : "Clear Volume", false);
+        // Scene metadata must never overwrite the external source summary cache.
+        const char *line1 = state->volumeSummaryLine1;
+        const char *line2 = state->volumeSummaryLine2;
         if (scene_atmosphere) {
-            snprintf(state->volumeSummaryLine1,sizeof(state->volumeSummaryLine1),"Saved scene atmosphere: %s",saved_atmosphere.enabled?"enabled":"disabled");
-            snprintf(state->volumeSummaryLine2,sizeof(state->volumeSummaryLine2),"Placement and appearance: Scene Editor > Environment");
+            line1 = saved_atmosphere.enabled ? "Scene atmosphere enabled" : "Scene atmosphere disabled";
+            line2 = "Edit in Scene Editor > Environment";
         }
-        if (state->volumeSummaryLine1[0]) {
+        MenuReview volume_review = {0};
+        if (animSettings.integratorMode3D == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL &&
+            (scene_atmosphere ? saved_atmosphere.enabled && menu_review_current(&volume_review) &&
+                                volume_review.recipe.surface : animSettings.volumeInteractionEnabled))
+            line2 = "Switch to Disney V2 for this volume";
+        if (line1[0]) {
             SDL_Color summary_color = has_shared_palette ? palette.text_muted
                                                          : (SDL_Color){210, 210, 210, 255};
             int summary_x = buttons.attachVolumeRect.x + 4;
@@ -456,14 +518,14 @@ void menu_render_frame(SDL_Renderer* renderer,
             int summary_w = screenLayout.leftPanelRect.x + screenLayout.leftPanelRect.w - summary_x - 18;
             char summary_fit[192];
             menu_render_fit_text_to_width(font,
-                                          state->volumeSummaryLine1,
+                                          line1,
                                           summary_w,
                                           summary_fit,
                                           sizeof(summary_fit));
             menu_render_draw_text_color(renderer, font, summary_x, summary_y, summary_color, summary_fit);
-            if (state->volumeSummaryLine2[0]) {
+            if (line2[0]) {
                 menu_render_fit_text_to_width(font,
-                                              state->volumeSummaryLine2,
+                                              line2,
                                               summary_w,
                                               summary_fit,
                                               sizeof(summary_fit));
@@ -504,7 +566,8 @@ void menu_render_frame(SDL_Renderer* renderer,
         menu_shared_controls_button(state, MENU_CONTROL_rendererPerformanceTabRect, renderer, font, &buttons.rendererPerformanceTabRect,
                                      "Performance",
                                      state->rendererControlsTab == MENU_RENDERER_CONTROLS_PERFORMANCE);
-        menu_shared_controls_button(state, MENU_CONTROL_rendererCausticsTabRect, renderer, font, &buttons.rendererCausticsTabRect,
+        if (buttons.rendererCausticsTabRect.w > 0)
+            menu_shared_controls_button(state, MENU_CONTROL_rendererCausticsTabRect, renderer, font, &buttons.rendererCausticsTabRect,
                                      "Caustic / Photon",
                                      state->rendererControlsTab == MENU_RENDERER_CONTROLS_CAUSTICS);
     }
@@ -555,7 +618,9 @@ void menu_render_frame(SDL_Renderer* renderer,
             animSettings.useTiledRenderer ? "Tile Renderer: ON" : "Tile Renderer: OFF";
         const char* previewLabel =
             animSettings.tilePreviewEnabled ? "Tile Preview: ON" : "Tile Preview: OFF";
-        const char* denoiseLabel = animSettings.disneyDenoiseEnabled
+        const char* denoiseLabel = animSettings.temporalFrames3D <= 1
+                                       ? "Denoise needs 2+ passes"
+                                       : animSettings.disneyDenoiseEnabled
                                        ? "Disney Denoise: ON"
                                        : "Disney Denoise: OFF";
         menu_shared_controls_button(state, MENU_CONTROL_tileRect, renderer, font, &buttons.tileRect,
@@ -564,9 +629,10 @@ void menu_render_frame(SDL_Renderer* renderer,
         menu_shared_controls_button(state, MENU_CONTROL_tilePreviewRect, renderer, font, &buttons.tilePreviewRect,
                                      previewLabel,
                                      animSettings.tilePreviewEnabled);
-        menu_shared_controls_button(state, MENU_CONTROL_denoiseRect, renderer, font, &buttons.denoiseRect,
+        if (buttons.denoiseRect.w > 0)
+            menu_shared_controls_button(state, MENU_CONTROL_denoiseRect, renderer, font, &buttons.denoiseRect,
                                      denoiseLabel,
-                                     animSettings.disneyDenoiseEnabled);
+                                     animSettings.temporalFrames3D > 1 && animSettings.disneyDenoiseEnabled);
         menu_shared_controls_button(state, MENU_CONTROL_upscaleModeRect, renderer, font, &buttons.upscaleModeRect,
                                      menu_upscale_mode_button_label(),
                                      animSettings.upscaleMode3D != RUNTIME_3D_UPSCALE_MODE_OFF);
@@ -605,17 +671,21 @@ void menu_render_frame(SDL_Renderer* renderer,
             if (!environment_readback.runtimeApplied) {
                 readback_color = (SDL_Color){255, 196, 96, 255};
             }
-            menu_render_fit_text_to_width(font,
-                                          environment_readback.summary,
-                                          readback_w,
-                                          fitted_readback,
-                                          sizeof(fitted_readback));
-            menu_render_draw_text_color(renderer,
-                                        font,
-                                        readback_x,
-                                        readback_y,
-                                        readback_color,
-                                        fitted_readback);
+            int line_height = 18;
+            ray_tracing_text_line_height(renderer, font, &line_height);
+            char *second = strstr(environment_readback.summary, " | BG ");
+            if (second) {
+                *second = 0;
+                second += 3;
+            }
+            menu_render_fit_text_to_width(font, environment_readback.summary, readback_w,
+                                          fitted_readback, sizeof(fitted_readback));
+            menu_render_draw_text_color(renderer, font, readback_x, readback_y, readback_color, fitted_readback);
+            if (second) {
+                menu_render_fit_text_to_width(font, second, readback_w, fitted_readback, sizeof(fitted_readback));
+                menu_render_draw_text_color(renderer, font, readback_x, readback_y + line_height + 2,
+                                            readback_color, fitted_readback);
+            }
         }
         menu_render_draw_slider_items(renderer,
                                       font,

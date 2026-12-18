@@ -29,3 +29,63 @@ RayTracingFolderPickerResult RayTracing_MacOSFilePanelSelect(const char *prompt,
         return RAY_TRACING_FOLDER_PICKER_SELECTED;
     }
 }
+
+// Scene library only. AppKit runs the sheet and its completion on the main
+// thread. The callback never holds a pointer to the SDL menu or its request.
+static NSOpenPanel *scenePanel;
+static NSUInteger sceneGeneration;
+static char sceneDirectory[RAY_TRACING_FOLDER_PICKER_PATH_CAPACITY];
+static RayTracingFolderPickerResult sceneResult = RAY_TRACING_FOLDER_PICKER_UNAVAILABLE;
+
+bool RayTracing_SceneFolderBegin(const char *initial) {
+    @autoreleasepool {
+        NSWindow *parent = NSApp.keyWindow ?: NSApp.mainWindow;
+        if (!parent || parent.attachedSheet || scenePanel) return false;
+        scenePanel = [[NSOpenPanel openPanel] retain];
+        scenePanel.canChooseFiles = NO;
+        scenePanel.canChooseDirectories = YES;
+        scenePanel.allowsMultipleSelection = NO;
+        scenePanel.prompt = @"Choose";
+        scenePanel.message = @"Choose the folder containing your optiC scenes";
+        if (initial && initial[0] == '/') {
+            NSString *path = [NSString stringWithUTF8String:initial];
+            if (path) scenePanel.directoryURL = [NSURL fileURLWithPath:path isDirectory:YES];
+        }
+        NSUInteger generation = ++sceneGeneration;
+        sceneResult = RAY_TRACING_FOLDER_PICKER_PENDING;
+        [scenePanel beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) {
+            if (generation != sceneGeneration) return;
+            sceneResult = RAY_TRACING_FOLDER_PICKER_CANCELLED;
+            if (response == NSModalResponseOK) {
+                const char *path = scenePanel.URL.fileSystemRepresentation;
+                sceneResult = RAY_TRACING_FOLDER_PICKER_FAILED;
+                if (path && *path && strlen(path) < sizeof(sceneDirectory)) {
+                    memcpy(sceneDirectory, path, strlen(path) + 1);
+                    sceneResult = RAY_TRACING_FOLDER_PICKER_SELECTED;
+                }
+            }
+            [scenePanel release];
+            scenePanel = nil;
+        }];
+        return true;
+    }
+}
+
+RayTracingFolderPickerResult RayTracing_SceneFolderPoll(char *out, size_t size) {
+    RayTracingFolderPickerResult result = sceneResult;
+    if (result == RAY_TRACING_FOLDER_PICKER_PENDING) return result;
+    sceneResult = RAY_TRACING_FOLDER_PICKER_UNAVAILABLE;
+    if (result == RAY_TRACING_FOLDER_PICKER_SELECTED) {
+        if (!out || strlen(sceneDirectory) >= size) return RAY_TRACING_FOLDER_PICKER_FAILED;
+        memcpy(out, sceneDirectory, strlen(sceneDirectory) + 1);
+    }
+    return result;
+}
+
+void RayTracing_SceneFolderCancel(void) {
+    ++sceneGeneration;
+    [scenePanel cancel:nil];
+    [scenePanel release];
+    scenePanel = nil;
+    sceneResult = RAY_TRACING_FOLDER_PICKER_UNAVAILABLE;
+}

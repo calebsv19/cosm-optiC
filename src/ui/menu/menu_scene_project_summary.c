@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include "menu_scene_metadata.h"
 #include "ui/menu_scene_project_summary.h"
 
 #include <dirent.h>
@@ -198,6 +199,7 @@ bool ray_tracing_menu_scene_project_summary_current(RayTracingMenuSceneProjectSu
         *out_summary = summary;
         return false;
     }
+    if (menu_scene_metadata_project(out_summary)) return out_summary->selected_runtime_scene;
     return ray_tracing_menu_scene_project_summary_for_runtime_scene(animSettings.runtimeScenePath,
                                                                     out_summary);
 }

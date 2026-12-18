@@ -1,4 +1,5 @@
 #include "ui/sdl_menu_state.h"
+#include "menu_setup.h"
 
 #include "ui/menu_batch_panel.h"
 #include "ui/menu_caustic_product.h"
@@ -7,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "app/animation.h"
 #include "app/data_paths.h"
@@ -291,13 +293,11 @@ static void menu_state_refresh_volume_debug_summary(MenuRuntimeState* state) {
     }
 
     menu_state_clear_volume_summary(state);
-    runtime_kind = (RuntimeVolume3DSourceKind)animation_config_volume_source_kind_clamp(animSettings.volumeSourceKind);
-    switch (runtime_kind) {
-        case RUNTIME_VOLUME_3D_SOURCE_MANIFEST:
-        case RUNTIME_VOLUME_3D_SOURCE_RAW_VF3D:
-        case RUNTIME_VOLUME_3D_SOURCE_PACK:
-            break;
-        case RUNTIME_VOLUME_3D_SOURCE_NONE:
+    switch (animation_config_volume_source_kind_clamp(animSettings.volumeSourceKind)) {
+        case VOLUME_SOURCE_MANIFEST: runtime_kind = RUNTIME_VOLUME_3D_SOURCE_MANIFEST; break;
+        case VOLUME_SOURCE_RAW_VF3D: runtime_kind = RUNTIME_VOLUME_3D_SOURCE_RAW_VF3D; break;
+        case VOLUME_SOURCE_PACK: runtime_kind = RUNTIME_VOLUME_3D_SOURCE_PACK; break;
+        case VOLUME_SOURCE_NONE:
         default:
             snprintf(state->volumeSummaryLine1, sizeof(state->volumeSummaryLine1), "Volume: unsupported");
             snprintf(state->volumeSummaryLine2, sizeof(state->volumeSummaryLine2), "Configured kind is invalid");
@@ -370,7 +370,13 @@ bool menu_state_manifest_option_visible(const MenuRuntimeState* state,
         return source == SCENE_SOURCE_CONFIG_2D || source == SCENE_SOURCE_FLUID_MANIFEST;
     }
     if (space_mode == SPACE_MODE_3D) {
-        if (source == SCENE_SOURCE_RUNTIME_SCENE) return true;
+        if (source == SCENE_SOURCE_RUNTIME_SCENE) {
+            if (!state->sceneFilter[0]) return true;
+            size_t length=strlen(state->sceneFilter);
+            for (const char *p=option->name; *p; ++p)
+                if (!strncasecmp(p,state->sceneFilter,length)) return true;
+            return false;
+        }
         if (source == SCENE_SOURCE_FLUID_MANIFEST) return kAllowFluidRowsIn3D;
         return false;
     }
@@ -404,7 +410,7 @@ bool menu_state_poll_catalog(MenuRuntimeState* state) {
         state->catalogRefreshPending = false;
     }
     /* Do not move rows beneath an open dropdown while the user is selecting. */
-    if (state->manifestDropdownOpen || state->volumeDropdownOpen) return false;
+    if (state->manifestDropdownOpen || (state->volumeDropdownOpen && state->volumeOptionCount)) return false;
     if (!menu_catalog_discovery_read(&state->catalogRevision, scenes, &scene_count,
                                      volumes, &volume_count, SDL_MENU_MAX_MANIFEST_OPTIONS,
                                      &frames, &frames_ready)) return false;
@@ -415,6 +421,7 @@ bool menu_state_poll_catalog(MenuRuntimeState* state) {
     for (size_t i = 0; i < volume_count; ++i) add_volume_option_from_catalog_entry(state, &volumes[i]);
     qsort(state->manifestOptions, state->manifestOptionCount, sizeof(state->manifestOptions[0]), manifest_option_compare);
     qsort(state->volumeOptions, state->volumeOptionCount, sizeof(state->volumeOptions[0]), volume_option_compare);
+    state->revealScene = true;
     state->manifestScroll = state->manifestMaxScroll = 0.0f;
     state->volumeScroll = state->volumeMaxScroll = 0.0f;
     return true;
@@ -672,7 +679,7 @@ void menu_state_set_volume_load_enabled(MenuRuntimeState* state, bool enabled) {
     if (enabled) {
         state->volumeDropdownOpen = true;
         state->manifestDropdownOpen = false;
-        menu_state_refresh_volume_options(state);
+        if (!state->volumeOptionCount) menu_state_refresh_volume_options(state);
         state->volumeScroll = 0.0f;
         state->scrolls[MENU_SCROLL_VOLUME].dragging = false;
     } else {
@@ -683,7 +690,10 @@ void menu_state_set_volume_load_enabled(MenuRuntimeState* state, bool enabled) {
 
 void menu_state_apply_special_slider_rules(MenuRuntimeState* state, int* target) {
     if (!state || !target) return;
-    if (target == &animSettings.tileSize) {
+    if (target == &animSettings.fps) {
+        animSettings.fps = SDL_clamp(animSettings.fps, 1, 240);
+        animSettings.frameDuration = 1.0 / animSettings.fps;
+    } else if (target == &animSettings.tileSize) {
         animSettings.tileSize = clamp_tile_size_menu(animSettings.tileSize);
     } else if (target == &state->rouletteSliderValue) {
         if (state->rouletteSliderValue < 1) state->rouletteSliderValue = 1;
@@ -940,6 +950,9 @@ void menu_state_reset_defaults(MenuRuntimeState* state) {
     animSettings.startFrameIndex = 0;
     animSettings.resumeFromExistingFrames = false;
     animSettings.fps = 30;
+    animSettings.frameDuration = 1.0 / 30;
+    menu_apply_mesh_normal_default();
+    animSettings.reviewOpaque3D = false;
     strncpy(animSettings.inputRoot, ray_tracing_default_input_root(), sizeof(animSettings.inputRoot) - 1);
     animSettings.inputRoot[sizeof(animSettings.inputRoot) - 1] = '\0';
     animSettings.meshAssetRoot[0] = '\0';
@@ -971,6 +984,10 @@ void menu_state_reset_defaults(MenuRuntimeState* state) {
     animSettings.rouletteThreshold = 0.01;
     animSettings.integratorMode = 0;
     animSettings.integratorMode3D = RAY_TRACING_3D_INTEGRATOR_DIRECT_LIGHT;
+    animSettings.spectralSamples3D = 8;
+    animSettings.spectralDepth3D = 6;
+    animSettings.spectralEV3D=0;
+    animSettings.spectralComponents3D=false;
     animSettings.pathSamplesPerPixel = 4;
     animSettings.pathMaxDepth = 4;
     animSettings.pathDirectLighting = true;

@@ -47,9 +47,9 @@ void ray_tracing_mesh_import_policy_format_label(const AnimationConfig *config,
     }
     if (!out || out_size == 0u) return;
     if (mode == RAY_TRACING_MESH_IMPORT_NORMAL_MODE_CREASE_AWARE) {
-        snprintf(out, out_size, "Mesh Normals: Crease %.0f deg", crease);
+        snprintf(out, out_size, "Default normals · Crease %.0f°", crease);
     } else {
-        snprintf(out, out_size, "Mesh Normals: %s", ray_tracing_mesh_import_normal_mode_name(mode));
+        snprintf(out, out_size, "Default normals · %s", ray_tracing_mesh_import_normal_mode_name(mode));
     }
     out[out_size - 1u] = '\0';
 }

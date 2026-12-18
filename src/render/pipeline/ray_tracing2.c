@@ -94,9 +94,7 @@ static RuntimeNative3DSamplingContext NextNative3DSamplingContext(void) {
 
 static int ResolveNative3DTemporalFrames(RayTracing3DIntegratorId integrator_id) {
     int frames = animSettings.temporalFrames3D;
-    if (integrator_id == RAY_TRACING_3D_INTEGRATOR_DIRECT_LIGHT) {
-        return 1;
-    }
+    if (!RayTracingIntegratorCatalog_UsesTemporalPasses(integrator_id)) return 1;
     if (frames < RUNTIME_3D_TEMPORAL_FRAMES_MIN) {
         frames = RUNTIME_3D_TEMPORAL_FRAMES_MIN;
     }
@@ -384,10 +382,12 @@ void RenderRayTracingScene(SDL_Renderer* renderer) {
         RuntimeNative3DFillPixelBufferEnvironment(native3DPreviewBuffer,
                                                  nativePreviewByteCount /
                                                      (size_t)RUNTIME_NATIVE_3D_PIXEL_STRIDE_BYTES);
-        RuntimeNative3DProgressHUD_BeginFrame(route.integratorMode3D,
-                                              ResolveNative3DTemporalFrames(route.integratorMode3D),
-                                              AnimationCurrentAbsoluteFrameIndex(),
-                                              AnimationConfiguredPathFrameCount());
+        // Deep renders count saved frames in this job. The path length
+        // describes camera motion and the absolute index includes resume.
+        RuntimeNative3DProgressHUD_BeginFrame(
+            route.integratorMode3D, ResolveNative3DTemporalFrames(route.integratorMode3D),
+            animSettings.deepRenderMode ? frameCounter : AnimationCurrentAbsoluteFrameIndex(),
+            animSettings.deepRenderMode ? animSettings.frameLimit : AnimationConfiguredPathFrameCount());
 
         ts_session_start_timer(timer_hud_session(), "Buffer Calc");
         if (useTiles && tileGrid.tiles && tileGrid.count > 0) {

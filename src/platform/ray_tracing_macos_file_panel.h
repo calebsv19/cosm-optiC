@@ -9,4 +9,7 @@ RayTracingFolderPickerResult RayTracing_MacOSFilePanelSelect(const char *prompt,
                                                              char *out_path,
                                                              size_t out_path_size);
 
+bool RayTracing_SceneFolderBegin(const char *initial_directory);
+RayTracingFolderPickerResult RayTracing_SceneFolderPoll(char *out, size_t size);
+void RayTracing_SceneFolderCancel(void);
 #endif

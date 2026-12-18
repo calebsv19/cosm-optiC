@@ -1,3 +1,4 @@
+#include "runtime_scene_legacy_np2.h"
 #include "import/runtime_sequence_source.h"
 #include "import/runtime_rigid_result.h"
 #include "import/runtime_camera_rig.h"
@@ -888,7 +889,7 @@ bool runtime_scene_bridge_preflight_json(const char *runtime_scene_json,
     if (!runtime_scene_json || !out_preflight) return false;
     runtime_scene_bridge_preflight_reset(out_preflight);
 
-    if(!RuntimeRigidResultStrictJSON(runtime_scene_json)) {runtime_scene_bridge_preflight_diag(out_preflight,"ambiguous or oversized runtime scene JSON");return false;}
+    if(!RuntimeRigidResultStrictJSON(runtime_scene_json) && !RuntimeSceneLegacyNP2Valid(runtime_scene_json)) {runtime_scene_bridge_preflight_diag(out_preflight,"ambiguous or oversized runtime scene JSON");return false;}
     root = json_tokener_parse(runtime_scene_json);
     if (!root || !json_object_is_type(root, json_type_object)) {
         runtime_scene_bridge_preflight_diag(out_preflight, "invalid JSON object");
@@ -928,7 +929,7 @@ bool runtime_scene_bridge_apply_json_prepared(const char *runtime_scene_json,
     if (!runtime_scene_json || !out_summary) return false;
     runtime_scene_bridge_preflight_reset(out_summary);
 
-    if(!RuntimeRigidResultStrictJSON(runtime_scene_json)) {runtime_scene_bridge_preflight_diag(out_summary,"ambiguous or oversized runtime scene JSON");return false;}
+    if(!RuntimeRigidResultStrictJSON(runtime_scene_json) && !RuntimeSceneLegacyNP2Valid(runtime_scene_json)) {runtime_scene_bridge_preflight_diag(out_summary,"ambiguous or oversized runtime scene JSON");return false;}
     root = json_tokener_parse(runtime_scene_json);
     if (!root || !json_object_is_type(root, json_type_object)) {
         runtime_scene_bridge_preflight_diag(out_summary, "invalid JSON object");

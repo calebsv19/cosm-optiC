@@ -1,3 +1,4 @@
+#include "runtime_spectral_native_material.h"
 #include "render/runtime_spectral_transport.h"
 #include "render/runtime_spectral_scene_profile.h"
 #include "runtime_spectral_json.h"
@@ -66,7 +67,9 @@ bool RuntimeSpectralTransport_Prepare(RuntimeNative3DPreparedFrame *frame,const 
     if(RuntimeSpectralTransport_Route(&saved)==RUNTIME_SPECTRAL_UNRESOLVED)
         RuntimeSpectralSurfacePath_Defaults(&saved);
     RuntimeSpectralTransportRoute selected=RuntimeSpectralTransport_Route(&saved);
-    if (!frame->scene.hasLight && !saved.surface_path.thermal_plane_count &&
+    if (!frame->scene.hasLight && !(spectral_native_scene(&saved) &&
+        frame->scene.emissiveLightSet.valid && frame->scene.emissiveLightSet.candidateCount > 0) &&
+        !saved.surface_path.thermal_plane_count &&
         !saved.surface_path.ember.id[0] && !saved.surface_path.thermal_volume.id[0]) {
         snprintf(diag,size,"V3: prepared scene requires a light or a thermal emitter attachment");
         return false;
@@ -117,6 +120,12 @@ bool RuntimeSpectralTransport_Render(RuntimeNative3DPreparedFrame *frame,uint8_t
     bool ok=RuntimeSpectralSurfacePath_Render(state->surface_path,frame,pixels,&state->readout,
         control?control->cancelToken:NULL,callback,user,state->diagnostic,sizeof(state->diagnostic));
     RuntimeSpectralTransport_Finish(frame,ok,control?control->cancelToken:NULL);
+    if (ok && !state->preview && state->surface_path->native_transport) {
+        const RuntimeSpectralSurfacePathReadout *s = &state->readout.surface_path;
+        if (s->glass_transmissions || s->glass_reflections || s->native_emission_hits || s->native_emitter_connections)
+            fprintf(stderr, "[V3] native materials: transmissions=%llu reflections=%llu emission_hits=%llu emitter_connections=%llu\n",
+                    s->glass_transmissions, s->glass_reflections, s->native_emission_hits, s->native_emitter_connections);
+    }
     if(stats) {
         *stats=(RuntimeNative3DRenderStats){0};
         stats->hitPixelCount=(int)state->readout.surface_path.pixels;

@@ -5,7 +5,7 @@
 
 #include "config/config_manager.h"
 
-/* Defaults for the next imported-mesh compile only; existing sidecars stay unchanged. */
+/* Defaults for imported meshes and the desktop render menu. Existing sidecars stay unchanged. */
 int ray_tracing_mesh_import_normal_mode_clamp(int mode);
 double ray_tracing_mesh_import_crease_angle_clamp(double degrees);
 void ray_tracing_mesh_import_policy_normalize(AnimationConfig *config);

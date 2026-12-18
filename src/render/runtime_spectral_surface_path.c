@@ -1,3 +1,4 @@
+#include "runtime_spectral_native_material.h"
 #include "runtime_spectral_glass.h"
 #include "runtime_spectral_surface_path_internal.h"
 #include "runtime_spectral_surface_path_budget.h"
@@ -51,9 +52,7 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
     if(scene->volume.enabled || scene->curveInstanceCount) {
         snprintf(diag,size,"surface_path_v1: use planes, boxes or meshes and an explicit homogeneous box for a medium");return false;
     }
-    if(p->native_sources && RuntimeLightSet3D_EnabledCount(&scene->lightSet)>32) {
-        snprintf(diag,size,"surface_path_v1: at most 32 native sources are qualified");return false;
-    }
+    state->native_transport = spectral_native_scene(profile);
     bool used[SPECTRAL_PATH_MATERIALS]={0};
     for(int i=0;i<scene->primitiveCount;++i) {
         SpectralPrimitiveBinding *binding=&storage->bindings[i];
@@ -108,13 +107,12 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
         if(dielectric || graph_dielectric || p->native_materials || (j==p->material_count && allow_native_fallback && !p->caustic_passes)) {
             RuntimeMaterialPayload3D payload;
             if(!RuntimeMaterialPayload3D_ResolveFromSceneObjectIndex(prim->source.sceneObjectIndex,&payload) ||
-               !payload.valid || payload.transparency>0 || payload.emissive>0 ||
-               payload.hasGlassTransportOverride) {
+               !payload.valid) {
                 snprintf(diag,size,"surface_path_v1: object %s needs opaque material or explicit smooth_glass on a closed mesh",prim->source.objectId);return false;
             }
             const double *f0 = dielectric ? &p->materials[j].dielectric_f0 : NULL;
             RuntimeOpaqueResponse3D response;
-            if (!RuntimeOpaqueResponse3D_Resolve(&payload, f0, &response)) {
+            if (!spectral_native_response(&payload, f0, state->native_transport, &response)) {
                 snprintf(diag,size,"surface_path_v1: object %s has unsupported transmission",prim->source.objectId);return false;
             }
             if (dielectric) used[j] = true;
@@ -136,8 +134,14 @@ static bool supported(const RuntimeSpectralPencil *profile,const RuntimeScene3D 
     for(int j=0;j<p->material_count;++j)if(!used[j]) {
         snprintf(diag,size,"surface_path_v1: unused spectral material %s",p->materials[j].object_id);return false;
     }
-    for(int i=0;p->native_sources && i<RuntimeLightSet3D_EnabledCount(&scene->lightSet);++i) {
-        const RuntimeLightSource3D *source=RuntimeLightSet3D_GetEnabled(&scene->lightSet,i);
+    int sources = 0;
+    for(int i=0;p->native_sources && i<scene->lightSet.lightCount;++i) {
+        const RuntimeLightSource3D *source=&scene->lightSet.lights[i];
+        if (!source->enabled || (state->native_transport &&
+            source->origin == RUNTIME_LIGHT_SOURCE_3D_ORIGIN_MATERIAL_EMITTER)) continue;
+        if (++sources > 32) {
+            snprintf(diag,size,"surface_path_v1: at most 32 native sources are qualified");return false;
+        }
         if(!RuntimeIncidentLight3D_SampleCount(source) || source->origin==RUNTIME_LIGHT_SOURCE_3D_ORIGIN_MATERIAL_EMITTER) {
             snprintf(diag,size,"surface_path_v1: source %s has no qualified native incident-light adapter",source->id);return false;
         }
@@ -314,7 +318,9 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
        p->max_depth<1 || p->max_depth>12 || !spectral_glass_budget_valid(profile) ||
        (int64_t)width*height*p->samples*(p->max_depth+spectral_glass_reserve(profile))*
            spectral_path_max_branches(p)>INT64_C(1200000000)) {
-        snprintf(diag,size,"surface_path_v1: invalid film or work budget (film samples, depth and branch budget exceed1200000000)");return NULL;
+        snprintf(diag,size,"surface_path_v1: invalid film or work budget (%d x %d, %d SPP, depth %d, reserve %d, branches %d, limit 1200000000)",
+                 width,height,p->samples,p->max_depth,spectral_glass_reserve(profile),spectral_path_max_branches(p));
+        return NULL;
     }
     for(int i=0;i<p->probe_count;++i)if(p->probes[i].x>=width || p->probes[i].y>=height) {
         snprintf(diag,size,"surface_path_v1: probe %s lies outside the effective film",p->probes[i].name);return NULL;

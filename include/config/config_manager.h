@@ -174,6 +174,14 @@ typedef struct {
     int integratorMode3D;
     bool previewMode;
     double previewDuration;
+    /* Desktop session only. Never persisted or inherited by headless jobs. */
+    bool reviewOpaque3D;
+    int reviewNormals3D; /* 0 authored, 1 flat, 2 smooth, 3 crease */
+    double reviewCrease3D;
+    int spectralEV3D;
+    bool spectralComponents3D;
+    int spectralSamples3D;
+    int spectralDepth3D;
     int pathSamplesPerPixel;
     int pathMaxDepth;
     bool pathDirectLighting;

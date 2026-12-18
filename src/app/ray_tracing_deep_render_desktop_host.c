@@ -1,3 +1,7 @@
+#include "render/runtime_spectral_surface_path.h"
+#include "render/runtime_spectral_scene_profile.h"
+#include "render/ray_tracing_integrator_catalog.h"
+#include <json-c/json.h>
 #include "app/scene_atmosphere_runtime.h"
 #include "app/ray_tracing_deep_render_desktop_host.h"
 
@@ -16,6 +20,8 @@
 #include "app/ray_tracing_deep_render_desktop_render_internal.h"
 #include "config/config_file_io.h"
 #include "config/config_manager.h"
+#include "config/render_review.h"
+#include <math.h>
 #include "engine/Render/render_pipeline.h"
 #include "render/pipeline/ray_tracing2_preview_present.h"
 #include "render/ray_tracing2.h"
@@ -32,6 +38,8 @@ typedef struct RayTracingDeepRenderDesktopHostState {
     RayTracingDeepRenderDesktopSelection selection;
     bool initialized;
     bool fallbackLogged;
+    char failureReason[768];
+    bool firstWindowShown;
     bool failureLogged;
 } RayTracingDeepRenderDesktopHostState;
 
@@ -291,6 +299,7 @@ static void deep_render_desktop_mark_failed(
         fprintf(stderr,
                 "[deep_render_async] stopped: %s\n",
                 reason ? reason : "unknown failure");
+        snprintf(state->failureReason,sizeof(state->failureReason),"%s",reason ? reason : "Unknown render failure");
         state->failureLogged = true;
     }
     if (running) *running = false;
@@ -381,7 +390,7 @@ static bool deep_render_desktop_start_current_frame(
                 frame_directory,
                 preflight_diagnostic);
         deep_render_desktop_mark_failed(
-            state, "frame output preflight failed", running);
+            state, preflight_diagnostic, running);
         return false;
     }
     fprintf(stderr,
@@ -402,8 +411,37 @@ static bool deep_render_desktop_start_current_frame(
     desc.outputRoot = output_root;
     desc.frameDirectory = frame_directory;
     desc.finalFramePath = final_path;
+    int spectral_samples = 0;
+    RuntimeSpectralPencil *profile = NULL;
+    if (animSettings.integratorMode3D == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL) {
+        profile = calloc(1,sizeof(*profile));
+        bool runtime = animSettings.sceneSource == SCENE_SOURCE_RUNTIME_SCENE;
+        json_object *root = runtime ? json_object_from_file(animSettings.runtimeScenePath) : NULL;
+        RenderRecipe recipe = RenderRecipeResolve(root,&animSettings);
+        bool authored = recipe.authored;
+        if (!profile || (runtime && !root) || (authored && animSettings.reviewOpaque3D) ||
+            (authored && !RuntimeSpectralProfile_FromScene(root,animSettings.runtimeScenePath,false,profile))) {
+            if (root) json_object_put(root);
+            free(profile);
+            deep_render_desktop_mark_failed(state,"V3: cannot load the scene or its spectral profile",running);
+            return false;
+        }
+        if (root) json_object_put(root);
+        if (!authored) {
+            RuntimeSpectralSurfacePath_Defaults(profile);
+            profile->exposure = ldexp(1.0, animSettings.spectralEV3D);
+            profile->surface_path.linear_components = animSettings.spectralComponents3D;
+            profile->surface_path.samples = recipe.samples;
+            profile->surface_path.max_depth = recipe.depth;
+        }
+        if (profile->surface_path.enabled) spectral_samples = profile->surface_path.samples;
+        desc.spectralProfile = profile;
+        fprintf(stderr,"[deep_render_async] V3 source=%s samples=%d depth=%d\n",
+                authored ? "scene" : "menu",profile->surface_path.samples,profile->surface_path.max_depth);
+    }
     start_status = RayTracingDeepRenderDesktopRenderUnit_Start(
         &state->renderUnit, &state->session, state->job, &desc, &reason);
+    free(profile);
     if (start_status == RAY_TRACING_DEEP_RENDER_DESKTOP_START_READY) {
         RayTracingDeepRenderCancellation_Reset(&state->cancellation);
         RuntimeNative3DProgressHUD_BeginFrame(
@@ -411,6 +449,7 @@ static bool deep_render_desktop_start_current_frame(
             state->renderUnit.temporalFrames,
             state->session.completedFrameCount,
             state->session.frameCount);
+        RuntimeNative3DProgressHUD_SetSpectralSamples(spectral_samples);
         return true;
     }
     if (start_status == RAY_TRACING_DEEP_RENDER_DESKTOP_START_UNSUPPORTED &&
@@ -532,8 +571,14 @@ bool RayTracingDeepRenderDesktopHost_SubmitFrame(SDL_Window* window,
         *running &&
         !deep_render_desktop_start_current_frame(state, light_x, light_y, running)) {
         if (state->selection != RAY_TRACING_DEEP_RENDER_DESKTOP_SELECTED) {
+            SDL_ShowWindow(window);
             return false;
         }
+    }
+    if (!state->firstWindowShown && state->session.state == RAY_TRACING_DEEP_RENDER_SESSION_RENDERING) {
+        SDL_ShowWindow(window);
+        SDL_RaiseWindow(window);
+        state->firstWindowShown = true;
     }
 
     if (state->session.state == RAY_TRACING_DEEP_RENDER_SESSION_RENDERING ||
@@ -570,13 +615,14 @@ bool RayTracingDeepRenderDesktopHost_SubmitFrame(SDL_Window* window,
             }
         }
     }
+    if (state->failureLogged) return true;
     if (timer_hud) {
         ts_session_frame_start(timer_hud);
         ts_session_start_timer(timer_hud, "Render Scene Frame");
     }
     render_set_clear_color(renderer, 0, 0, 0, 255);
     if (!render_begin_frame()) {
-        if (render_device_lost()) *running = false;
+        if (render_device_lost()) deep_render_desktop_mark_failed(state,"Display device lost during rendering",running);
         if (timer_hud) {
             ts_session_stop_timer(timer_hud, "Render Scene Frame");
             ts_session_frame_end(timer_hud);
@@ -590,13 +636,31 @@ bool RayTracingDeepRenderDesktopHost_SubmitFrame(SDL_Window* window,
     }
     if (timer_hud) {
         ts_session_stop_timer(timer_hud, "Render Scene Frame");
-        ts_session_render(timer_hud);
+        /* The progress panel and timer history occupy the same lower edge. */
+        if (!state->renderUnit.progressivePreviewEnabled) ts_session_render(timer_hud);
     }
     RuntimeNative3DProgressHUD_Draw(renderer);
     frame_presented = render_end_frame();
-    if (!frame_presented && render_device_lost()) *running = false;
+    if (!frame_presented && render_device_lost())
+        deep_render_desktop_mark_failed(state,"Display device lost while presenting the frame",running);
     if (timer_hud) ts_session_frame_end(timer_hud);
     return true;
+}
+
+/* Repaint only the saved pixels. No sampling, timer history or job polling. */
+bool RayTracingDeepRenderDesktopHost_DrawStill(SDL_Window *window, SDL_Renderer *renderer) {
+    RayTracingDeepRenderDesktopHostState *state = &s_deep_render_desktop_host;
+    if (!RayTracingDeepRenderDesktopHost_CompletedSuccessfully() || !window || !renderer)
+        return false;
+    RayTracingDeepRenderPresentationView view = RayTracingDeepRenderListener_GetView(&state->listener);
+    RayTracingDeepRenderDesktopPresentContext context = {
+        .renderer = renderer,
+        .destination = {0, 0, sceneSettings.windowWidth, sceneSettings.windowHeight},
+    };
+    setRenderContext(renderer, window, sceneSettings.windowWidth, sceneSettings.windowHeight);
+    if (!render_begin_frame()) return false;
+    bool drawn = deep_render_desktop_present(&view, &context);
+    return render_end_frame() && drawn;
 }
 
 bool RayTracingDeepRenderDesktopHost_HasActiveWork(void) {
@@ -611,6 +675,13 @@ bool RayTracingDeepRenderDesktopHost_IsSelected(void) {
     return s_deep_render_desktop_host.initialized &&
            s_deep_render_desktop_host.selection ==
                RAY_TRACING_DEEP_RENDER_DESKTOP_SELECTED;
+}
+
+const char *RayTracingDeepRenderDesktopHost_Failure(int *frame) {
+    const RayTracingDeepRenderDesktopHostState *state = &s_deep_render_desktop_host;
+    if (!state->failureLogged) return NULL;
+    if (frame) *frame = state->session.currentAbsoluteFrameIndex;
+    return state->failureReason;
 }
 
 bool RayTracingDeepRenderDesktopHost_CompletedSuccessfully(void) {

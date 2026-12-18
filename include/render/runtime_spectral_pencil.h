@@ -315,6 +315,7 @@ typedef struct {
     unsigned long long medium_splits, internal_interface_splits, specular_roulette_skipped;
     unsigned long long fog_roulette_events, fog_roulette_survived;
     unsigned long long glass_reflections, glass_transmissions, glass_tir, replaced_source_hits;
+    unsigned long long native_emission_hits, native_emitter_connections;
     unsigned long long replaced_volume_source_hits;
     unsigned long long first_interface_splits;
     double caustic_radius_m;

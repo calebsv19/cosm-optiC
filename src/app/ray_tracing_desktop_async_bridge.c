@@ -85,9 +85,7 @@ static RuntimeNative3DSamplingContext desktop_async_next_sampling(void) {
 
 static int desktop_async_temporal_frames(RayTracing3DIntegratorId integrator_id) {
     int frames = animSettings.temporalFrames3D;
-    if (integrator_id == RAY_TRACING_3D_INTEGRATOR_DIRECT_LIGHT) {
-        return 1;
-    }
+    if (!RayTracingIntegratorCatalog_UsesTemporalPasses(integrator_id)) return 1;
     if (frames < RUNTIME_3D_TEMPORAL_FRAMES_MIN) {
         frames = RUNTIME_3D_TEMPORAL_FRAMES_MIN;
     }

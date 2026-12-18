@@ -11,6 +11,7 @@
 typedef struct RuntimeNative3DProgressHUDSnapshot {
     bool active;
     RayTracing3DIntegratorId integratorId;
+    int spectralSamples;
     int startedSubpasses;
     int completedSubpasses;
     int totalSubpasses;
@@ -30,6 +31,7 @@ void RuntimeNative3DProgressHUD_BeginFrame(RayTracing3DIntegratorId integrator_i
                                            int total_subpasses,
                                            int frame_index,
                                            int path_frame_count);
+void RuntimeNative3DProgressHUD_SetSpectralSamples(int samples);
 void RuntimeNative3DProgressHUD_UpdateTemporal(int started_subpasses,
                                                int completed_subpasses,
                                                int total_subpasses);

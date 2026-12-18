@@ -1,3 +1,9 @@
+#include "menu_setup.h"
+#ifdef __APPLE__
+#include "platform/ray_tracing_macos_file_panel.h"
+#endif
+#include "menu_scene_metadata.h"
+#include "menu_render_start.h"
 #include "ui/menu_panel_chrome.h"
 #include <limits.h>
 #include "ui/menu_numeric_controls.h"
@@ -87,7 +93,14 @@ static void begin_output_root_edit(MenuRuntimeState *state) {
 
 static void apply_input_root(MenuRuntimeState *state, const char *path) {
     if (!state || !path || !path[0]) return;
-    snprintf(animSettings.inputRoot, sizeof(animSettings.inputRoot), "%s", path);
+    if (strlen(path)>=sizeof(animSettings.inputRoot)) {
+        snprintf(state->statusLabel,sizeof(state->statusLabel),"Scene directory path is too long");
+        state->statusExpireMs=SDL_GetTicks()+4000;
+        return;
+    }
+    if (path!=animSettings.inputRoot)
+        snprintf(animSettings.inputRoot, sizeof(animSettings.inputRoot), "%s", path);
+    state->sceneFilter[0]=0;
     (void)setenv("RAY_TRACING_INPUT_ROOT", animSettings.inputRoot, 1);
     menu_state_refresh_manifest_options(state);
     menu_state_refresh_volume_options(state);
@@ -101,7 +114,8 @@ static void apply_input_root(MenuRuntimeState *state, const char *path) {
 static void apply_mesh_asset_root(MenuRuntimeState *state, const char *path) {
     RuntimeSceneBridgePreflight summary = {0};
     if (!state || !path) return;
-    snprintf(animSettings.meshAssetRoot, sizeof(animSettings.meshAssetRoot), "%s", path);
+    if (path!=animSettings.meshAssetRoot)
+        snprintf(animSettings.meshAssetRoot, sizeof(animSettings.meshAssetRoot), "%s", path);
     if (animSettings.meshAssetRoot[0]) {
         (void)setenv("RAY_TRACING_MESH_ASSET_ROOT", animSettings.meshAssetRoot, 1);
     } else {
@@ -133,7 +147,17 @@ bool menu_input_begin_folder_picker(MenuRuntimeState* state,
         state->statusExpireMs = SDL_GetTicks() + 1600;
         return false;
     }
-    if (!RayTracing_FolderPicker_Begin(&state->folderPickerRequest, prompt, initial_path)) {
+    bool opened;
+#ifdef __APPLE__
+    if (target==MENU_FOLDER_PICKER_INPUT_ROOT) {
+        opened=RayTracing_SceneFolderBegin(initial_path);
+        state->folderPickerRequest.active=opened;
+    } else
+#endif
+    {
+        opened=RayTracing_FolderPicker_Begin(&state->folderPickerRequest, prompt, initial_path);
+    }
+    if (!opened) {
         snprintf(state->statusLabel, sizeof(state->statusLabel), "Folder chooser unavailable");
         state->statusColor = (SDL_Color){255, 170, 140, 255};
         state->statusExpireMs = SDL_GetTicks() + 2200;
@@ -151,6 +175,12 @@ bool menu_input_poll_folder_picker(MenuRuntimeState* state) {
     RayTracingFolderPickerResult result;
     MenuFolderPickerTarget target;
     if (!state || !state->folderPickerRequest.active) return false;
+#ifdef __APPLE__
+    if (state->folderPickerTarget==MENU_FOLDER_PICKER_INPUT_ROOT) {
+        result=RayTracing_SceneFolderPoll(selected,sizeof(selected));
+        state->folderPickerRequest.active=result==RAY_TRACING_FOLDER_PICKER_PENDING;
+    } else
+#endif
     result = RayTracing_FolderPicker_Poll(&state->folderPickerRequest,
                                           selected,
                                           sizeof(selected));
@@ -184,6 +214,12 @@ bool menu_input_poll_folder_picker(MenuRuntimeState* state) {
 
 void menu_input_cancel_folder_picker(MenuRuntimeState* state) {
     if (!state) return;
+#ifdef __APPLE__
+    if (state->folderPickerTarget==MENU_FOLDER_PICKER_INPUT_ROOT) {
+        RayTracing_SceneFolderCancel();
+        state->folderPickerRequest.active=false;
+    } else
+#endif
     RayTracing_FolderPicker_Cancel(&state->folderPickerRequest);
     state->folderPickerTarget = MENU_FOLDER_PICKER_NONE;
 }
@@ -372,6 +408,10 @@ void menu_input_handle_key(SDL_Event* event,
             menu_settings_lifecycle_commit(state, "menu_numeric_edit", false);
             break;
         case SDLK_ESCAPE:
+            if (state->volumeDropdownOpen) {
+                menu_state_set_volume_load_enabled(state, false);
+                return;
+            }
             if (path_edit_active(state)) {
                 finish_root_edit(state, false);
                 break;
@@ -411,6 +451,7 @@ void menu_input_handle_key(SDL_Event* event,
             break;
         case SDLK_p:
             if (animSettings.deepRenderMode) {
+                menu_setup_begin();
                 state->activeView = MENU_VIEW_SCENE_EDITOR;
             }
             break;
@@ -500,13 +541,29 @@ void menu_input_handle_mouse_click(SDL_Event* event,
         return;
     }
     /* A click commits the old field before another editor starts. */
+    bool committing_root = (state->editingInputRoot && point_in_rect(&buttons.inputRootApplyRect,x,y)) ||
+                           (state->editingMeshAssetRoot && point_in_rect(&buttons.meshAssetRootApplyRect,x,y));
     if (path_edit_active(state) && !finish_root_edit(state, true)) return;
+    if (committing_root) return;
     if (state->editingStartFrame && !finish_start_frame_edit(state, true)) return;
     state->editingBounce = state->editingFrame = false;
     if (state->menuWorkspaceHost.active_module == MENU_WORKSPACE_RENDER &&
         menu_numeric_click(event, &buttons.rendererControlSliders, state, *font)) return;
     if (menu_numeric_click(event, &layout, state, *font)) return;
     if (!menu_numeric_finish(state, true)) return;
+    if (animSettings.spaceMode==SPACE_MODE_3D) {
+        if (point_in_rect(&state->sceneFilterRect,x,y)) {
+            state->filteringScenes=true;
+            SDL_StartTextInput();
+            return;
+        }
+        if (point_in_rect(&state->sceneClearRect,x,y)) {
+            state->sceneFilter[0]=0;
+            state->revealScene=true;
+            state->manifestScroll=0;
+            return;
+        }
+    }
     SDL_Rect info_header = screenLayout.renderInfoRect;
     info_header.h = MENU_PANEL_CHROME_TITLE_BAND;
     if (point_in_rect(&info_header, x, y)) {
@@ -543,7 +600,7 @@ void menu_input_handle_mouse_click(SDL_Event* event,
         return;
     }
 
-    if (scene_manifest_list_visible(state)) {
+    if (!state->volumeDropdownOpen && scene_manifest_list_visible(state)) {
         if (point_in_rect(&state->manifestPanelRect, x, y)) {
 
             if (state->manifestOptionCount > 0 && point_in_rect(&state->manifestListRect, x, y)) {
@@ -567,6 +624,8 @@ void menu_input_handle_mouse_click(SDL_Event* event,
                                                          state->manifestOptions[idx].path,
                                                          false);
                     if (ok) {
+                        animSettings.reviewOpaque3D = false;
+                        menu_apply_mesh_normal_default();
                         scene_source_ui_format_scene_select_status(source,
                                                                    state->manifestOptions[idx].path,
                                                                    state->statusLabel,
@@ -603,7 +662,8 @@ void menu_input_handle_mouse_click(SDL_Event* event,
                                                               true,
                                                               state->statusLabel,
                                                               sizeof(state->statusLabel));
-                        SaveAnimationConfig();
+                        menu_state_set_volume_load_enabled(state, false);
+                        menu_settings_lifecycle_commit(state, "menu_volume_attach", true);
                         state->statusColor = (SDL_Color){140, 220, 200, 255};
                     } else {
                         strncpy(state->statusLabel, "Volume attach failed", sizeof(state->statusLabel) - 1);
@@ -642,6 +702,12 @@ void menu_input_handle_mouse_click(SDL_Event* event,
     }
 
     if (point_in_rect(&buttons.loadSceneRect, x, y)) {
+        if (state->volumeDropdownOpen) {
+            state->volumeOptionCount = 0;
+            menu_state_refresh_volume_options(state);
+            state->volumeScroll = 0;
+            return;
+        }
         if (animation_config_space_mode_clamp(animSettings.spaceMode) == SPACE_MODE_3D) {
             menu_state_refresh_manifest_options(state);
             state->manifestScroll = 0.0f;
@@ -651,16 +717,32 @@ void menu_input_handle_mouse_click(SDL_Event* event,
         menu_state_set_load_scene_enabled(state, !state->manifestDropdownOpen);
         return;
     }
+    if (menu_scene_metadata_waiting() &&
+        (point_in_rect(&buttons.attachVolumeRect,x,y) || point_in_rect(&buttons.volumeToggleRect,x,y) ||
+         point_in_rect(&buttons.volumeClearRect,x,y) || point_in_rect(&buttons.sceneEditorRect,x,y) ||
+         point_in_rect(&buttons.previewRect,x,y))) {
+        snprintf(state->statusLabel,sizeof(state->statusLabel),"Waiting for scene access. Check folder permissions.");
+        state->statusColor=(SDL_Color){255,196,96,255};
+        state->statusExpireMs=SDL_GetTicks()+5000;
+        return;
+    }
     SceneAtmosphereAttachment saved_atmosphere;
     if (volume_source_ui_read_scene_attachment(&saved_atmosphere) &&
         (point_in_rect(&buttons.attachVolumeRect,x,y) || point_in_rect(&buttons.volumeToggleRect,x,y) ||
          point_in_rect(&buttons.volumeClearRect,x,y))) {
+        if (point_in_rect(&buttons.volumeClearRect,x,y)) {
+            state->activeView = MENU_VIEW_SCENE_EDITOR;
+            return;
+        }
         snprintf(state->statusLabel,sizeof(state->statusLabel),"Scene atmosphere owns this volume. Edit or remove it in Environment.");
         state->statusColor=(SDL_Color){160,210,255,255};state->statusExpireMs=SDL_GetTicks()+5000;
         return;
     }
     if (buttons.attachVolumeRect.w > 0 && point_in_rect(&buttons.attachVolumeRect, x, y)) {
+        state->filteringScenes = false;
+        SDL_StopTextInput();
         menu_state_set_volume_load_enabled(state, !state->volumeDropdownOpen);
+        state->sharedControls.geometry_dirty = true;
         return;
     }
     if (buttons.volumeToggleRect.w > 0 && point_in_rect(&buttons.volumeToggleRect, x, y)) {
@@ -668,16 +750,17 @@ void menu_input_handle_mouse_click(SDL_Event* event,
             animation_config_volume_source_kind_clamp(animSettings.volumeSourceKind) != VOLUME_SOURCE_NONE) {
             animSettings.volumeInteractionEnabled = !animSettings.volumeInteractionEnabled;
             menu_state_sync_from_anim(state);
-            SaveAnimationConfig();
             snprintf(state->statusLabel,
                      sizeof(state->statusLabel),
-                     "Atmosphere: %s",
+                     "Volume: %s",
                      animSettings.volumeInteractionEnabled ? "ON" : "OFF");
             state->statusLabel[sizeof(state->statusLabel) - 1] = '\0';
             state->statusColor = (SDL_Color){160, 210, 255, 255};
             state->statusExpireMs = SDL_GetTicks() + 1800;
+            menu_settings_lifecycle_commit(state, "menu_volume_toggle", true);
         } else {
-            strncpy(state->statusLabel, "No volume selected", sizeof(state->statusLabel) - 1);
+            menu_state_set_volume_load_enabled(state, true);
+            strncpy(state->statusLabel, "Choose a volume from the library", sizeof(state->statusLabel) - 1);
             state->statusLabel[sizeof(state->statusLabel) - 1] = '\0';
             state->statusColor = (SDL_Color){240, 180, 120, 255};
             state->statusExpireMs = SDL_GetTicks() + 1800;
@@ -685,14 +768,15 @@ void menu_input_handle_mouse_click(SDL_Event* event,
         return;
     }
     if (buttons.volumeClearRect.w > 0 && point_in_rect(&buttons.volumeClearRect, x, y)) {
+        menu_state_set_volume_load_enabled(state, false);
         AnimationClearVolumeSource();
         menu_state_sync_from_anim(state);
         menu_state_refresh_volume_options(state);
-        SaveAnimationConfig();
         strncpy(state->statusLabel, "Volume cleared", sizeof(state->statusLabel) - 1);
         state->statusLabel[sizeof(state->statusLabel) - 1] = '\0';
         state->statusColor = (SDL_Color){200, 180, 120, 255};
         state->statusExpireMs = SDL_GetTicks() + 1800;
+        menu_settings_lifecycle_commit(state, "menu_volume_clear", true);
         return;
     }
 
@@ -753,11 +837,11 @@ void menu_input_handle_mouse_click(SDL_Event* event,
         } else {
             animSettings.meshImportNormalMode = RAY_TRACING_MESH_IMPORT_NORMAL_MODE_NONE;
         }
-        ray_tracing_mesh_import_policy_normalize(&animSettings);
+        menu_apply_mesh_normal_default();
         menu_settings_lifecycle_commit(state, "menu_mesh_normal_policy", true);
         snprintf(state->statusLabel,
                  sizeof(state->statusLabel),
-                 "Mesh defaults: %s (next compile only)",
+                 "Mesh normals · %s for rendering and imports",
                  ray_tracing_mesh_import_normal_mode_name(animSettings.meshImportNormalMode));
         state->statusLabel[sizeof(state->statusLabel) - 1] = '\0';
         state->statusColor = (SDL_Color){160, 210, 255, 255};
@@ -804,6 +888,7 @@ void menu_input_handle_mouse_click(SDL_Event* event,
         }
 
         if (point_in_rect(&buttons.sceneEditorRect, x, y)) {
+            menu_setup_begin();
             state->activeView = MENU_VIEW_SCENE_EDITOR;
             return;
         }
@@ -813,6 +898,7 @@ void menu_input_handle_mouse_click(SDL_Event* event,
 
     if (point_in_rect(&buttons.spaceModeRect, x, y)) {
         const char* mode_status = NULL;
+        menu_setup_begin();
         animSettings.spaceMode = (animSettings.spaceMode == SPACE_MODE_3D)
                                      ? SPACE_MODE_2D
                                      : SPACE_MODE_3D;
@@ -901,7 +987,8 @@ void menu_input_handle_mouse_click(SDL_Event* event,
         menu_settings_lifecycle_commit(state, "menu_tile_preview", true);
         return;
     }
-    if (point_in_rect(&buttons.denoiseRect, x, y)) {
+    if (buttons.denoiseRect.w > 0 && point_in_rect(&buttons.denoiseRect, x, y)) {
+        if (animSettings.temporalFrames3D <= 1) return;
         animSettings.disneyDenoiseEnabled = !animSettings.disneyDenoiseEnabled;
         snprintf(state->statusLabel,
                  sizeof(state->statusLabel),
@@ -1009,6 +1096,7 @@ void menu_input_handle_mouse_click(SDL_Event* event,
     }
 
     if (point_in_rect(&buttons.integratorRect, x, y)) {
+        animSettings.reviewOpaque3D = false;
         RayTracingIntegratorCatalog_CycleActiveSelection(&animSettings);
         menu_state_sync_from_anim(state);
         menu_settings_lifecycle_commit(state, "menu_integrator", true);
@@ -1055,7 +1143,12 @@ void menu_input_handle_mouse_click(SDL_Event* event,
         state->statusExpireMs = SDL_GetTicks() + 2000;
     }
 
-    if (point_in_rect(&buttons.previewRect, x, y)) {
+    if (point_in_rect(&buttons.previewRect,x,y) || point_in_rect(&buttons.startRect,x,y))
+        menu_setup_launch(state,running,menuExitedNormally,point_in_rect(&buttons.previewRect,x,y));
+}
+
+void menu_setup_launch(MenuRuntimeState *state,bool *running,bool *menuExitedNormally,bool preview) {
+    if (preview) {
         if (path_edit_active(state)) {
             if (!finish_root_edit(state, true)) return;
         }
@@ -1067,11 +1160,12 @@ void menu_input_handle_mouse_click(SDL_Event* event,
         animSettings.previewMode = false;
         SaveAllSettings();
         SceneEditorSessionRequestPreviewOnBegin();
+        animSettings.reviewOpaque3D = false;
         state->activeView = MENU_VIEW_SCENE_EDITOR;
         return;
     }
 
-    if (point_in_rect(&buttons.startRect, x, y)) {
+    {
         if (animSettings.deepRenderMode && animSettings.frameLimit == 0) {
             snprintf(state->statusLabel, sizeof(state->statusLabel),
                      "Frame Limit is 0; increase it to render");
@@ -1089,7 +1183,21 @@ void menu_input_handle_mouse_click(SDL_Event* event,
         menu_state_apply_effective_render_recipe(state);
         if (animation_config_space_mode_clamp(animSettings.spaceMode)==SPACE_MODE_3D && animSettings.deepRenderMode)
             animSettings.asyncDeepRender = true;
+        char problem[1536] = {0};
+        animSettings.previewMode = false;
+        if (!MenuValidateRenderStart(problem,sizeof(problem)) || !SaveAllSettingsChecked()) {
+            if (!problem[0]) snprintf(problem,sizeof(problem),"Could not save settings. Check the runtime folder permissions and retry.");
+            fprintf(stderr,"[menu] Start refused: %s\n",problem);
+            snprintf(state->statusLabel,sizeof(state->statusLabel),"Start failed: %.72s",problem);
+            state->statusColor = (SDL_Color){255,110,90,255};
+            state->statusExpireMs = SDL_GetTicks()+12000;
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR,"optiC — Cannot start",problem,NULL);
+            return;
+        }
         AnimationPreserveCurrentEnvironmentOnNextInit();
+        if (animSettings.spaceMode == SPACE_MODE_3D)
+            fprintf(stderr, "[menu] mesh normal mode=%d crease=%.1f external_volume=%d\n",
+                    animSettings.reviewNormals3D, animSettings.reviewCrease3D, animSettings.volumeInteractionEnabled);
         printf("[Menu] Start pressed: spaceMode=%d integrator2D=%d integrator3D=%d falloffMode=%d decay=%.2f softness=%.2f intensity=%.2f\n",
                animSettings.spaceMode,
                animSettings.integratorMode,
@@ -1098,8 +1206,6 @@ void menu_input_handle_mouse_click(SDL_Event* event,
                animSettings.forwardDecay,
                animSettings.lightDecaySoftness,
                animSettings.lightIntensity);
-        SaveAllSettings();
-        animSettings.previewMode = false;
         *menuExitedNormally = true;
         *running = false;
     }

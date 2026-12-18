@@ -29,7 +29,7 @@ static bool runtime_scene_volume_defaults_join_candidate(const char* runtime_sce
     return out_path[0] != '\0';
 }
 
-static bool runtime_scene_volume_defaults_manifest_is_vf3d(const char* manifest_path) {
+bool runtime_scene_volume_defaults_manifest_is_vf3d(const char* manifest_path) {
     CoreBuffer file_data = {0};
     CoreResult read_result = core_result_ok();
     char* text = NULL;

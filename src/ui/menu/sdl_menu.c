@@ -1,3 +1,5 @@
+#include "menu_setup.h"
+#include "menu_scene_metadata.h"
 #include "ui/menu_numeric_controls.h"
 #include "ui/sdl_menu.h"
 
@@ -410,6 +412,40 @@ static bool menu_process_event(SDL_Window* window,
         return false;
     }
 
+    if (menu_state->filteringScenes) {
+        if (mutable_event.type==SDL_TEXTINPUT) {
+            size_t used=strlen(menu_state->sceneFilter), add=strlen(mutable_event.text.text);
+            if (used+add<sizeof(menu_state->sceneFilter))
+                memcpy(menu_state->sceneFilter+used,mutable_event.text.text,add+1);
+            menu_state->manifestScroll=0;
+            return true;
+        }
+        if (mutable_event.type==SDL_KEYDOWN) {
+            SDL_Keycode key=mutable_event.key.keysym.sym;
+            size_t n=strlen(menu_state->sceneFilter);
+            if (key==SDLK_BACKSPACE && n) {
+                do { --n; } while(n && ((unsigned char)menu_state->sceneFilter[n]&0xc0)==0x80);
+                menu_state->sceneFilter[n]=0;
+                menu_state->manifestScroll=0;
+            }
+            if (key==SDLK_ESCAPE) {
+                menu_state->sceneFilter[0]=0;
+                menu_state->revealScene=true;
+            }
+            if (key!=SDLK_ESCAPE && key!=SDLK_RETURN && key!=SDLK_KP_ENTER && key!=SDLK_TAB &&
+                !(mutable_event.key.keysym.mod&(KMOD_CTRL|KMOD_GUI))) return true;
+            menu_state->filteringScenes=false;
+            SDL_StopTextInput();
+            if (!(mutable_event.key.keysym.mod&(KMOD_CTRL|KMOD_GUI))) return true;
+        }
+        if (mutable_event.type==SDL_MOUSEBUTTONDOWN ||
+            (mutable_event.type==SDL_WINDOWEVENT && mutable_event.window.event==SDL_WINDOWEVENT_FOCUS_LOST)) {
+            menu_state->filteringScenes=false;
+            SDL_StopTextInput();
+        }
+    }
+    if (menu_state->activeView == MENU_VIEW_MAIN &&
+        menu_setup_event(&mutable_event,font,menu_state,running,menu_exited_normally)) return true;
     if (menu_state->activeView == MENU_VIEW_MAIN && menu_state->numericEdit.active) {
         if (mutable_event.type == SDL_KEYDOWN) {
             (void)menu_numeric_key(menu_state, &mutable_event);
@@ -444,6 +480,7 @@ static bool menu_process_event(SDL_Window* window,
             SceneEditorSessionHandleEvent(scene_editor, &mutable_event);
             dirty = true;
             if (SceneEditorSessionWantsExit(scene_editor)) {
+                menu_state_refresh_manifest_options(menu_state);
                 SceneEditorSessionEnd(scene_editor);
                 *scene_editor_session_active = false;
                 menu_state->activeView = MENU_VIEW_MAIN;
@@ -571,6 +608,8 @@ bool RunMenu(void) {
         return false;
     }
 
+    // The original workspace is the landing page on launch and after a render.
+    menu_setup_begin();
     bool running = true;
     bool menuExitedNormally = false;
     SDL_Event event;
@@ -579,6 +618,7 @@ bool RunMenu(void) {
     const uint64_t perf_freq = SDL_GetPerformanceFrequency();
 
     while (running) {
+        frame_dirty |= menu_scene_metadata_poll(menuState.catalogRefreshPending);
         frame_dirty |= menu_state_poll_catalog(&menuState);
         uint64_t frame_begin_counter = SDL_GetPerformanceCounter();
         uint32_t wait_blocked_ms = 0u;
@@ -681,7 +721,16 @@ bool RunMenu(void) {
                 }
             }
             if (!rendered) {
-                menu_render_frame(renderer, font, &menuState, &authoringHost);
+                if (menu_setup_visible()) {
+                    int w,h;
+                    SDL_GetWindowSize(window,&w,&h);
+                    if (render_begin_frame()) {
+                        menu_shared_controls_begin(&menuState);
+                        menu_setup_draw(renderer,font,&menuState,w,h);
+                        menu_shared_controls_end(&menuState);
+                        render_end_frame();
+                    }
+                } else menu_render_frame(renderer, font, &menuState, &authoringHost);
             }
             if (render_device_lost()) {
                 running = false;
@@ -703,6 +752,7 @@ bool RunMenu(void) {
     if (ray_tracing_workspace_authoring_host_active(&authoringHost)) {
         (void)ray_tracing_workspace_authoring_host_cancel_preview(&authoringHost);
     }
+    menu_scene_metadata_end();
     shutdown_menu(window, renderer, font, menuExitedNormally);
     ray_tracing_shared_theme_save_persisted();
     ray_tracing_shared_font_save_persisted();

@@ -129,6 +129,9 @@ typedef struct MenuRuntimeState {
     bool manifestLoadEnabled;
     SDL_Rect manifestPanelRect;
     SDL_Rect manifestListRect;
+    char sceneFilter[96];
+    bool filteringScenes, revealScene;
+    SDL_Rect sceneFilterRect, sceneClearRect;
     int manifestItemHeight; /* Painted scene name + directory; volume rows remain independent. */
     SDL_Rect manifestScrollbarRect;
     bool manifestScrollbarVisible;

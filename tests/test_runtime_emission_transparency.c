@@ -443,8 +443,31 @@ static int test_runtime_dielectric_transport_3d_refraction_and_tir_contract(void
     return 0;
 }
 
+#include "core_mesh_asset.h"
+#include "../src/render/runtime_mesh_review.h"
+
 int run_test_mesh_normal_interface(void) {
-    int before = test_support_failures();
+    int failures_at_entry = test_support_failures();
+    int saved_mode = animSettings.reviewNormals3D;
+    double saved_angle = animSettings.reviewCrease3D;
+    CoreMeshAssetRuntimeTriangle source[2] = {{.a=0,.b=1,.c=2},{.a=0,.b=3,.c=1}};
+    CoreMeshAssetRuntimeDocument mesh = {.vertex_count=4,.triangle_count=2,.triangles=source};
+    RuntimeTriangle3D faces[2] = {{.localTriangleIndex=0,.normal={0,0,1}},
+                                  {.localTriangleIndex=1,.normal={0,1,0}}};
+    animSettings.reviewNormals3D = 2;
+    assert_true("smooth_shared_vertex",review_mesh_normals(faces,2,&mesh) && faces[0].hasVertexNormals);
+    assert_close("smooth_blends_faces",faces[0].vertexNormal0.y,sqrt(.5),1e-10);
+    assert_close("smooth_keeps_boundary",faces[0].normal.z,1,1e-10);
+    assert_close("smooth_keeps_unshared",faces[0].vertexNormal2.y,0,1e-10);
+    animSettings.reviewNormals3D = 3;
+    animSettings.reviewCrease3D = 60;
+    assert_true("crease_keeps_edge",review_mesh_normals(faces,2,&mesh) && faces[0].vertexNormal0.y == 0);
+    animSettings.reviewNormals3D = 1;
+    assert_true("flat_clears_interpolation",review_mesh_normals(faces,2,&mesh) && !faces[0].hasVertexNormals);
+    animSettings.reviewNormals3D = saved_mode;
+    animSettings.reviewCrease3D = saved_angle;
+
+    int before = failures_at_entry;
     RuntimeMaterialPayload3D glass = {.valid = true, .opticalIor = 1.5, .hasGlassTransportOverride = true};
     HitInfo3D hit = {.hasBoundaryOrientation = true, .boundaryEntering = true};
     hit.geometricNormal = vec3(0, 0, 1);

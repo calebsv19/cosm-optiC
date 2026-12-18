@@ -1446,6 +1446,30 @@ static int test_runtime_scene_bridge_deferred_mesh_missing_sidecar_keeps_runtime
 }
 
 
+#ifdef RAY_RIGID_RESULT_ENABLED
+#include "../src/import/runtime_scene_legacy_np2.h"
+static void test_np2_repeated_metadata(void) {
+#define NP2_FIELDS(metadata) "{\"schema_family\":\"codework_scene\",\"schema_variant\":\"scene_runtime_v1\"," \
+    "\"objects\":[{\"extensions\":{\"line_drawing\":{\"source_lane\":\"objects3d\"," metadata "}}}]," \
+    "\"extensions\":{\"line_drawing\":{\"producer\":\"line_drawing\",\"authoring_contract\":\"np2\"," \
+    "\"active_object3d_count\":0,\"active_object3d_count\":1}}}"
+    const char *good=NP2_FIELDS("\"mesh_asset_id\":\"a\",\"mesh_asset_id\":\"a\"");
+    assert_true("np2_repeat",RuntimeSceneLegacyNP2Valid(good));
+    assert_true("np2_conflict",!RuntimeSceneLegacyNP2Valid(
+        NP2_FIELDS("\"mesh_asset_id\":\"a\",\"mesh_asset_id\":\"b\"")));
+    assert_true("np2_foreign",!RuntimeSceneLegacyNP2Valid(
+        NP2_FIELDS("\"other\":0,\"other\":0")));
+    assert_true("np2_rigid",!RuntimeSceneLegacyNP2Valid(NP2_FIELDS("\"rigid_result\":{}")));
+    char *wrong=strdup(good);
+    if (wrong) {
+        *strrchr(wrong,'1')='2';
+        assert_true("np2_wrong_count",!RuntimeSceneLegacyNP2Valid(wrong));
+        free(wrong);
+    }
+#undef NP2_FIELDS
+}
+#endif
+
 static void test_independent_object_capacity(void) {
     json_object *root=json_tokener_parse("{\"schema_family\":\"codework_scene\","
         "\"schema_variant\":\"scene_runtime_v1\",\"schema_version\":1,"
@@ -1475,6 +1499,9 @@ static void test_independent_object_capacity(void) {
 int run_test_runtime_scene_bridge_core_tests(void) {
     int before = test_support_failures();
 
+#ifdef RAY_RIGID_RESULT_ENABLED
+    test_np2_repeated_metadata();
+#endif
     test_independent_object_capacity();
     test_runtime_scene_bridge_preflight_accepts_runtime_contract();
     test_runtime_scene_bridge_rejects_authoring_variant();

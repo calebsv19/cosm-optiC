@@ -3,6 +3,7 @@
 #include "import/runtime_mesh_asset_loader_authored_material.h"
 #include "import/runtime_scene_motion_bridge.h"
 #include "import/runtime_rigid_result.h"
+#include "runtime_mesh_review.h"
 
 static bool runtime_scene_3d_builder_smooth_mesh_shading_enabled(void) {
     const char* mode = getenv("RAY_TRACING_MESH_SHADING_MODE");
@@ -473,6 +474,13 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
         runtime_scene_3d_builder_timing_mutable()->mesh_append_triangles_appended +=
             appended_triangle_count;
         if (appended_triangle_count <= 0) continue;
+        if (!review_mesh_normals(scene->triangleMesh.triangles +
+                                  (scene->triangleMesh.triangleCount - appended_triangle_count),
+                                  appended_triangle_count, document)) {
+            runtime_scene_3d_builder_set_diag("Cannot allocate mesh normal adjacency");
+            RuntimeScene3D_Reset(scene);
+            return false;
+        }
         scene->primitiveCount += 1;
     }
     runtime_scene_3d_builder_timing_mutable()->mesh_append_expand_ms +=

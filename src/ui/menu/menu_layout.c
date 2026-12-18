@@ -222,7 +222,7 @@ void menu_layout_finalize_with_buttons(MenuScreenLayout* layout,
 
     if (state && (state->manifestDropdownOpen ||
                   animation_config_space_mode_clamp(animSettings.spaceMode) == SPACE_MODE_3D)) {
-        const int panel_x = buttons->loadSceneRect.x;
+        const int panel_x = buttons->inputRootValueRect.x;
         const int panel_y = buttons->loadSceneRect.y + buttons->loadSceneRect.h + MENU_MANIFEST_PANEL_GAP;
         const int panel_right_limit = layout->leftPanelRect.x + layout->leftPanelRect.w - MENU_LEFT_PANEL_CONTENT_INSET;
         const int control_right = buttons->inputRootApplyRect.x + buttons->inputRootApplyRect.w;

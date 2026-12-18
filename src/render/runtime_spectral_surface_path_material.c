@@ -1,3 +1,4 @@
+#include "runtime_spectral_native_material.h"
 #include "runtime_spectral_surface_path_internal.h"
 #include "render/runtime_opaque_response_3d.h"
 
@@ -41,13 +42,28 @@ bool spectral_path_material(const RuntimeSpectralSurfacePath *context,
             response = primary->response;
         } else {
             if (!RuntimeMaterialPayload3D_ResolveFromHit(hit, &payload) ||
-                !RuntimeOpaqueResponse3D_Resolve(&payload, material ? &material->dielectric_f0 : NULL, &response))
+                !spectral_native_response(&payload, material ? &material->dielectric_f0 : NULL,
+                                          context->native_transport, &response))
                 return false;
             if (primary) {
                 primary->payload = payload;
                 primary->response = response;
                 primary->resolved = true;
             }
+        }
+        if (context->native_transport && payload.emissive > 0)
+            m.emission = spectral_native_emission(&payload, nm, context->native_normalization);
+        if (context->native_transport && payload.transparency > 0) {
+            m.transmission = payload.transparency;
+            m.ior = payload.opticalIor;
+            m.thin_walled = payload.thinWalled;
+            m.glass_roughness = payload.bsdf.roughness;
+            m.interface_tint = RuntimeSpectral_RGBBasis(vec3(payload.glassInterfaceTintR,
+                payload.glassInterfaceTintG, payload.glassInterfaceTintB), nm);
+            double tint = RuntimeSpectral_RGBBasis(vec3(payload.glassAbsorptionColorR,
+                payload.glassAbsorptionColorG, payload.glassAbsorptionColorB), nm);
+            m.absorption_per_m = -log(fmax(1e-9, tint)) / payload.absorptionDistance;
+            m.two_sided = true;
         }
         if (payload.hasMicrodetailNormal &&
             !RuntimeMaterialPayload3D_ApplyShadingNormal(&payload, hit)) return false;

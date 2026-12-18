@@ -88,6 +88,10 @@ void menu_shared_controls_end(MenuRuntimeState *s) {
     s->sharedControls.geometry_dirty=false;
 }
 bool menu_shared_controls_route(MenuRuntimeState *s, const SDL_Event *e, SDL_Event *activation) {
+    return menu_shared_controls_route_key(s,e,activation,NULL);
+}
+bool menu_shared_controls_route_key(MenuRuntimeState *s, const SDL_Event *e, SDL_Event *activation, unsigned *key) {
+    if(key)*key=0;
     memset(activation,0,sizeof(*activation));
     if (s->activeView!=MENU_VIEW_MAIN || s->folderPickerRequest.active) {menu_shared_controls_cancel(s);return false;}
     if ((e->type==SDL_KEYDOWN || e->type==SDL_KEYUP) && editing(s)) {
@@ -106,6 +110,7 @@ bool menu_shared_controls_route(MenuRuntimeState *s, const SDL_Event *e, SDL_Eve
     if (e->type==SDL_MOUSEBUTTONDOWN && result.consumed) s->sharedControls.press=*e;
     if (result.activated_id && kit_ui_surface_take_activation(surface,result.activated_id)) {
         for (uint32_t i=0;i<surface->count;i++) if(surface->controls[i].id==result.activated_id) {
+            if(key)*key=(unsigned)surface->keys[i].value;
             KitRenderRect rect=surface->controls[i].bounds;
             *activation=(SDL_Event){0};activation->type=SDL_MOUSEBUTTONDOWN;
             activation->button.windowID=e->type==SDL_MOUSEBUTTONUP ? e->button.windowID : e->key.windowID;

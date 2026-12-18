@@ -39,7 +39,7 @@
 #define BOTTOM_BUTTON_WIDTH_START 200
 #define BOTTOM_BUTTON_HEIGHT_START 50
 #define BOTTOM_BUTTON_MARGIN_Y_START (MENU_HEIGHT -MENU_MARGIN_Y - BOTTOM_BUTTON_HEIGHT_START)
-#define BOTTOM_BUTTON_WIDTH_EXIT 180
+#define BOTTOM_BUTTON_WIDTH_EXIT 76
 #define BOTTOM_BUTTON_HEIGHT_EXIT 40
 #define BOTTOM_BUTTON_MARGIN_X_EXIT (MENU_MARGIN_X)
 #define BOTTOM_BUTTON_MARGIN_Y_EXIT (MENU_HEIGHT -MENU_MARGIN_Y - BOTTOM_BUTTON_HEIGHT_EXIT)
@@ -47,10 +47,10 @@
 #define BOTTOM_BUTTON_HEIGHT_PREVIEW 40
 #define BOTTOM_BUTTON_MARGIN_X_PREVIEW (MENU_MARGIN_X)
 #define BOTTOM_BUTTON_MARGIN_Y_PREVIEW (BOTTOM_BUTTON_MARGIN_Y_EXIT - BOTTOM_BUTTON_HEIGHT_PREVIEW - BOTTOM_BUTTON_SPACING)
-#define BOTTOM_BUTTON_WIDTH_RESTORE 180
+#define BOTTOM_BUTTON_WIDTH_RESTORE 120
 #define BOTTOM_BUTTON_HEIGHT_RESTORE 40
 #define BOTTOM_BUTTON_MARGIN_Y_RESTORE (MENU_HEIGHT -MENU_MARGIN_Y - BOTTOM_BUTTON_HEIGHT_RESTORE)
-#define BOTTOM_BUTTON_WIDTH_SAVE 100
+#define BOTTOM_BUTTON_WIDTH_SAVE 76
 #define BOTTOM_BUTTON_HEIGHT_SAVE 40
 #define BOTTOM_BUTTON_MARGIN_Y_SAVE (MENU_HEIGHT -MENU_MARGIN_Y - BOTTOM_BUTTON_HEIGHT_RESTORE)
 #define SLIDER_WIDTH 250
@@ -72,9 +72,9 @@
 #define LOAD_SCENE_BUTTON_WIDTH INTEGRATOR_BUTTON_WIDTH
 #define LOAD_SCENE_BUTTON_HEIGHT 36
 #define LOAD_SCENE_BUTTON_X TOGGLE_BUTTON_MARGIN_X
-#define LOAD_SCENE_BUTTON_SPACING 20
+#define LOAD_SCENE_BUTTON_SPACING 10
 #define ROOT_ROW_HEIGHT 34
-#define ROOT_ROW_SPACING 8
+#define ROOT_ROW_SPACING 6
 #define ROOT_CTRL_BUTTON_W 56
 #define RENDERER_CONTROL_TAB_HEIGHT 22
 #define RENDERER_CONTROL_BUTTON_HEIGHT 32
@@ -493,7 +493,7 @@ void menu_render_fit_text_to_width(TTF_Font *font,
     }
     len = strlen(out);
     while (len > 0) {
-        --len;
+        do { --len; } while (len && ((unsigned char)out[len] & 0xc0) == 0x80);
         out[len] = '\0';
         {
             char candidate[PATH_MAX];
@@ -537,7 +537,29 @@ void menu_render_draw_root_row(SDL_Renderer *renderer,
         SDL_SetRenderDrawColor(renderer, 92, 96, 108, 255);
         SDL_RenderDrawRect(renderer, value_rect);
     }
-    snprintf(line, sizeof(line), "%s: %s", label, (value && value[0]) ? value : "(unset)");
+    if (!*label || (value && *value == '/')) {
+        char prefix[64] = "";
+        int prefix_width = 0;
+        if (*label) {
+            snprintf(prefix, sizeof(prefix), "%s: ", label);
+            ray_tracing_text_measure_utf8(renderer, font, prefix, &prefix_width, NULL);
+        }
+        const char *tail=value && *value ? value : "(unset)";
+        int width=0;
+        char compact[PATH_MAX];
+        const char *home=getenv("HOME");
+        if (!editing && home && *home && !strncmp(tail,home,strlen(home)) && tail[strlen(home)]=='/') {
+            snprintf(compact,sizeof(compact),"~%s",tail+strlen(home));
+            tail=compact;
+        }
+        bool shortened=false;
+        while (*tail && ray_tracing_text_measure_utf8(renderer,font,tail,&width,NULL) &&
+               width>value_rect->w-prefix_width-(shortened?32:12)) {
+            do { ++tail; } while (((unsigned char)*tail&0xc0)==0x80);
+            shortened=true;
+        }
+        snprintf(line,sizeof(line),"%s%s%s",prefix,shortened?"…":"",tail);
+    } else snprintf(line, sizeof(line), "%s: %s", label, (value && value[0]) ? value : "(unset)");
     menu_render_fit_text_to_width(font, line, value_rect->w - 12, line, sizeof(line));
     SDL_Rect prev_clip = {0, 0, 0, 0};
     SDL_bool clip_was_enabled = SDL_RenderIsClipEnabled(renderer);
@@ -601,6 +623,13 @@ void menu_render_build_button_layout(TTF_Font* font,
         animation_config_space_mode_clamp(animSettings.spaceMode) == SPACE_MODE_3D;
 
     memset(&layout, 0, sizeof(layout));
+    const bool spectral = compact_scene_mode &&
+        integrator_menu.active3D == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL;
+    const bool disney_filter = compact_scene_mode &&
+        (integrator_menu.active3D == RAY_TRACING_3D_INTEGRATOR_DISNEY ||
+         integrator_menu.active3D == RAY_TRACING_3D_INTEGRATOR_DISNEY_V2);
+    if (spectral && state && state->rendererControlsTab == MENU_RENDERER_CONTROLS_CAUSTICS)
+        state->rendererControlsTab = MENU_RENDERER_CONTROLS_PERFORMANCE;
     layout.showPathToggles = integrator_menu.showPathToggles;
     layout.showLightHeight = false;
     if (screen_layout) {
@@ -634,7 +663,7 @@ void menu_render_build_button_layout(TTF_Font* font,
             layout.deepRenderRect.y,
             mode_row_w,
             COMPACT_TOGGLE_BUTTON_HEIGHT,
-            "Async Render",
+            "Auto async",
             mode_row_w);
         layout.bounceRect = build_adaptive_button_rect(font,
                                                        leftX,
@@ -654,7 +683,7 @@ void menu_render_build_button_layout(TTF_Font* font,
         layout.integratorRect = build_adaptive_button_rect(font,
                                                            leftX,
                                                            layout.bounceRect.y + layout.bounceRect.h + 8,
-                                                           INTEGRATOR_BUTTON_WIDTH,
+                                                           96,
                                                            COMPACT_TOGGLE_BUTTON_HEIGHT,
                                                            integratorLabel,
                                                            maxLeftWidth);
@@ -711,8 +740,20 @@ void menu_render_build_button_layout(TTF_Font* font,
                                                       LOAD_SCENE_BUTTON_WIDTH, LOAD_SCENE_BUTTON_HEIGHT,
                                                       manifestLabel, maxLeftWidth);
 
+    if (animSettings.spaceMode==SPACE_MODE_3D) {
+        int refresh_width=0;
+        if (font) ray_tracing_text_measure_utf8(menu_context_renderer(),font,"Refresh",&refresh_width,NULL);
+        layout.loadSceneRect.w=min_int(maxLeftWidth,max_int(82,refresh_width+22));
+        layout.loadSceneRect.x=leftX+maxLeftWidth-layout.loadSceneRect.w;
+    }
     {
-        int root_buttons_w = ROOT_CTRL_BUTTON_W * 3 + 8;
+        int action_width = ROOT_CTRL_BUTTON_W;
+        if (font) {
+            int folder_width = 0;
+            ray_tracing_text_measure_utf8(menu_context_renderer(), font, "Folder", &folder_width, NULL);
+            action_width = SDL_min((maxLeftWidth - 72) / 3, SDL_max(action_width, folder_width + 16));
+        }
+        int root_buttons_w = action_width * 3 + 8;
         int root_value_w = maxLeftWidth - root_buttons_w;
         int root_y = layout.loadSceneRect.y + layout.loadSceneRect.h + ROOT_ROW_SPACING;
         if ((state && state->manifestDropdownOpen) ||
@@ -722,7 +763,7 @@ void menu_render_build_button_layout(TTF_Font* font,
             const int volume_height = max_int(LOAD_SCENE_BUTTON_HEIGHT, text_height + 14);
             const int reserved = 2 * (ROOT_ROW_HEIGHT + ROOT_ROW_SPACING) + row_height +
                 (animSettings.spaceMode == SPACE_MODE_3D ? 4 + volume_height + 6 + row_height +
-                 2 * text_height + 16 : 12);
+                 2 * text_height + 26 : 12);
             int available = screen_layout ? screen_layout->leftPanelRect.y +
                 screen_layout->leftPanelRect.h - root_y - reserved : 340;
             if (available < 52) available = 52;
@@ -734,26 +775,31 @@ void menu_render_build_button_layout(TTF_Font* font,
             root_value_w = 64;
         }
         layout.inputRootValueRect = (SDL_Rect){leftX, root_y, root_value_w, ROOT_ROW_HEIGHT};
-        layout.inputRootEditRect = (SDL_Rect){leftX + root_value_w + 4, root_y, ROOT_CTRL_BUTTON_W, ROOT_ROW_HEIGHT};
-        layout.inputRootFolderRect = (SDL_Rect){layout.inputRootEditRect.x + ROOT_CTRL_BUTTON_W + 2,
-                                                root_y, ROOT_CTRL_BUTTON_W, ROOT_ROW_HEIGHT};
-        layout.inputRootApplyRect = (SDL_Rect){layout.inputRootFolderRect.x + ROOT_CTRL_BUTTON_W + 2,
-                                               root_y, ROOT_CTRL_BUTTON_W, ROOT_ROW_HEIGHT};
+        layout.inputRootEditRect = (SDL_Rect){leftX + root_value_w + 4, root_y, action_width, ROOT_ROW_HEIGHT};
+        layout.inputRootFolderRect = (SDL_Rect){layout.inputRootEditRect.x + action_width + 2,
+                                                root_y, action_width, ROOT_ROW_HEIGHT};
+        layout.inputRootApplyRect = (SDL_Rect){layout.inputRootFolderRect.x + action_width + 2,
+                                               root_y, action_width, ROOT_ROW_HEIGHT};
+        if (animSettings.spaceMode==SPACE_MODE_3D) {
+            // Place the editable path above its actions, within the existing scene pane.
+            layout.inputRootValueRect.y -= ROOT_ROW_HEIGHT + 4;
+            layout.inputRootValueRect.w = maxLeftWidth;
+        }
         layout.meshAssetRootValueRect = (SDL_Rect){leftX,
                                                    root_y + ROOT_ROW_HEIGHT + ROOT_ROW_SPACING,
                                                    root_value_w,
                                                    ROOT_ROW_HEIGHT};
         layout.meshAssetRootEditRect = (SDL_Rect){leftX + root_value_w + 4,
                                                   layout.meshAssetRootValueRect.y,
-                                                  ROOT_CTRL_BUTTON_W,
+                                                  action_width,
                                                   ROOT_ROW_HEIGHT};
-        layout.meshAssetRootFolderRect = (SDL_Rect){layout.meshAssetRootEditRect.x + ROOT_CTRL_BUTTON_W + 2,
+        layout.meshAssetRootFolderRect = (SDL_Rect){layout.meshAssetRootEditRect.x + action_width + 2,
                                                     layout.meshAssetRootValueRect.y,
-                                                    ROOT_CTRL_BUTTON_W,
+                                                    action_width,
                                                     ROOT_ROW_HEIGHT};
-        layout.meshAssetRootApplyRect = (SDL_Rect){layout.meshAssetRootFolderRect.x + ROOT_CTRL_BUTTON_W + 2,
+        layout.meshAssetRootApplyRect = (SDL_Rect){layout.meshAssetRootFolderRect.x + action_width + 2,
                                                    layout.meshAssetRootValueRect.y,
-                                                   ROOT_CTRL_BUTTON_W,
+                                                   action_width,
                                                    ROOT_ROW_HEIGHT};
         {
             char mesh_policy_label[96];
@@ -764,7 +810,7 @@ void menu_render_build_button_layout(TTF_Font* font,
                 font,
                 leftX,
                 layout.meshAssetRootValueRect.y + ROOT_ROW_HEIGHT + ROOT_ROW_SPACING,
-                LOAD_SCENE_BUTTON_WIDTH,
+                96,
                 ROOT_ROW_HEIGHT,
                 mesh_policy_label,
                 maxLeftWidth);
@@ -775,32 +821,33 @@ void menu_render_build_button_layout(TTF_Font* font,
         if (animSettings.spaceMode == SPACE_MODE_3D) {
             int volume_buttons_y = layout.meshImportNormalPolicyRect.y +
                                    layout.meshImportNormalPolicyRect.h + 4;
-            int half_width = (maxLeftWidth - 6) / 2;
-            if (half_width < 120) half_width = 120;
-            volume_source_ui_format_active_button_label(volumeLabel, sizeof(volumeLabel));
+            int clear_width = build_adaptive_button_rect(font, 0, 0, 90, ROOT_ROW_HEIGHT,
+                                                         "Clear Volume", maxLeftWidth * 2 / 5).w;
+            int toggle_width = maxLeftWidth - clear_width - 6;
+            menu_render_format_volume_button_label(state, volumeLabel, sizeof(volumeLabel));
             layout.attachVolumeRect = build_adaptive_button_rect(font,
                                                                  leftX,
                                                                  volume_buttons_y,
-                                                                 LOAD_SCENE_BUTTON_WIDTH,
+                                                                 100,
                                                                  LOAD_SCENE_BUTTON_HEIGHT,
                                                                  volumeLabel,
                                                                  maxLeftWidth);
             layout.volumeToggleRect = build_adaptive_button_rect(font,
                                                                  leftX,
                                                                  layout.attachVolumeRect.y + layout.attachVolumeRect.h + 6,
-                                                                 half_width,
+                                                                 toggle_width,
                                                                  ROOT_ROW_HEIGHT,
                                                                  animSettings.volumeInteractionEnabled
                                                                      ? "Atmosphere: ON"
                                                                      : "Atmosphere: OFF",
-                                                                 half_width);
+                                                                 toggle_width);
             layout.volumeClearRect = build_adaptive_button_rect(font,
-                                                                leftX + maxLeftWidth - half_width,
+                                                                leftX + maxLeftWidth - clear_width,
                                                                 layout.volumeToggleRect.y,
-                                                                half_width,
+                                                                clear_width,
                                                                 ROOT_ROW_HEIGHT,
                                                                 "Clear Volume",
-                                                                half_width);
+                                                                clear_width);
         }
     }
     leftColumnRight = max_int(layout.interactiveRect.x + layout.interactiveRect.w,
@@ -827,7 +874,8 @@ void menu_render_build_button_layout(TTF_Font* font,
         int content_width = content_right - content_left;
         int tab_y = screen_layout->centerControlsRect.y +
                     MENU_PANEL_CHROME_TITLE_BAND + 6;
-        int tab_width = (content_width - RENDERER_CONTROL_COLUMN_GAP * 2) / 3;
+        int tab_count = spectral ? 2 : 3;
+        int tab_width = (content_width - RENDERER_CONTROL_COLUMN_GAP * (tab_count - 1)) / tab_count;
         int first_row_y;
         int second_row_y;
         int slider_start_y;
@@ -849,7 +897,7 @@ void menu_render_build_button_layout(TTF_Font* font,
             tab_width,
             RENDERER_CONTROL_TAB_HEIGHT
         };
-        layout.rendererCausticsTabRect = (SDL_Rect){
+        if (!spectral) layout.rendererCausticsTabRect = (SDL_Rect){
             layout.rendererPerformanceTabRect.x + tab_width +
                 RENDERER_CONTROL_COLUMN_GAP,
             tab_y,
@@ -916,19 +964,20 @@ void menu_render_build_button_layout(TTF_Font* font,
                                                ? "Tile Preview: ON"
                                                : "Tile Preview: OFF",
                                            centerColumnMaxWidth);
-            layout.denoiseRect =
+            if (disney_filter) layout.denoiseRect =
                 build_adaptive_button_rect(font,
                                            centerLeftX,
                                            second_row_y,
                                            column_width,
                                            RENDERER_CONTROL_BUTTON_HEIGHT,
+                                           animSettings.temporalFrames3D <= 1 ? "Denoise needs 2+ passes" :
                                            animSettings.disneyDenoiseEnabled
                                                ? "Disney Denoise: ON"
                                                : "Disney Denoise: OFF",
                                            centerColumnMaxWidth);
             layout.upscaleModeRect =
                 build_adaptive_button_rect(font,
-                                           centerRightX,
+                                           disney_filter ? centerRightX : centerLeftX,
                                            second_row_y,
                                            column_width,
                                            RENDERER_CONTROL_BUTTON_HEIGHT,
@@ -969,7 +1018,7 @@ void menu_render_build_button_layout(TTF_Font* font,
                                                ? "BG: Auto"
                                                : "BG: Manual",
                                            centerColumnMaxWidth);
-            slider_start_y += menu_renderer_controls_text_height(font) + 4;
+            slider_start_y += 2 * menu_renderer_controls_text_height(font) + 6;
         }
         menu_renderer_controls_build_slider_layout(font,
                                                    state,
