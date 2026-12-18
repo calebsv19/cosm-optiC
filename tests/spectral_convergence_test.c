@@ -1,8 +1,12 @@
 /* Deterministic film producer isolates scheduling/acceptance from photon noise.
  * The real convergence renderer and parser are linked unchanged. */
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include "render/runtime_spectral_convergence.h"
 #include <assert.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 static int serial, scenario, freed, calls;
@@ -83,6 +87,27 @@ bool RuntimeSpectralFilm_Sample(
     }
   return true;
 }
+/* The desktop worker already holds its job and tile scheduler frames. Give
+ * convergence only part of a 512 KiB stack, even on hosts with larger defaults.
+ * The caller owns the large input and output until the worker joins. */
+typedef struct {
+  const RuntimeSpectralPencil *profile;
+  const RuntimeNative3DPreparedFrame *frame;
+  uint8_t *pixels;
+  RuntimeSpectralReadout *out;
+  bool ok;
+} WorkerCase;
+
+static void *render_on_worker(void *data) {
+  WorkerCase *c = data;
+  char diag[256];
+  RuntimeNative3DTileSchedulerCancelToken token = {0};
+  c->ok = RuntimeSpectralConvergence_Render(c->profile, c->frame, c->pixels,
+                                            &token, NULL, NULL, c->out,
+                                            diag, sizeof(diag));
+  return NULL;
+}
+
 static RuntimeSpectralReadout run(int which, bool full, unsigned bundle) {
   serial = freed = calls = 0;
   memset(seen, 0, sizeof(seen));
@@ -106,11 +131,15 @@ static RuntimeSpectralReadout run(int which, bool full, unsigned bundle) {
   uint8_t pixels[64 * 64 * 4];
   memset(pixels, 23, sizeof(pixels));
   RuntimeSpectralReadout out = {0};
-  char diag[256];
-  RuntimeNative3DTileSchedulerCancelToken token = {0};
-  bool ok = RuntimeSpectralConvergence_Render(&p, f, pixels, &token, NULL, NULL,
-                                              &out, diag, sizeof(diag));
-  assert(ok == (which != 4 && which != 5));
+  WorkerCase worker = {&p, f, pixels, &out, false};
+  pthread_attr_t attr;
+  pthread_t thread;
+  assert(pthread_attr_init(&attr) == 0);
+  assert(pthread_attr_setstacksize(&attr, 128 * 1024) == 0);
+  assert(pthread_create(&thread, &attr, render_on_worker, &worker) == 0);
+  assert(pthread_attr_destroy(&attr) == 0);
+  assert(pthread_join(thread, NULL) == 0);
+  assert(worker.ok == (which != 4 && which != 5));
   assert(freed == serial);
   if (which == 4 || which == 5) {
     assert(out.sampling.passes == 0 && out.sampling.camera_samples == 0);
@@ -159,6 +188,7 @@ int main(void) {
     run(4, true, bundle);
     run(5, true, bundle);
   }
+  puts("PASS convergence on a 128 KiB worker stack");
   puts("PASS bundle means, map-noise refusal, independent counts, cancellation and failure atomicity");
   puts("PASS fresh full-camera acceptance, delayed interior signal, local haze "
        "refusal and full reference coverage");

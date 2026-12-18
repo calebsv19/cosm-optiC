@@ -22,13 +22,18 @@ def qualify(binary, root):
                        RAY_TRACING_PROGRAM_ROOT=str(REPO),
                        RAY_TRACING_RUNTIME_MESH_ASSET_CACHE_ROOT=str(root/'cache')),
                        stdout=log, stderr=log, check=True, timeout=1200)
-    for tag in ('surface', 'volume'):
+    for tag in ('surface', 'volume', 'volume_validated'):
         receipt = json.loads((root/(tag+'.json')).read_text())
         assert receipt['output_verified']
         assert hashlib.sha256(Path(receipt['image_path']).read_bytes()).hexdigest() == receipt['image_sha256']
         stats = receipt['spectral_sampling']
-        assert stats['passes'] == 16
-        assert stats['status'] == ('converged' if tag == 'volume' else 'pass_limit')
+        if tag == 'volume_validated':
+            assert stats['passes'] == 32 and stats['status'] == 'converged'
+            assert stats['consecutive'] >= 2 and not stats['validation_pending']
+        else:
+            assert stats['passes'] == 16 and stats['status'] == 'pass_limit'
+            if tag == 'volume':
+                assert stats['validation_pending'] and stats['full_checkpoints'] == 1
         print(tag, stats)
     print('PASS editor controls, saved profile, scheduler parity, camera reset, replay and cancellation')
 

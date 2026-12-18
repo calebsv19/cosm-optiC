@@ -167,9 +167,12 @@ resume or remote-worker support is added by this controller.
 
 `make test-spectral-sampling` checks legacy quadrant balance, deterministic
 per-pixel replay, independent groups, progressive subdivision and epoch renewal.
-`make test-spectral-convergence` links the actual controller to a deterministic
-film producer and checks late interior changes, fresh full-camera acceptance,
-localized-noise refusal and full reference coverage.
+`make test` includes `make test-spectral-convergence`. This test runs the
+controller with a deterministic film producer on a 128 KiB worker stack.
+The caller owns the profile, frame and output until the worker joins, leaving
+room in the desktop worker's stack budget for its scheduler. The test checks
+late interior changes, fresh full-camera acceptance, localized-noise refusal,
+full reference coverage, cancellation and failure handling.
 `test-headless-spectral-sampling` checks single-mode byte parity, deterministic
 convergence, a capped nonconverged result, camera reset and invalid settings.
 The native editor fixture can be run with:
@@ -181,7 +184,10 @@ python3 tests/integration/test_editor_spectral_sampling.py \
 ```
 
 It exercises the actual controls, saved-profile preparation, ordinary scheduler,
-same-process camera movement/replay and cancellation. The small fixtures qualify
+same-process camera movement/replay and cancellation. The adaptive prism fixture
+checks both surface and volume at a 16-pass cap. The volume result requests
+validation at that cap. A fresh run with a 32-pass cap must pass two consecutive
+full-camera checkpoints to report convergence. The small fixtures qualify
 integration and lifecycle; they are not high-resolution quality benchmarks.
 
 For bounded source comparisons with fixed camera/medium/reconstruction, use the

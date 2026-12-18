@@ -169,8 +169,9 @@ static bool sample_map(const RuntimeSpectralFrame *source,
                        char *diag,
                        size_t size) {
   RuntimeSpectralSamplingStats previous = readout->sampling;
-  *readout =
-      (RuntimeSpectralReadout){.map = source->stats, .sampling = previous};
+  memset(readout, 0, sizeof(*readout));
+  readout->map = source->stats;
+  readout->sampling = previous;
   RuntimeNative3DSamplingContext camera = RuntimeSpectralSampling_CameraForMap(
       source->profile.sampling.camera_seed, started ? started - 1 : 0,
       camera_sample, readout->sampling.camera_samples_per_map);
@@ -221,9 +222,14 @@ bool RuntimeSpectralConvergence_Render(
                          : profile->map.seed};
   const RuntimeScene3D *scene =
       frame->traceScene ? frame->traceScene : &frame->scene;
-  RuntimeSpectralPencil current = *profile;
-  current.sampling.camera_seed = st.camera_seed;
-  current.sampling.camera_seed_set = true;
+  RuntimeSpectralPencil *current = malloc(sizeof(*current));
+  if (!current) {
+    snprintf(diag, size, "Cannot allocate convergence profile.");
+    return false;
+  }
+  *current = *profile;
+  current->sampling.camera_seed = st.camera_seed;
+  current->sampling.camera_seed_set = true;
   RuntimeSpectralFrame *map = NULL;
   bool ok = false;
   Vec3 center_sum = vec3(0, 0, 0);
@@ -245,7 +251,7 @@ bool RuntimeSpectralConvergence_Render(
   out->sampling = st;
   /* Reserve a distinct seed for the pilot. Each following map uses a bijective
    * unsigned sequence, preserving identical camera-frame replay. */
-  current.map.seed = profile->map.seed ^ UINT32_C(0xb5297a4d);
+  current->map.seed = profile->map.seed ^ UINT32_C(0xb5297a4d);
   if (canceled(cancel))
     goto done;
   if (progress) {
@@ -259,7 +265,7 @@ bool RuntimeSpectralConvergence_Render(
       goto done;
     }
   }
-  map = RuntimeSpectralFrame_Create(&current, scene, diag, size);
+  map = RuntimeSpectralFrame_Create(current, scene, diag, size);
   if (!map || !sample_map(map, frame, &film, 0, 0, NULL, cancel, out, progress,
                           user, 0, 0, 0, diag, size))
     goto done;
@@ -283,7 +289,7 @@ bool RuntimeSpectralConvergence_Render(
                        (x % 6 == batch % 6 && y % 6 == (batch / 6) % 6);
         if (!film.mask[i]) full = false;
       }
-    current.map.seed =
+    current->map.seed =
         profile->map.seed + UINT32_C(0x9e3779b9) * (unsigned)(pass + 1);
     if (progress) {
       RuntimeNative3DTileSchedulerProgress preparing = {
@@ -296,7 +302,7 @@ bool RuntimeSpectralConvergence_Render(
         goto done;
       }
     }
-    map = RuntimeSpectralFrame_Create(&current, scene, diag, size);
+    map = RuntimeSpectralFrame_Create(current, scene, diag, size);
     if (!map)
       goto done;
     double dx, dy;
@@ -396,5 +402,6 @@ done:
     snprintf(diag, size, "Spectral convergence canceled.");
   RuntimeSpectralFrame_Free(map);
   release(&film);
+  free(current);
   return ok && !st.canceled;
 }

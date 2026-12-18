@@ -668,8 +668,8 @@ int main(int argc, char** argv) {
             assert(strstr(message,"spectral_transport_v1"));
             assert(access(".optic-renders/missing-profile",F_OK)!=0);
         }
-        for (int i=modes==1?0:1;i<modes;++i) {
-            if (i) render_mcp_control(&editor,"deposition");
+        for (int i=modes==1?0:1;i<modes + (sampling_test && modes==3);++i) {
+            if (i==1 || i==2) render_mcp_control(&editor,"deposition");
             if (i==2) render_mcp_control(&editor,"gather");
             if(i==1) {
                 render_mcp_control(&editor,"photons");
@@ -680,6 +680,13 @@ int main(int argc, char** argv) {
                 render_mcp_control(&editor,"sampling");
                 render_mcp_control(&editor,"temporal_frames");authoring_text(&editor,"16");
             }
+            /* A sparse second checkpoint can request validation but cannot
+             * count toward two consecutive full-camera checkpoints. Repeat
+             * the same volume settings with room for two more batches. */
+            if (i==3) {
+                render_mcp_control(&editor,"temporal_frames");
+                authoring_text(&editor,"32");
+            }
             render_mcp_control(&editor,"start"); render_mcp_wait(&editor);
             char why[256];
             json_object *job=SceneEditorRenderJobRead(SceneEditorRenderLatestId(),true,why,sizeof(why));
@@ -687,10 +694,10 @@ int main(int argc, char** argv) {
             assert(job && json_object_get_boolean(json_object_object_get(job,"artifact_integrity")));
             if(sampling_test) {
                 json_object *stats=json_object_object_get(job,"spectral_sampling");
-                assert(json_object_get_int(json_object_object_get(stats,"passes"))==16);
-                assert(json_object_get_int(json_object_object_get(job,"completed_subpasses"))==16);
+                assert(json_object_get_int(json_object_object_get(stats,"passes"))==(i==3 ? 32 : 16));
+                assert(json_object_get_int(json_object_object_get(job,"completed_subpasses"))==(i==3 ? 32 : 16));
             }
-            const char *names[]={"direct.json","surface.json","volume.json"};
+            const char *names[]={"direct.json","surface.json","volume.json","volume_validated.json"};
             assert(json_object_to_file(names[i],job)==0);json_object_put(job);
         }
         /* Normal native selection also prepares the saved scene without the

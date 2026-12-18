@@ -1669,7 +1669,7 @@ test-headless-spectral-prism: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 test-runtime-spectral-source: $(TEST_BIN)
 	TEST_RUNNER_GROUP=runtime_spectral $(TEST_BIN)
 
-test: $(APP_TARGET) $(TEST_BIN)
+test: $(APP_TARGET) $(TEST_BIN) test-spectral-convergence
 	$(TEST_BIN)
 
 test-ray-tracing-triangle-topology-stability: $(TEST_BIN)
