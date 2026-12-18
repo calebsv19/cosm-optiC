@@ -20,7 +20,9 @@ DIAG_ROOT="$WORK_ROOT/diagnostics"
 
 mkdir -p "$NEGATIVE_ROOT" "$DIAG_ROOT"
 
-make -C "$LINE_DRAWING_ROOT" BUILD_TOOLCHAIN=clang agent_scene_tool
+# Let sCulpt select its own build flags, even when optiC is auditing stack frames.
+env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u ARCH_FLAGS \
+  make -C "$LINE_DRAWING_ROOT" BUILD_TOOLCHAIN=clang agent_scene_tool
 
 "$LINE_TOOL" --request "$LINE_REQUEST" --out "$AUTHOR_OUT" --determinism-check
 

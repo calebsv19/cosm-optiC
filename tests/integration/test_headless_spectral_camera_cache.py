@@ -24,12 +24,14 @@ def qualify(cli,root,repo=REPO):
   summary=json.loads((d/'summary.json').read_text());image=(d/'output/frames/frame_0000.bmp').read_bytes()
   if live:
    assert observed and any(e['stage']=='preparing_map' for e in events)
-   checkpoints=[e for e in events if e['stage']=='checkpoint'];assert len(checkpoints)==2
-   assert [e['sampling']['passes'] for e in checkpoints]==[8,16]
+   checkpoints=[e for e in events if e['stage']=='checkpoint']
+   capped=request['spectral']['sampling']['max_passes']==16
+   assert [e['sampling']['passes'] for e in checkpoints]==([8,16] if capped else [8,16,24,32,40])
    assert checkpoints[-1]['sampling']==summary['spectral_sampling']
    assert json.loads((d/'progress.json.spectral.json').read_text())['sampling']==summary['spectral_sampling']
    assert all(b['elapsed_seconds']>=a['elapsed_seconds'] for a,b in zip(events,events[1:]))
-   assert summary['spectral_sampling']['status']=='converged'
+   assert summary['spectral_sampling']['status']==('pass_limit' if capped else 'converged')
+   assert [e['sampling']['consecutive'] for e in checkpoints]==([0,0] if capped else [0,0,0,1,2])
   return summary,hashlib.sha256(image).hexdigest()
  for mode in ('box','continuous','adaptive'):
   volume=q['spectral']['participating_volume_v1'];volume['reconstruction']=mode
@@ -51,6 +53,9 @@ def qualify(cli,root,repo=REPO):
  q['spectral']['sampling']=dict(mode='converge',max_passes=16,visible_error=255,edge_error=255,energy_error=1)
  q['render'].update(width=24,height=16);q['spectral']['surface_map']['photons_per_source']=1024
  a,h=run('live',q,live=True);b,j=run('replay',q,live=True);assert h==j and a['spectral_sampling']==b['spectral_sampling']
+ q['spectral']['sampling']['max_passes']=64
+ a,h=run('extended',q,live=True);b,j=run('extended-replay',q,live=True);assert h==j and a['spectral_sampling']==b['spectral_sampling']
+ q['spectral']['sampling']['max_passes']=16
  run('publication_failure',q,valid=False)
  q['spectral']['participating_volume_v1']['camera_spatial_cache']=1;run('invalid-cache-type',q,valid=False)
  (root/'result.json').write_text(json.dumps(dict(passed=True,live_before_completion=True,exact_cache_image_and_band_parity=True,deterministic_replay=True,publication_failure_refused=True),indent=2))

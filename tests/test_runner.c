@@ -389,5 +389,9 @@ int main(int argc, char **argv) {
         if (setrlimit(RLIMIT_STACK,&stack)!=0) perror("test stack");
     }
 #endif
+    /* Resource fixtures set their own budgets, independent of the launcher. */
+    unsetenv("CODEWORK_RAY_TRACING_DEFAULT_CPU_PERCENT");
+    unsetenv("CODEWORK_RAY_TRACING_DEFAULT_MAX_WORKERS");
+    unsetenv("CODEWORK_RAY_TRACING_DEFAULT_RESERVE_CPU_COUNT");
     return test_runner_main(argc, argv);
 }

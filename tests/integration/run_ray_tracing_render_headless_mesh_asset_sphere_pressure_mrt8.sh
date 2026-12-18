@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export RAY_TRACING_BVH_TRACE_STATS=1
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 CLI="$ROOT_DIR/build/toolchains/clang/$(uname -m)/tools/cli/ray_tracing_render_headless"

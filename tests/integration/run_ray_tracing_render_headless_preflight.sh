@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# This fixture checks an unbound resource budget, independent of launch defaults.
+unset CODEWORK_RAY_TRACING_DEFAULT_CPU_PERCENT CODEWORK_RAY_TRACING_DEFAULT_MAX_WORKERS
+unset CODEWORK_RAY_TRACING_DEFAULT_RESERVE_CPU_COUNT
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/common.sh"
 

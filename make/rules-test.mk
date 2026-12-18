@@ -1,3 +1,7 @@
+# Dependency files add absolute paths beside the declared relative inputs.
+# Keep the declared order and avoid passing both spellings to the linker.
+test_link_inputs = $(filter-out $(abspath $(filter-out /%,$^)),$(filter %.c %.m %.o %.a,$^))
+
 STABLE_TEST_TARGETS := \
 	test-camera-framework \
 	test \
@@ -368,6 +372,8 @@ $(PROCEDURAL_SURFACE_MATERIAL_TEST_BIN): \
 		-D_DARWIN_C_SOURCE -D_POSIX_C_SOURCE=200809L \
 		-DPROCEDURAL_SURFACE_FIXTURE_ROOT=\"$(CURDIR)/tests/fixtures/procedural_surface_rock_prism_psg0\" \
 		$(JSON_CFLAGS) -I$(INC_DIR) -I$(FISICS_INCLUDE_DIR) -I$(SRC_DIR) \
+		-I$(CORE_MESH_ASSET_DIR)/include -I$(CORE_OBJECT_DIR)/include \
+		-I$(CORE_UNITS_DIR)/include -I$(CORE_BASE_DIR)/include \
 		-o $@ $(PROCEDURAL_SURFACE_MATERIAL_TEST_SRCS) $(JSON_LIBS) -lm
 
 test-procedural-surface-material-contract: \
@@ -1791,7 +1797,7 @@ procedural-imported-surface-region-tool: \
 
 test-procedural-imported-surface-region-psg19: \
 	$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN)
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@python3 tests/integration/test_procedural_imported_surface_region_psg19.py \
 		$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
 		$(CODEWORK_WORKSPACE_ROOT)/tools/procedural_object_authoring/procedural_stl_tool.py \
@@ -1805,7 +1811,7 @@ test-procedural-imported-surface-region-psg19-visual-proof: \
 	$(PROCEDURAL_SOLID_AUTHORED_BINDING_AGENT_TOOL_BIN) \
 	$(PROCEDURAL_SOLID_MATERIAL_GRAPH_AGENT_TOOL_BIN) \
 	$(RAY_TRACING_RENDER_HEADLESS_BIN)
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@python3 tools/procedural_imported_surface_region_visual_proof.py
 	@echo "PSG-19 imported surface region visual proof passed"
 
@@ -1850,7 +1856,7 @@ procedural-imported-surface-inset-tool: \
 test-procedural-imported-surface-inset-psg20: \
 	$(PROCEDURAL_IMPORTED_SURFACE_INSET_TOOL_BIN) \
 	$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN)
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@python3 tests/integration/test_procedural_imported_surface_inset_psg20.py \
 		$(PROCEDURAL_IMPORTED_SURFACE_INSET_TOOL_BIN) \
 		$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
@@ -1869,7 +1875,7 @@ test-procedural-imported-surface-inset-psg20-visual-proof: \
 	$(PROCEDURAL_SOLID_AUTHORED_BINDING_AGENT_TOOL_BIN) \
 	$(PROCEDURAL_SOLID_MATERIAL_GRAPH_AGENT_TOOL_BIN) \
 	$(RAY_TRACING_RENDER_HEADLESS_BIN)
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@python3 tools/procedural_imported_surface_inset_visual_proof.py
 	@echo "PSG-21 adaptive imported surface inset visual proof passed"
 
@@ -1919,7 +1925,7 @@ procedural-imported-surface-growth-tool: \
 test-procedural-imported-surface-growth-psg22: \
 	$(PROCEDURAL_IMPORTED_SURFACE_GROWTH_TOOL_BIN) \
 	$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN)
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@python3 tests/integration/test_procedural_imported_surface_growth_psg22.py \
 		$(PROCEDURAL_IMPORTED_SURFACE_GROWTH_TOOL_BIN) \
 		$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
@@ -1932,7 +1938,7 @@ test-procedural-surface-feature-selection-psg24: \
 	$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
 	$(PROCEDURAL_IMPORTED_SURFACE_INSET_TOOL_BIN) \
 	$(PROCEDURAL_IMPORTED_SURFACE_GROWTH_TOOL_BIN)
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@python3 tests/integration/test_procedural_surface_feature_selection_psg24.py \
 		$(PROCEDURAL_SURFACE_FEATURE_SELECTION_TOOL_BIN) \
 		$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
@@ -1947,7 +1953,7 @@ test-procedural-surface-feature-inset-psg24c: \
 	$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
 	$(PROCEDURAL_IMPORTED_SURFACE_INSET_TOOL_BIN) \
 	$(PROCEDURAL_SOLID_MESH_DIGEST_TOOL_BIN)
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@python3 tests/integration/test_procedural_surface_feature_inset_psg24c.py \
 		$(PROCEDURAL_SURFACE_FEATURE_SELECTION_TOOL_BIN) \
 		$(PROCEDURAL_IMPORTED_SURFACE_INSET_TOOL_BIN) \
@@ -1970,7 +1976,7 @@ test-procedural-surface-feature-deposit-psg24d: \
 	$(PROCEDURAL_IMPORTED_SURFACE_GROWTH_TOOL_BIN) \
 	$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
 	$(PROCEDURAL_SOLID_MESH_DIGEST_TOOL_BIN)
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@python3 tests/integration/test_procedural_surface_feature_deposit_psg24d.py \
 		$(PROCEDURAL_SURFACE_FEATURE_SELECTION_TOOL_BIN) \
 		$(PROCEDURAL_IMPORTED_SURFACE_GROWTH_TOOL_BIN) \
@@ -1993,7 +1999,7 @@ test-procedural-imported-surface-growth-psg22-visual-proof: \
 	$(PROCEDURAL_IMPORTED_SURFACE_GROWTH_TOOL_BIN) \
 	$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
 	$(RAY_TRACING_RENDER_HEADLESS_BIN)
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@python3 tools/procedural_imported_surface_growth_visual_proof.py
 	@echo "PSG-22 imported surface attached growth visual proof passed"
 
@@ -2039,7 +2045,7 @@ procedural-imported-surface-strands-tool: \
 test-procedural-imported-surface-strands-psg23a: \
 	$(PROCEDURAL_IMPORTED_SURFACE_STRANDS_TOOL_BIN) \
 	$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN)
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@python3 tests/integration/test_procedural_imported_surface_strands_psg23a.py \
 		$(PROCEDURAL_IMPORTED_SURFACE_STRANDS_TOOL_BIN) \
 		$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
@@ -2051,7 +2057,7 @@ test-procedural-imported-surface-strands-psg23a-visual-proof: \
 	$(PROCEDURAL_IMPORTED_SURFACE_STRANDS_TOOL_BIN) \
 	$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
 	$(RAY_TRACING_RENDER_HEADLESS_BIN)
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@python3 tools/procedural_imported_surface_strands_visual_proof.py
 	@echo "PSG-23A imported surface rooted strand visual proof passed"
 
@@ -2151,7 +2157,7 @@ test-procedural-imported-surface-strands-psg23d-visual-proof: \
 test-procedural-imported-surface-strands-psg23e: \
 	$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
 	$(BUILD_DIR)/tools/cli/ray_tracing_render_headless
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@python3 tests/integration/test_procedural_carrier_curve_groom_psg23e.py \
 		tools/procedural_carrier_curve_groom_authoring.py \
 		$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
@@ -2164,7 +2170,7 @@ test-procedural-imported-surface-strands-psg23e: \
 test-procedural-imported-surface-strands-psg23e-visual-proof: \
 	$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
 	$(BUILD_DIR)/tools/cli/ray_tracing_render_headless
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@python3 tools/procedural_carrier_curve_groom_visual_proof.py
 	@echo "PSG-23E carrier-aware guide/clump visual proof passed"
 
@@ -2204,7 +2210,7 @@ test-procedural-imported-surface-strands-psg23f: \
 	$(RUNTIME_CURVE_DENSITY_PSG23F_TEST_BIN) \
 	$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
 	$(BUILD_DIR)/tools/cli/ray_tracing_render_headless
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@$(RUNTIME_CURVE_DENSITY_PSG23F_TEST_BIN)
 	@python3 tests/integration/test_procedural_curve_render_children_psg23f.py \
 		tools/procedural_curve_render_children_authoring.py \
@@ -2220,7 +2226,7 @@ test-procedural-imported-surface-strands-psg23f-visual-proof: \
 	$(RUNTIME_CURVE_DENSITY_PSG23F_TEST_BIN) \
 	$(PROCEDURAL_IMPORTED_SURFACE_REGION_TOOL_BIN) \
 	$(BUILD_DIR)/tools/cli/ray_tracing_render_headless
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@$(RUNTIME_CURVE_DENSITY_PSG23F_TEST_BIN)
 	@python3 tools/procedural_curve_render_children_visual_proof.py
 	@echo "PSG-23F guide-to-render-child density visual proof passed"
@@ -2500,7 +2506,7 @@ test-runtime-mesh-asset-headless-audit: $(RUNTIME_MESH_ASSET_HEADLESS_AUDIT_TEST
 	@echo "ray tracing runtime mesh asset headless audit lane passed"
 
 test-line-drawing-imported-mesh-runtime: $(RUNTIME_MESH_ASSET_HEADLESS_AUDIT_TEST_BIN)
-	@$(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
+	@CLANG_CC="$(L4_RAW_CLANG)" $(MAKE) -C ../line_drawing imported_mesh_harness >/dev/null
 	@rm -rf tmp/line_drawing_imported_mesh_runtime
 	@../line_drawing/build/toolchains/clang/bin/imported_mesh_harness \
 		--stl ../line_drawing/third_party/codework_shared/core/core_mesh_compile/tests/fixtures/imports/tetrahedron_ascii.stl \
@@ -2795,7 +2801,7 @@ $(BUILD_DIR)/tests/scene_editor_workspace_app.o: $(SRC_DIR)/app/animation.c
 	$(CC) $(CFLAGS) -Dmain=scene_editor_workspace_unused_app_main -c $< -o $@
 
 $(SCENE_EDITOR_WORKSPACE_VISUAL_BIN): $(BUILD_DIR)/tests/preview_shared_ui_native_test.o $(BUILD_DIR)/tests/scene_editor_workspace_visual_test.o $(BUILD_DIR)/tests/scene_editor_workspace_app.o $(filter-out $(BUILD_DIR)/app/animation.o,$(OBJ))
-	$(CC) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS)
+	$(CC) $(test_link_inputs) -o $@ $(LDFLAGS)
 
 .PHONY: scene-editor-workspace-visual-test
 scene-editor-workspace-visual-test: $(SCENE_EDITOR_WORKSPACE_VISUAL_BIN)
@@ -3471,7 +3477,7 @@ test-ray-tracing-compound-scene-s9e-visual-proof: \
 		--renderer $(RAY_TRACING_RENDER_HEADLESS_BIN)
 
 test-ray-tracing-material-preview-headless: $(RAY_TRACING_MATERIAL_PREVIEW_HEADLESS_BIN)
-	tests/integration/run_ray_tracing_material_preview_headless.sh
+	CLANG_CC="$(L4_RAW_CLANG)" tests/integration/run_ray_tracing_material_preview_headless.sh
 
 test-ray-tracing-material-family-preview-grid: $(RAY_TRACING_MATERIAL_PREVIEW_HEADLESS_BIN)
 	python3 tests/integration/run_ray_tracing_material_family_preview_grid.py
@@ -3491,8 +3497,8 @@ test-fluid-pack-contract-parity:
 test-trio-scene-contract-diff:
 	tests/integration/run_trio_scene_contract_diff.sh
 
-test-stable:
-	@$(MAKE) $(STABLE_TEST_TARGETS)
+# Keep the active compiler and its dependency wrapper in a single Make invocation.
+test-stable: $(STABLE_TEST_TARGETS)
 	@echo "ray_tracing stable test lane passed"
 
 test-legacy:
@@ -3557,7 +3563,7 @@ test-scene-editor-timeline-view: $(BUILD_DIR)/tests/scene_editor_timeline_view_t
 	@$<
 $(BUILD_DIR)/tests/scene_editor_timeline_view_test: tests/scene_editor_timeline_view_test.c $(BUILD_DIR)/editor/scene_editor_timeline_view.o
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS)
+	$(CC) $(CFLAGS) $(test_link_inputs) -o $@ $(LDFLAGS)
 
 RAY_TRACING_WINDOW_LIFECYCLE_TEST_BIN := $(BUILD_DIR)/tests/ray_tracing_window_lifecycle_contract_test
 RAY_TRACING_WINDOW_LIFECYCLE_TEST_SRCS := \
@@ -3567,7 +3573,7 @@ RAY_TRACING_WINDOW_LIFECYCLE_TEST_SRCS := \
 	$(KIT_UI_DIR)/src/kit_ui_window_sdl.c
 $(RAY_TRACING_WINDOW_LIFECYCLE_TEST_BIN): $(RAY_TRACING_WINDOW_LIFECYCLE_TEST_SRCS)
 	@mkdir -p $(dir $@)
-	$(CC) $(filter-out -include $(VK_RENDERER_DIR)/include/vk_renderer_sdl.h,$(CFLAGS)) -Werror -o $@ $(filter %.c %.m %.o %.a,$^) -lm
+	$(CC) $(filter-out -include $(VK_RENDERER_DIR)/include/vk_renderer_sdl.h,$(CFLAGS)) -Werror -o $@ $(test_link_inputs) -lm
 .PHONY: test-ray-tracing-window-lifecycle-contract
 test-ray-tracing-window-lifecycle-contract: $(RAY_TRACING_WINDOW_LIFECYCLE_TEST_BIN)
 	@$<
@@ -3581,7 +3587,7 @@ MENU_SHARED_CONTROLS_TEST_SRCS := $(TEST_DIR)/menu_shared_controls_contract_test
 	$(KIT_UI_DIR)/src/kit_ui_window_sdl.c
 $(MENU_SHARED_CONTROLS_TEST_BIN): $(MENU_SHARED_CONTROLS_TEST_SRCS)
 	@mkdir -p $(dir $@)
-	$(CC) $(filter-out -include $(VK_RENDERER_DIR)/include/vk_renderer_sdl.h,$(CFLAGS)) -Werror -o $@ $(filter %.c %.m %.o %.a,$^) $(SDL_LIBS) -lm
+	$(CC) $(filter-out -include $(VK_RENDERER_DIR)/include/vk_renderer_sdl.h,$(CFLAGS)) -Werror -o $@ $(test_link_inputs) $(SDL_LIBS) -lm
 .PHONY: test-menu-shared-controls-contract
 test-menu-shared-controls-contract: $(MENU_SHARED_CONTROLS_TEST_BIN)
 	@$<
@@ -3589,7 +3595,7 @@ test-menu-shared-controls-contract: $(MENU_SHARED_CONTROLS_TEST_BIN)
 PREVIEW_SHARED_CONTROLS_TEST_BIN := $(BUILD_DIR)/tests/preview_shared_controls_contract_test
 $(PREVIEW_SHARED_CONTROLS_TEST_BIN): $(TEST_DIR)/preview_shared_controls_contract_test.c $(SRC_DIR)/app/preview_shared_controls.c $(KIT_UI_DIR)/src/kit_ui_interaction.c $(KIT_UI_DIR)/src/kit_ui_interaction_sdl.c $(KIT_UI_DIR)/src/kit_ui_surface.c
 	@mkdir -p $(dir $@)
-	$(CC) $(filter-out -include $(VK_RENDERER_DIR)/include/vk_renderer_sdl.h,$(CFLAGS)) -Werror -o $@ $(filter %.c %.m %.o %.a,$^) $(SDL_LIBS) -lm
+	$(CC) $(filter-out -include $(VK_RENDERER_DIR)/include/vk_renderer_sdl.h,$(CFLAGS)) -Werror -o $@ $(test_link_inputs) $(SDL_LIBS) -lm
 .PHONY: test-preview-shared-controls-contract
 test-preview-shared-controls-contract: $(PREVIEW_SHARED_CONTROLS_TEST_BIN)
 	@$<
@@ -3610,7 +3616,7 @@ $(BUILD_DIR)/tests/test_spectral_reconstruction.o: $(TEST_DIR)/spectral_mesh_rec
 
 $(BUILD_DIR)/tests/spectral_reconstruction_test: $(BUILD_DIR)/tests/test_spectral_reconstruction.o $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS)
+	$(CC) $(test_link_inputs) -o $@ $(LDFLAGS)
 
 .PHONY: test-headless-spectral-reconstruction
 test-headless-spectral-reconstruction: $(RAY_TRACING_RENDER_HEADLESS_BIN)
@@ -3621,16 +3627,21 @@ test-spectral-sampling: $(BUILD_DIR)/tests/spectral_sampling_test
 	$(BUILD_DIR)/tests/spectral_sampling_test
 $(BUILD_DIR)/tests/spectral_sampling_test: tests/spectral_sampling_test.c $(BUILD_DIR)/render/runtime_spectral_sampling.o $(BUILD_DIR)/render/runtime_camera_pixel_sampling_3d.o
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS) $(LIBS)
+	$(CC) $(CFLAGS) $(test_link_inputs) -o $@ $(LDFLAGS) $(LIBS)
 test-headless-spectral-sampling: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 	python3 tests/integration/test_headless_spectral_sampling.py --cli $(RAY_TRACING_RENDER_HEADLESS_BIN) --output-root $(BUILD_DIR)/spectral-sampling-proof-$$(date +%s)-$$$$
+
+.PHONY: test-headless-spectral-camera-cache
+test-headless-spectral-camera-cache: $(RAY_TRACING_RENDER_HEADLESS_BIN)
+	python3 tests/integration/test_headless_spectral_camera_cache.py --cli "$<" --output-root "$(BUILD_DIR)/spectral-camera-cache-$$(date +%s)-$$$$"
+	python3 tests/integration/test_headless_spectral_camera_budget.py --cli "$<"
 
 .PHONY: test-spectral-convergence
 test-spectral-convergence: $(BUILD_DIR)/tests/spectral_convergence_test
 	$(BUILD_DIR)/tests/spectral_convergence_test
 $(BUILD_DIR)/tests/spectral_convergence_test: tests/spectral_convergence_test.c $(BUILD_DIR)/render/runtime_spectral_sampling.o $(BUILD_DIR)/render/runtime_spectral_convergence.o
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS) $(LIBS)
+	$(CC) $(CFLAGS) $(test_link_inputs) -o $@ $(LDFLAGS) $(LIBS)
 
 # Native comparison opens isolated editor windows. The matrix alone runs headlessly.
 .PHONY: test-material-integrator-matrix test-material-viewport-parity
@@ -3699,28 +3710,28 @@ test-headless-spectral-ordinary-glass: $(RAY_TRACING_RENDER_HEADLESS_BIN)
 .PHONY: test-spectral-components
 $(BUILD_DIR)/tests/runtime_spectral_components_test: tests/runtime_spectral_components_test.c $(BUILD_DIR)/render/runtime_spectral_components.o $(BUILD_DIR)/app/ray_tracing_sha256.o
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@
+	$(CC) $(CFLAGS) $(test_link_inputs) -o $@
 test-spectral-components: $(BUILD_DIR)/tests/runtime_spectral_components_test
 	@$<
 
 .PHONY: test-spectral-path-sampling
 $(BUILD_DIR)/tests/spectral_path_sampling_test: tests/spectral_path_sampling_test.c $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS) $(LIBS)
+	$(CC) $(CFLAGS) $(test_link_inputs) -o $@ $(LDFLAGS) $(LIBS)
 test-spectral-path-sampling: $(BUILD_DIR)/tests/spectral_path_sampling_test
 	@$<
 
 .PHONY: test-spectral-estimator
 $(BUILD_DIR)/tests/spectral_estimator_test: tests/spectral_estimator_test.c $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS) $(LIBS)
+	$(CC) $(CFLAGS) $(test_link_inputs) -o $@ $(LDFLAGS) $(LIBS)
 test-spectral-estimator: $(BUILD_DIR)/tests/spectral_estimator_test
 	@$<
 
 .PHONY: test-spectral-volume-sampling
 $(BUILD_DIR)/tests/spectral_volume_sampling_test: tests/spectral_volume_sampling_test.c $(RAY_TRACING_RENDER_HEADLESS_DEPS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(filter %.c %.m %.o %.a,$^) -o $@ $(LDFLAGS) $(LIBS)
+	$(CC) $(CFLAGS) $(test_link_inputs) -o $@ $(LDFLAGS) $(LIBS)
 test-spectral-volume-sampling: $(BUILD_DIR)/tests/spectral_volume_sampling_test
 	@$<
 

@@ -73,6 +73,7 @@ expect_reject bad_frame \
 
 expect_reject bad_latest_job_type \
   "$ROOT_DIR/tools/publish_latest_render_run.sh" \
+    --runs-root "$WORK_ROOT" \
     --run-root "$RUN_ROOT" \
     --set-id r4s2_safe \
     --frame frame_0000.png \

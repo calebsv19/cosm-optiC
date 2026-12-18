@@ -8,7 +8,7 @@ static void wide_surface_cases(void) {
         RuntimeSpectralSurfaceMap *m=calloc(1,sizeof(*m));assert(m);m->mask=1023;m->count=289;m->records=calloc(m->count,sizeof(*m->records));m->heads=malloc(1024*sizeof(int));assert(m->records&&m->heads);
         for(int i=0;i<1024;i++)m->heads[i]=-1;
         for(int i=0;i<m->count;i++) {
-            Deposit *d=&m->records[i];d->position=vec3(1,(i%17-8)*.02+.5,(i/17-8)*.02+.5);if(i==288)d->position=vec3(1,1.495,.5);if(i==287)d->position=vec3(1,1.48,.5);d->primitive=0;d->front=i%7!=0;d->band=i%2?100:0;d->watts=1./m->count;d->scattered=i%5!=0;d->scale=1;
+            Deposit *d=&m->records[i];d->position=vec3(1,(i%17-8)*.02+.5,(i/17-8)*.02+.5);if(i==288)d->position=vec3(1,1.495,.5);if(i==287)d->position=vec3(1,1.48,.5);d->primitive=0;d->patch=-1;d->inverse_mass=1;d->front=i%7!=0;d->band=i%2?100:0;d->watts=1./m->count;d->scattered=i%5!=0;d->scale=1;
             assert(spectral_surface_cell(&planes[0].shape.plane,d->position,.01,&d->u,&d->v));size_t b=spectral_surface_bucket(m,0,d->band,d->u,d->v);d->next=m->heads[b];m->heads[b]=i;
         }
         int expanded=0;assert(spectral_surface_wide_prepare(m,&p,&scene,&expanded));assert((expanded>0)==!guarded);m->has_expanded=expanded>0;
