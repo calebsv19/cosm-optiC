@@ -1,3 +1,7 @@
+#include "scene_editor_agent_viewport.h"
+#include "editor/scene_editor_mesh_preview_render.h"
+#include "render/runtime_surface_sampling.h"
+#include "scene_editor_sampling_controls.h"
 #include "editor/scene_editor_shared_ui.h"
 #include "editor/scene_editor_shared_fields.h"
 /* Image resources are prepared by document commands, never by the drawing path. */
@@ -8,12 +12,12 @@ static const char *resource_labels[] = {"Base color", "Roughness", "Normal", "He
 static const char *resource_properties[] = {"normal_strength", "height_m", "period_u", "period_v"};
 static const char *resource_property_labels[] = {"Normal strength [0..2]", "Height meters [0..1]",
                                                  "Period U [1..32]", "Period V [1..32]"};
-static SDL_Rect resource_bounds, resource_cards[4], resource_actions[4], resource_fields[4],
+static SDL_Rect resource_bounds, resource_cards[4], resource_actions[4], resource_fields[RESOURCE_FIELDS],
     resource_disable, resource_picker_cancel, resource_adopt;
 static bool resource_visible, resource_draft_selected;
 static int resource_channel, resource_scroll, resource_rows, resource_edit = -1,
                                                              resource_target = -1;
-static double resource_values[4];
+static double resource_values[RESOURCE_FIELDS];
 static char resource_draft[80], resource_health[4][256], resource_encoding[16] = "srgb";
 static unsigned long long resource_edit_revision, resource_health_revision;
 static RayTracingFolderPickerRequest resource_picker = {.output_fd = -1};
@@ -173,12 +177,21 @@ static int resource_render(SDL_Renderer *r, SDL_Rect b, int index) {
     resource_values[1] = json_object_get_double(get(sampling, "height_m"));
     resource_values[2] = period ? json_object_get_double(json_object_array_get_idx(period, 0)) : 8;
     resource_values[3] = period ? json_object_get_double(json_object_array_get_idx(period, 1)) : 8;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < RESOURCE_FIELDS; ++i) {
         if ((i == 0 && resource_channel != 2) || (i == 1 && resource_channel != 3))
             continue;
-        snprintf(text, sizeof(text), "%s: %.9g", resource_property_labels[i], resource_values[i]);
+        const char *label_text;
+        if(i>=4) {
+            const SamplingControl *control=&sampling_controls[i-4];
+            bool film=!strcmp(control->group,"coat_v1");
+            json_object *v=get(get(film?get(sampling,"finish_fibres_v1"):sampling,control->group),film?control->key+5:control->key);
+            if(!v)continue;
+            resource_values[i]=json_object_get_double(v);
+            label_text=control->label;
+        } else label_text=resource_property_labels[i];
+        snprintf(text, sizeof(text), "%s: %.9g", label_text, resource_values[i]);
         if (resource_edit == i)
-            snprintf(text, sizeof(text), "%s: %s", resource_property_labels[i], resource_draft);
+            snprintf(text, sizeof(text), "%s: %s", label_text, resource_draft);
         resource_row(r, b, line++, &resource_fields[i], text, resource_edit == i);
     }
     if (sampling && !composition_index(index))
@@ -225,9 +238,13 @@ static void resource_picker_cancelled(const char *message) {
     snprintf(status, sizeof(status), "%s", message);
 }
 bool SceneEditorSurfaceMaterialPanelPoll(void) {
+    if (inspection_poll()) return true;
     if (weather_poll()) return true;
     if (!resource_picker.active)
-        return false;
+        return getenv("OPTIC_INTERACTIVE_DETAIL") &&
+            (SceneEditorAgentViewMoving() ||
+             (SceneEditorMeshPreviewModeGet()==SCENE_EDITOR_MESH_DISPLAY_MATERIAL &&
+              RuntimeSurfaceCameraDetailPending() && !RayTracingDeepRenderDesktopHost_HasActiveWork()));
     SceneEditorDocumentObjectInfo info;
     if (resource_picker_revision != SceneEditorDocumentRevision() || !SceneEditorDocumentPath() ||
         strcmp(resource_picker_scene, SceneEditorDocumentPath()) ||
@@ -270,6 +287,7 @@ bool SceneEditorSurfaceMaterialPanelPoll(void) {
     return true;
 }
 void SceneEditorSurfaceMaterialPanelShutdown(void) {
+    inspection_clear();
     weather_shutdown();
     solid_end();
     json_object_put(solid_read); solid_read=NULL;
@@ -336,7 +354,7 @@ static bool resource_event(const SDL_Event *event, int index) {
                     return true;
                 }
                 if (SceneEditorDocumentSurfaceSamplingSetValue(
-                        index, resource_properties[resource_edit], value, resource_edit_revision,
+                        index, resource_edit<4 ? resource_properties[resource_edit] : sampling_controls[resource_edit-4].key, value, resource_edit_revision,
                         status, sizeof(status))) {
                     resource_cancel_edit();
                     snprintf(status, sizeof(status), "Sampling updated; Undo available");
@@ -404,7 +422,7 @@ static bool resource_event(const SDL_Event *event, int index) {
         }
     if (RayTracingDeepRenderDesktopHost_HasActiveWork())
         return false;
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < RESOURCE_FIELDS; ++i)
         if (inside(resource_fields[i], x, y)) {
             resource_edit = i;
             resource_edit_revision = SceneEditorDocumentRevision();
@@ -474,8 +492,8 @@ static bool resource_control(const char *name, SDL_Rect *out) {
     if (!resource_visible || strncmp(name, "resource:", 9))
         return false;
     const char *key = name + 9;
-    for (int i = 0; i < 4; ++i)
-        if (!strcmp(key, resource_properties[i])) {
+    for (int i = 0; i < RESOURCE_FIELDS; ++i)
+        if (!strcmp(key, i<4 ? resource_properties[i] : sampling_controls[i-4].key)) {
             *out = resource_fields[i];
             return out->w > 0;
         }

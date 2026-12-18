@@ -302,7 +302,10 @@ static bool material_composition(json_object *graph) {
     const char *cap=json_object_get_string(document_member(graph,"required_capability"));
     return json_object_get_int(document_member(graph,"version"))==2 && cap && !strcmp(cap,"optic.surface_composition_v1");
 }
+#include "scene_editor_family.inc"
 static json_object *material_preset(const char *preset) {
+    json_object *family=family_graph(preset);
+    if(family)return family;
     if (!preset || (strcmp(preset, "noise3d") && strcmp(preset, "triplanar_checker") &&
                     strcmp(preset, "solid") && strcmp(preset,"composition")))
         return NULL;
@@ -357,9 +360,11 @@ bool SceneEditorDocumentMaterialPreset(int index, const char *preset, bool repla
             "material already has a retained source; choose Replace to archive and replace it");
         return false;
     }
+    if(preset && (!strncmp(preset,"finish_",7) || !strcmp(preset,"restore_late") || !strcmp(preset,"wear_late")))
+        return family_apply_finish(index,object,preset,revision,diagnostic,size);
     json_object *graph = material_preset(preset);
     if (!graph) {
-        document_diag(diagnostic, size, "choose noise3d, triplanar_checker, solid or composition preset");
+        document_diag(diagnostic, size, "choose a registered material preset");
         return false;
     }
     const SceneObject *target = &sceneSettings.sceneObjects[index];

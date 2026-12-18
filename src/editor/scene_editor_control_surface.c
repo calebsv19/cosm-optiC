@@ -1,3 +1,6 @@
+#include <stdlib.h>
+#include "editor/scene_editor_document.h"
+#include "render/runtime_surface_mapping.h"
 #include "editor/scene_editor_control_surface.h"
 
 #include <stdio.h>
@@ -102,7 +105,31 @@ void SceneEditorControlSurfaceBuildCurrent(int selected_object_index,
 
     if (!out_contract) return;
 
-    route = RayTracingModeBackend_ResolveRoute();
+    /* Only the sidebar text and digest count consume this snapshot. No
+     * renderer admission, render request or prepared geometry is cached. */
+    static _Thread_local struct {
+        bool valid;
+        unsigned long long document,mapping;
+        int count;
+        RayTracingRuntimeRoute value;
+    } hint;
+    if (getenv("OPTIC_INTERACTIVE_DETAIL") && animSettings.sceneSource==SCENE_SOURCE_RUNTIME_SCENE &&
+        animSettings.spaceMode==SPACE_MODE_3D) {
+        unsigned long long document=SceneEditorDocumentRevision();
+        unsigned long long mapping=RuntimeSurfaceMappingRevision();
+        if(!hint.valid || hint.document!=document || hint.mapping!=mapping ||
+           hint.count!=sceneSettings.objectCount) {
+            hint.value=RayTracingModeBackend_ResolveRoute();
+            hint.document=document;
+            hint.mapping=mapping;
+            hint.count=sceneSettings.objectCount;
+            hint.valid=true;
+        }
+        route=hint.value;
+    } else {
+        hint.valid=false;
+        route=RayTracingModeBackend_ResolveRoute();
+    }
     input.requestedMode = animSettings.editorMode;
     if (EditorModeRouter_ClampEditorMode(input.requestedMode,
                                          SceneEditorControlSurfaceLocksObjectMode()) ==

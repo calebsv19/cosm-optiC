@@ -1,0 +1,11 @@
+/* Id, label, substrate, structure, exposed tint, base/feature/wear roughness,
+ * structure pitch (m), wear scale (m), fraction and seed. */
+FAMILY(timber,"Timber / rubbed walnut",RGB(.19,.080,.030),RGB(.06,.024,.009),RGB(.38,.2,.08),.38,.57,.72,.004,.045,.22,125)
+FAMILY(plaster,"Plaster / lime",RGB(.65,.58,.48),RGB(.47,.40,.35),RGB(.32,.26,.21),.82,.91,.78,.002,.075,.12,245)
+FAMILY(paper,"Paper / warm rag",RGB(.76,.71,.6),RGB(.58,.52,.42),RGB(.34,.21,.08),.66,.81,.74,.0008,.018,.10,305)
+FAMILY(leather,"Leather / oiled hide",RGB(.15,.05,.018),RGB(.06,.018,.01),RGB(.33,.14,.043),.42,.62,.29,.0018,.028,.32,433)
+FAMILY(canvas,"Canvas / olive duck",RGB(.14,.135,.06),RGB(.08,.08,.023),RGB(.29,.26,.13),.76,.88,.66,.0012,.032,.35,557)
+FAMILY(enamel,"Enamel / chipped paint",RGB(.022,.106,.19),RGB(.016,.08,.16),RGB(.10,.076,.05),.18,.23,.68,.001,.008,.4,629)
+FAMILY(machined,"Metal / burnish tint",RGB(.23,.235,.24),RGB(.16,.17,.18),RGB(.35,.34,.31),.31,.42,.16,.0006,.021,.38,785)
+FAMILY(glass_film,"Glass / residue tint",RGB(.61,.68,.65),RGB(.58,.64,.61),RGB(.48,.45,.39),.10,.14,.46,.002,.041,.16,851)
+FAMILY(ceramic,"Ceramic / mineral glaze",RGB(.35,.44,.32),RGB(.16,.27,.17),RGB(.46,.28,.14),.2,.28,.72,.003,.022,.24,971)

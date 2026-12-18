@@ -35,3 +35,17 @@ const char *RuntimeSurfaceSamplingScenePathContext(void);
 /* T3: image inputs precede graph evaluation; basis response follows it once. */
 bool RuntimeSurfaceSamplingGraphInputs(const HitInfo3D*,const CoreSurfaceGraph*,CoreSurfaceGraphInputs*);
 bool RuntimeSurfaceSamplingApplyResponse(const HitInfo3D*,RuntimeMaterialPayload3D*);
+
+void RuntimeSurfaceCameraDetailView(Vec3 eye,double zoom,double pixels_per_unit,int lane);
+void RuntimeSurfaceCameraDetailEndEditor(void);
+
+bool RuntimeSurfaceCameraDetailPending(void);
+#include "render/runtime_camera_3d_rays.h"
+void RuntimeSurfaceCameraDetailProject(const RuntimeCameraProjector3D *view,double zoom);
+void RuntimeSurfaceCameraDetailWorkerBegin(void);
+
+/* Additional top interface over an opaque graph. Optical depth is one-way. */
+typedef struct {
+    double coverage,roughness,f0,depth,level;
+} RuntimeFinishCoat;
+bool RuntimeSurfaceFinishCoat(const HitInfo3D *hit,RuntimeFinishCoat *out);

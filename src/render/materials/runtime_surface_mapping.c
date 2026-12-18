@@ -750,6 +750,7 @@ bool RuntimeSurfaceMaterialSampleMesh(int index,int asset_index,size_t triangle,
  * decoding never mutate the published material arrays. The bridge invalidates
  * the whole runtime scene if preparation fails after objects have been replaced. */
 void RuntimeSurfaceMappingReset(void) {
+    detail_stream_drain();
     memset(bindings, 0, sizeof(bindings));
     for (int i=0;i<MAX_OBJECTS;++i) free(surface_graphs[i].rest.vertices);
     memset(surface_graphs, 0, sizeof(surface_graphs));

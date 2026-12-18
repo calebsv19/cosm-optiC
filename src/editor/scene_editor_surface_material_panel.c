@@ -73,9 +73,11 @@ static bool graph_panel_select_coordinates(int index);
 #include "scene_editor_solid_graph_panel.inc"
 #include "scene_editor_material_assignment.inc"
 #include "scene_editor_weather_job.inc"
+#include "scene_editor_inspection.inc"
 #include "scene_editor_surface_graph_panel.inc"
 #include "scene_editor_surface_resources_panel.inc"
 void SceneEditorSurfaceMaterialPanelInvalidateControls(void) {
+    studio.shown=-1;
     SceneEditorOpticalResponsePanelInvalidate();
     solid_invalidate();
     assignment_invalidate();memset(composition_tabs,0,sizeof(composition_tabs));
@@ -103,6 +105,7 @@ int SceneEditorSurfaceMaterialPanelRender(SDL_Renderer* r,SDL_Rect b,int index) 
         for(int i=0;i<4 && y+24<=b.y+b.h;++i){SceneEditorLabelLeft(r,(SDL_Rect){b.x,y,b.w,24},lines[i],(SDL_Color){193,207,217,255});y+=27;}
         if(graph && y+54<=b.y+b.h){snprintf(line,sizeof(line),"Base color: %s",color?color:"none");draw(r,(SDL_Rect){b.x,y,b.w,24},line,false);y+=27;
             snprintf(line,sizeof(line),"Roughness: %s",rough?rough:"material default");draw(r,(SDL_Rect){b.x,y,b.w,24},line,false);y+=27;}
+        y=inspection_draw(r,b,y,index);
         if(section==3 && status[0] && y<b.y+b.h)
             y+=SceneEditorLabelWrapped(r,(SDL_Rect){b.x,y,b.w,b.y+b.h-y},status,(SDL_Color){230,190,145,255});
         json_object_put(row);return y;
@@ -189,6 +192,7 @@ bool SceneEditorSurfaceMaterialPanelEvent(const SDL_Event* e,int index) {
     if(SceneEditorSurfaceMaterialHeaderEvent(e,index)) return true;
     if(assignment_mode)return true;
     if(SceneEditorSurfaceMaterialSection()==1 && SceneEditorSolidGraphAttached(index)) return solid_event(e,index);
+    if(SceneEditorSurfaceMaterialSection()==3)return inspection_event(e,index);
     if(SceneEditorSurfaceMaterialSection()==0)return SceneEditorOpticalResponsePanelEvent(e,index);
     if(e->type==SDL_MOUSEBUTTONDOWN && e->button.button==SDL_BUTTON_LEFT)
         for(int i=0;i<2;++i)if(inside(composition_tabs[i],e->button.x,e->button.y)){

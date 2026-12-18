@@ -1,3 +1,5 @@
+#include "config/config_manager.h"
+#include "render/space_mode_adapter.h"
 #include "editor/scene_editor_event_planner.h"
 #include "editor/scene_editor_motion_paths.h"
 #include "editor/scene_editor_timeline.h"
@@ -24,9 +26,11 @@ static bool scene_editor_digest_overlay_point_in_rect(int x, int y, const SDL_Re
 }
 
 bool SceneEditorDigestOverlayResolve(RuntimeSceneBridge3DDigestState* out_digest) {
-    RayTracingRuntimeRoute route = RayTracingModeBackend_ResolveRoute();
+    /* Both native and compatibility routes use the digest in 3D.
+     * Building triangles to distinguish them adds no information here. */
+    bool controlled=SpaceModeAdapter_ResolveMode(animSettings.spaceMode)==SPACE_MODE_3D;
     RuntimeSceneBridge3DDigestState digest = {0};
-    if (!RayTracingModeBackend_IsControlled3D(&route)) {
+    if (!controlled) {
         if (out_digest) {
             memset(out_digest, 0, sizeof(*out_digest));
         }

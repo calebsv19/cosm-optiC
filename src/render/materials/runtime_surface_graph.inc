@@ -74,7 +74,7 @@ const char *RuntimeSurfaceGraphCapabilities(void) {
            "\"source_mean\",\"mask_shaping\":{\"version\":3,\"capability\":\"optic.surface_mask_ramp_v1\",\"additional_nodes\":[\"mask_shape\",\"color_ramp\"]},\"opaque_finish_mix\":{\"version\":2,\"capability\":\"optic.opaque_finish_mix_v1\",\"additional_nodes\":[\"roughness_mix\"]},\"composition\":{\"version\":2,\"capability\":\"optic.surface_"
            "composition_v1\","
            "\"nodes\":[\"scalar\",\"color\",\"coordinate\",\"noise3d\",\"triplanar_checker\","
-           "\"multiply\",\"mix\",\"image_color\",\"image_scalar\",\"roughness_mix\"],"
+           "\"multiply\",\"mix\",\"image_color\",\"image_scalar\",\"roughness_mix\",\"growth_band\",\"radial_ray\",\"yarn_crossing\",\"grain_pore\",\"stock_contact\",\"tool_trace\",\"wicking\"],"
            "\"image_resources\":[\"base_color\",\"roughness\",\"height\",\"base_color_alpha\"],"
            "\"mapping\":\"single_object_surface_mapping\",\"color_alpha\":\"straight_linear_"
            "explicit_alpha\","
@@ -243,6 +243,13 @@ bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id
         for (int k = 0; k < (composition ? 10 : 7); ++k)
             if (token(node, "kind", sg_kinds[k]))
                 n->kind = (CoreSurfaceGraphKind)k;
+        int structural=composition?structure_kind(json_object_get_string(field(node,"kind"))):0;
+        if(structural){
+            /* Share the evaluator's scalar input socket. The adapter provides the
+             * value directly, without allocating a height image. */
+            n->kind=CORE_SG_IMAGE_SCALAR;
+            n->resource=CORE_SG_RESOURCE_HEIGHT;
+        }
         if (opaque && token(node, "kind", "roughness_mix"))
             n->kind = CORE_SG_ROUGHNESS_MIX;
         if (shaped && token(node,"kind","mask_shape")) n->kind=CORE_SG_MASK_SHAPE;
@@ -301,7 +308,7 @@ bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id
         if (graph_has_field(node, "required_features"))
             return graph_error(d, name, "required_features", "unsupported_feature",
                                "This renderer cannot execute additional required node features.");
-        if (composition && (n->kind == CORE_SG_IMAGE_COLOR || n->kind == CORE_SG_IMAGE_SCALAR)) {
+        if (composition && !structural && (n->kind == CORE_SG_IMAGE_COLOR || n->kind == CORE_SG_IMAGE_SCALAR)) {
             if (graph_has_field(node, "mapping") || graph_has_field(node, "space") ||
                 graph_has_field(node, "coordinates"))
                 return graph_error(d, name, "mapping", "unsupported_mapping",
@@ -635,7 +642,8 @@ static bool graph_validate_scene(json_object *root, char *diagnostic, size_t siz
             for (size_t n = 0; n < g.count; ++n)
                 if (g.nodes[n].kind == CORE_SG_IMAGE_COLOR ||
                     g.nodes[n].kind == CORE_SG_IMAGE_SCALAR)
-                    if (!field(channels, resources[g.nodes[n].resource])) {
+                    if (!structure_kind(json_object_get_string(field(json_object_array_get_idx(field(source,"nodes"),n),"kind"))) &&
+                        !field(channels, resources[g.nodes[n].resource])) {
                         graph_error(
                             &d, graph_node_id(field(source, "nodes"), (int)n), "resource",
                             "missing_resource",
@@ -885,7 +893,7 @@ static bool graph_resolve_cut(const HitInfo3D *hit,RuntimeMaterialPayload3D *out
     double moments[2]={0};
     SamplingCoordinatesPrepared prepared_sampling;
     if (s->composition && (!sampling_prepare_coordinates(hit,&prepared_sampling) ||
-        !sampling_graph_inputs_prepared(hit,program,&inputs,&prepared_sampling,moments)))
+        !sampling_graph_inputs_prepared(hit,program,&inputs,&prepared_sampling,moments,&q)))
         return false;
     if (!(s->composition ? core_surface_graph_evaluate_with_inputs(program, &q, &inputs, &result)
                           : surface_field_eval(&neighborhood, program, &q, &result)))
@@ -905,6 +913,8 @@ static bool graph_resolve_cut(const HitInfo3D *hit,RuntimeMaterialPayload3D *out
             Vec3 dy=vec3_add(vec3_scale(p->du,p->dy[0]),vec3_scale(p->dv,p->dy[1]));
             score_apply(&sampling[index].score,&bindings[index],hit,dx,dy,out);
         }
+        fibre_apply(&sampling[index].grain,&q,gradients,hit,out);
+        history_apply(&sampling[index].history,&bindings[index],hit,sampling[index].grain.coat.coverage,out);
         machining_apply(&sampling[index].machining,&bindings[index],hit,moments,out);
         return true;
     }

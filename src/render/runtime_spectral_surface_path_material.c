@@ -1,3 +1,4 @@
+#include "render/runtime_surface_sampling.h"
 #include "runtime_spectral_native_material.h"
 #include "runtime_spectral_surface_path_internal.h"
 #include "render/runtime_opaque_response_3d.h"
@@ -107,6 +108,25 @@ bool spectral_path_material(const RuntimeSpectralSurfacePath *context,
         m.specular=base.specular;
         m.ggx=base.ggx;
         m.opaque_dielectric=base.opaque_dielectric;
+        /* A separate interface with its own GGX normal, Fresnel and width.
+         * Here area is proposal probability. Attenuation is evaluated at
+         * both actual directions for direct light and continuation alike. */
+        RuntimeFinishCoat film;
+        if (!payload.finishCount && !payload.machined && !m.transmission &&
+            !payload.transparency && RuntimeSurfaceFinishCoat(hit,&film)) {
+            m.film_coverage=film.coverage;
+            m.film_depth=film.depth;
+            double choose=.35*film.coverage;
+            base.area=1-choose;
+            SpectralFinish top={.area=choose,.ggx=base.ggx,.specular=1,.probability=1};
+            top.ggx.specularF0R=top.ggx.specularF0G=top.ggx.specularF0B=film.f0;
+            top.ggx.roughness=film.roughness;
+            top.detail_normal=vec3_normalize(vec3_add(vec3_scale(hit->shadingNormal,1-film.level),
+                                                       vec3_scale(hit->hasUnperturbedShadingNormal ? hit->unperturbedShadingNormal : hit->geometricNormal,film.level)));
+            m.finishes[0]=base;
+            m.finishes[1]=top;
+            m.finish_count=2;
+        }
         if (payload.finishCount) m.finish_count=payload.finishCount;
         for (int i=0; i<payload.finishCount; ++i) {
             RuntimeOpaqueResponse3D part=payload.finishes[i];
@@ -189,6 +209,23 @@ double spectral_path_material_eval(const PathMaterial *m,const HitInfo3D *hit,
     if (!m->finish_count) {
         SpectralFinish f=effective_finish(m);
         return finish_eval(&f,hit,view,direction,pdf);
+    }
+    if (m->film_coverage>0) {
+        double p0,p1;
+        const SpectralFinish *top=&m->finishes[1];
+        double substrate=finish_eval(m->finishes,hit,view,direction,&p0);
+        double reflection=finish_eval(top,hit,view,direction,&p1);
+        *pdf=m->finishes[0].area*p0+top->area*p1;
+        HitInfo3D tmp;
+        const HitInfo3D *coat=finish_hit(top,hit,view,&tmp);
+        double li=fmax(0,vec3_dot(coat->normal,direction));
+        double lo=fmax(0,vec3_dot(coat->normal,view));
+        double transmitted=0;
+        if(li>0 && lo>0)
+            transmitted=RuntimeOpaqueResponse3D_DiffuseTransmission(top->ggx.specularF0R,li,lo)
+                       *exp(-m->film_depth*(1./fmax(.001,li)+1./fmax(.001,lo)));
+        double coverage=m->film_coverage;
+        return (1.-coverage+coverage*transmitted)*substrate+coverage*reflection;
     }
     double sum=0;
     *pdf=0;

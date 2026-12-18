@@ -1,3 +1,5 @@
+#include "config/config_manager.h"
+#include "render/space_mode_adapter.h"
 #include "editor/scene_editor_viewport_nav.h"
 #include "editor/scene_editor_workspace_profile.h"
 #include "scene_editor_viewport_authoring_bounds.h"
@@ -21,9 +23,11 @@
 #define SCENE_EDITOR_DIGEST_OVERLAY_MATERIAL_MAX_FACTOR (500.0)
 
 static bool scene_editor_viewport_nav_resolve_digest(RuntimeSceneBridge3DDigestState* out_digest) {
-    RayTracingRuntimeRoute route = RayTracingModeBackend_ResolveRoute();
+    /* Both native and compatibility routes use the digest in 3D.
+     * Building triangles to distinguish them adds no information here. */
+    bool controlled=SpaceModeAdapter_ResolveMode(animSettings.spaceMode)==SPACE_MODE_3D;
     RuntimeSceneBridge3DDigestState digest = {0};
-    if (!RayTracingModeBackend_IsControlled3D(&route)) {
+    if (!controlled) {
         if (out_digest) *out_digest = digest;
         return false;
     }

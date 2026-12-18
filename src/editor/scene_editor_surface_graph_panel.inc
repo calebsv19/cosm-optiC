@@ -28,10 +28,11 @@ static char graph_choice_ids[32][64];
 static bool graph_choice_valid[32];
 static int graph_choice_count, graph_page_size, graph_total_rows;
 static unsigned long long graph_picker_revision;
+#include "render/runtime_structure_nodes.h"
 static const char *graph_kinds[] = {
     "scalar", "color", "coordinate", "noise3d", "triplanar_checker", "multiply", "mix", "image_color", "image_scalar", "roughness_mix",
     "surface_up", "surface_elevation", "mask_shape",
-    "surface_cavity", "surface_convexity", "surface_curvature", "sky_visibility", "surface_proximity","weather_field"};
+    "surface_cavity", "surface_convexity", "surface_curvature", "sky_visibility", "surface_proximity","weather_field",STRUCTURAL_NODES};
 enum { WEATHER_LOCAL_COUNT=7 };
 static const char *const weather_keys[GRAPH_PARAMETERS]={
     "age","erosion","streak","scale_m","seed","buildup_m","pit_m",
@@ -47,7 +48,7 @@ static json_object *weather_defaults(void) {
         "\"tolerance_m\":0.00052,\"triangle_budget\":320000,\"max_levels\":2,\"separate_sheets\":false}");
 }
 static bool graph_probe_kind(const char *kind) {
-    if (!strcmp(kind,"weather_field")) return false;
+    if (!strcmp(kind,"weather_field") || structure_kind(kind)) return false;
     for (size_t i=13; i<sizeof(graph_kinds)/sizeof(graph_kinds[0]); ++i)
         if (!strcmp(kind,graph_kinds[i])) return true;
     return false;
@@ -236,7 +237,7 @@ static int graph_picker_render(SDL_Renderer *r, SDL_Rect b, json_object *row) {
             graph_picker == 2 ? graph_kinds[i] : json_object_get_string(get(item, "id"));
         const char *kind = item ? json_object_get_string(get(item, "kind")) : id;
         if (graph_picker == 2) {
-            if (composition_row(row) ? i >= 10 : (i == 7 || i == 8)) continue;
+            if (composition_row(row) ? (i >= 10 && !structure_kind(kind)) : (i == 7 || i == 8 || structure_kind(kind))) continue;
             if ((!strcmp(kind,"mask_shape") || !strcmp(kind,"weather_field")) && version < 3) continue;
             if (!strcmp(kind,"roughness_mix") && version < 2) continue;
         }
@@ -552,6 +553,8 @@ static bool graph_add_kind(int index, json_object *row, const char *kind) {
         json_object_object_add(node,"streak",json_object_new_double(.7));
         json_object_object_add(node,"scale_m",json_object_new_double(.04));
         json_object_object_add(node,"seed",json_object_new_int(37));
+    } else if (structure_kind(kind)) {
+        /* Property-free scalar source, configured through the mapped finish. */
     } else if (graph_probe_kind(kind)) {
         json_object_object_add(node,"radius_m",json_object_new_double(.01));
     } else if (!strcmp(kind,"surface_up") || !strcmp(kind,"surface_elevation")) {

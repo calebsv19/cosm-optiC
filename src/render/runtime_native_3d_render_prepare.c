@@ -41,6 +41,7 @@
 #include "render/runtime_triangle_bvh_3d.h"
 #include "render/runtime_water_material_3d.h"
 #include "render/runtime_water_body_prepare_3d.h"
+#include "render/runtime_surface_sampling.h"
 #include "render/runtime_native_3d_prepare_diagnostics.h"
 #include "render/runtime_native_3d_prepared_scene_cache_internal.h"
 #include "render/runtime_native_3d_render_photon_prepare.h"
@@ -1275,6 +1276,11 @@ static bool runtime_native_3d_prepare_frame_internal(
             "evaluated scene application failed");
         RuntimeScene3D_Free(&frame.scene);
         return false;
+    }
+    if (!read_only_audit) {
+        RuntimeCameraProjector3D detail_view;
+        if(RuntimeCameraProjector3D_Build(&frame.scene.camera,width,height,&detail_view))
+            RuntimeSurfaceCameraDetailProject(&detail_view,frame.scene.camera.zoom);
     }
     if (!runtime_native_3d_render_attach_configured_volume(&frame.scene, frame_index,
         evaluated_scene)) {

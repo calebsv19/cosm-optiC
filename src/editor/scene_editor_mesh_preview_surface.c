@@ -64,6 +64,7 @@ typedef struct SceneEditorMeshSurfaceCache {
 } SceneEditorMeshSurfaceCache;
 
 static SceneEditorMeshSurfaceCache g_surface;
+#include "scene_editor_visible_material.inc"
 
 static uint64_t scene_editor_mesh_surface_hash(uint64_t hash,
                                                const void* bytes,
@@ -465,6 +466,25 @@ static void scene_editor_primitive_surface_rasterize(
     stats->rendered_instances += 1;
 }
 
+/* Affine orthographic projection. Reject only if every corner of the
+ * transformed asset bounds lies beyond the same padded screen edge. */
+static bool detail_outside(const SceneEditorDigestOverlayProjector *projector,
+        const RayTracingRuntimeMeshAssetInstance *instance,
+        const CoreMeshAssetRuntimeContract *contract,double scale) {
+    const CoreMeshAssetBounds3 b=contract->local_bounds;
+    if(!(b.max.x>b.min.x || b.max.y>b.min.y || b.max.z>b.min.z))return false;
+    unsigned mask=15;
+    for(unsigned i=0;i<8 && mask;i++){
+        CoreObjectVec3 corner={i&1?b.max.x:b.min.x,i&2?b.max.y:b.min.y,i&4?b.max.z:b.min.z};
+        SceneEditorMeshSurfacePoint3 world=scene_editor_mesh_surface_world(corner,contract,instance);
+        SceneEditorMeshSurfaceVertex v;
+        if(!scene_editor_mesh_surface_project(projector,world,scale,&v))return false;
+        mask&=(v.x < -2 ? 1u:0u) | (v.y < -2 ? 2u:0u) |
+              (v.x>g_surface.width+2 ? 4u:0u) | (v.y>g_surface.height+2 ? 8u:0u);
+    }
+    return mask!=0;
+}
+
 static void scene_editor_mesh_surface_rasterize(
     const SceneEditorDigestOverlayProjector* projector,
     const RayTracingRuntimeMeshAssetInstance* instance,
@@ -473,6 +493,7 @@ static void scene_editor_mesh_surface_rasterize(
     SceneEditorMeshDisplayMode mode,
     double scale,
     bool interactive,
+    VisibleFrame *visible,
     SceneEditorMeshPreviewFrameStats* stats) {
     const SDL_Color base = scene_editor_mesh_surface_base_color(
         mode,
@@ -527,37 +548,12 @@ static void scene_editor_mesh_surface_rasterize(
         if (min_y < 0) min_y = 0;
         if (max_x >= g_surface.width) max_x = g_surface.width - 1;
         if (max_y >= g_surface.height) max_y = g_surface.height - 1;
-        if(!lod->surface_corners) {
-            face_normal = scene_editor_mesh_surface_normal(wa, wb, wc);
-            normal_a = face_normal;
-            normal_b = face_normal;
-            normal_c = face_normal;
-            {
-                CoreObjectVec3 local_normal;
-                if (SceneEditorMeshPreviewStoreGetVertexNormal(
-                        instance->asset_index, ia, interactive, &local_normal)) {
-                    normal_a = scene_editor_mesh_surface_world_normal(local_normal, instance);
-                }
-                if (SceneEditorMeshPreviewStoreGetVertexNormal(
-                        instance->asset_index, ib, interactive, &local_normal)) {
-                    normal_b = scene_editor_mesh_surface_world_normal(local_normal, instance);
-                }
-                if (SceneEditorMeshPreviewStoreGetVertexNormal(
-                        instance->asset_index, ic, interactive, &local_normal)) {
-                    normal_c = scene_editor_mesh_surface_world_normal(local_normal, instance);
-                }
-            }
-        } else {
-            normal_a=scene_editor_mesh_surface_world_normal(lod->surface_corners[triangle*3].normal,instance);
-            normal_b=scene_editor_mesh_surface_world_normal(lod->surface_corners[triangle*3+1].normal,instance);
-            normal_c=scene_editor_mesh_surface_world_normal(lod->surface_corners[triangle*3+2].normal,instance);
-        }
+        /* Vertex normals and procedural UVs need only be evaluated once
+         * the first sample survives both coverage and depth. Keep actual
+         * displaced vertices for face normals even with rest mapping. */
+        SceneEditorMeshSurfacePoint3 actual_a=wa,actual_b=wb,actual_c=wc;
+        bool normals_ready=false;
         double ua=0,va=0,ub=0,vb=0,uc=0,vc=0;
-        if(material) {
-            SceneEditorMeshSurfacePoint3 la=mesh_local(lod->vertices[ia],contract),lb=mesh_local(lod->vertices[ib],contract),lc=mesh_local(lod->vertices[ic],contract);
-            SceneEditorMeshPreviewShadeNormal face=scene_editor_mesh_surface_normal(la,lb,lc);
-            material_uv(la,face,&ua,&va);material_uv(lb,face,&ub,&vb);material_uv(lc,face,&uc,&vc);
-        }
         /* Keep projection, depth and normals on the displaced triangle.
          * Drive procedural graph sampling from its corresponding original face. */
         if (direct_mapping && rest_vertices) {
@@ -570,6 +566,7 @@ static void scene_editor_mesh_surface_rasterize(
     Vec3 dpdx=vec3(wx[0]*wa.x+wx[1]*wb.x+wx[2]*wc.x,wx[0]*wa.y+wx[1]*wb.y+wx[2]*wc.y,wx[0]*wa.z+wx[1]*wb.z+wx[2]*wc.z);
     Vec3 dpdy=vec3(wy[0]*wa.x+wy[1]*wb.x+wy[2]*wc.x,wy[0]*wa.y+wy[1]*wb.y+wy[2]*wc.y,wy[0]*wa.z+wy[1]*wb.z+wy[2]*wc.z);
     RuntimeSurfaceMeshSamplePrepared prepared_material;
+    unsigned deferred=0;
     bool prepared_direct=false,prepare_attempted=false;
     for (int y = min_y; y <= max_y; ++y) {
             for (int x = min_x; x <= max_x; ++x) {
@@ -583,6 +580,40 @@ static void scene_editor_mesh_surface_rasterize(
                 if (w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4) continue;
                 depth = w0 * a.depth + w1 * b.depth + w2 * c.depth;
                 if (!SceneEditorMeshPreviewDepthWins(depth, g_surface.depth[pixel])) continue;
+                if(!normals_ready) {
+                    if(!lod->surface_corners) {
+                        face_normal = scene_editor_mesh_surface_normal(actual_a, actual_b, actual_c);
+                        normal_a = face_normal;
+                        normal_b = face_normal;
+                        normal_c = face_normal;
+                        {
+                            CoreObjectVec3 local_normal;
+                            if (SceneEditorMeshPreviewStoreGetVertexNormal(
+                                    instance->asset_index, ia, interactive, &local_normal)) {
+                                normal_a = scene_editor_mesh_surface_world_normal(local_normal, instance);
+                            }
+                            if (SceneEditorMeshPreviewStoreGetVertexNormal(
+                                    instance->asset_index, ib, interactive, &local_normal)) {
+                                normal_b = scene_editor_mesh_surface_world_normal(local_normal, instance);
+                            }
+                            if (SceneEditorMeshPreviewStoreGetVertexNormal(
+                                    instance->asset_index, ic, interactive, &local_normal)) {
+                                normal_c = scene_editor_mesh_surface_world_normal(local_normal, instance);
+                            }
+                        }
+                    } else {
+                        normal_a=scene_editor_mesh_surface_world_normal(lod->surface_corners[triangle*3].normal,instance);
+                        normal_b=scene_editor_mesh_surface_world_normal(lod->surface_corners[triangle*3+1].normal,instance);
+                        normal_c=scene_editor_mesh_surface_world_normal(lod->surface_corners[triangle*3+2].normal,instance);
+                    }
+                    if(material) {
+                        SceneEditorMeshSurfacePoint3 la=mesh_local(lod->vertices[ia],contract),lb=mesh_local(lod->vertices[ib],contract),lc=mesh_local(lod->vertices[ic],contract);
+                        SceneEditorMeshPreviewShadeNormal face=scene_editor_mesh_surface_normal(la,lb,lc);
+                        material_uv(la,face,&ua,&va);material_uv(lb,face,&ub,&vb);material_uv(lc,face,&uc,&vc);
+                    }
+                    normals_ready=true;
+                }
+                if(visible->pixels)visible->pixels[pixel].triangle=0;
                 SceneEditorMeshPreviewShadeNormal shading_normal={0};
                 if(!direct_mapping)shading_normal=(SceneEditorMeshPreviewShadeNormal){w0*normal_a.x+w1*normal_b.x+w2*normal_c.x,
                     w0*normal_a.y+w1*normal_b.y+w2*normal_c.y,w0*normal_a.z+w1*normal_b.z+w2*normal_c.z};
@@ -612,6 +643,21 @@ static void scene_editor_mesh_surface_rasterize(
                     Vec3 world=vec3(u*wa.x+v*wb.x+w*wc.x,u*wa.y+v*wb.y+w*wc.y,u*wa.z+v*wb.z+w*wc.z);
                     shading_normal=(SceneEditorMeshPreviewShadeNormal){u*normal_a.x+v*normal_b.x+w*normal_c.x,
                         u*normal_a.y+v*normal_b.y+w*normal_c.y,u*normal_a.z+v*normal_b.z+w*normal_c.z};
+                    if(visible->pixels && prepared_direct && !mapped && !unsupported_mapping &&
+                       (deferred || visible->count+1<visible->capacity)) {
+                        if(!deferred) {
+                            deferred=++visible->count;
+                            visible->triangles[deferred]=(VisibleTriangle){prepared_material,view,
+                                sceneSettings.sceneObjects[instance->scene_object_index].emissiveStrength};
+                        }
+                        visible->pixels[pixel]=(VisiblePixel){{u,v,w},world,shading_normal,deferred};
+                        visible->candidates++;
+                        if(!visible->compare) {
+                            g_surface.depth[pixel]=depth;
+                            g_surface.owner[pixel]=instance->scene_object_index;
+                            continue;
+                        }
+                    }
                     RuntimeMaterialSurfaceEval eval;
                     color=prepared_direct && RuntimeSurfaceMaterialSamplePreparedMesh(&prepared_material,weights,world,
                         vec3(shading_normal.x,shading_normal.y,shading_normal.z),&eval) ?
@@ -741,7 +787,11 @@ bool SceneEditorMeshPreviewSurfaceRender(
                   core_time_diff_ns(now, g_surface.changed_at) <
                       SCENE_EDITOR_MESH_SURFACE_SETTLE_NS;
     if(SceneEditorMaterialPerfForceSettled())interactive=false;
-    reraster = changed || !g_surface.pixels_valid ||
+    bool streaming=mode==SCENE_EDITOR_MESH_DISPLAY_MATERIAL &&
+                   RuntimeSurfaceCameraDetailPending();
+    bool fast=mode==SCENE_EDITOR_MESH_DISPLAY_MATERIAL && getenv("OPTIC_INTERACTIVE_DETAIL");
+    if(streaming && fast)interactive=true;
+    reraster = streaming || changed || !g_surface.pixels_valid ||
                interactive != g_surface.rendered_interactive;
     g_surface.signature = signature;
     g_surface.signature_valid = true;
@@ -750,6 +800,7 @@ bool SceneEditorMeshPreviewSurfaceRender(
         SceneEditorMeshPreviewFrameStats stats = {0};
         scale = interactive ? SCENE_EDITOR_MESH_SURFACE_INTERACTIVE_SCALE
                             : SCENE_EDITOR_MESH_SURFACE_SETTLED_SCALE;
+        if(fast && interactive)scale=.28;
         stats.mode = mode;
         stage_start=SceneEditorMaterialPerfNow();
         if (!scene_editor_mesh_surface_prepare(
@@ -760,6 +811,10 @@ bool SceneEditorMeshPreviewSurfaceRender(
         SceneEditorMaterialPerfAdd(SCENE_MATERIAL_PERF_BUFFER,stage_start);
         stage_start=SceneEditorMaterialPerfNow();
         runtime_scene_bridge_get_last_3d_primitive_seed_state(&seeds);
+        VisibleFrame visible={0};
+        if(fast && getenv("OPTIC_VISIBLE_MATERIAL"))visible_begin(&visible);
+        if(mode==SCENE_EDITOR_MESH_DISPLAY_MATERIAL)
+            RuntimeSurfaceCameraDetailView(vec3(projector->center_x,projector->center_y,projector->center_z),1.,projector->scale,1);
         for (int i = 0; seeds.valid && i < seeds.primitive_count; ++i) {
             const RuntimeSceneBridgePrimitiveSeed* primitive = &seeds.primitives[i];
             RuntimeSceneBridgePrimitiveSeed display_primitive;
@@ -802,6 +857,8 @@ bool SceneEditorMeshPreviewSurfaceRender(
             instance=&display_instance;
             SceneEditorDigestOverlayProjector object_projector;
             SceneEditorObjectMoveGizmoPreviewProjector(instance->scene_object_index,projector,&object_projector);
+            if(fast && interactive && !SceneEditorWeatherRest(lod) &&
+               detail_outside(&object_projector,instance,contract,scale))continue;
             submitted_triangles+=lod->triangle_count;
             scene_editor_mesh_surface_rasterize(&object_projector,
                                                 instance,
@@ -809,10 +866,12 @@ bool SceneEditorMeshPreviewSurfaceRender(
                                                 lod,
                                                 mode,
                                                 scale,
-                                                interactive,
+                                                interactive,&visible,
                                                 &stats);
             stats.rendered_instances += 1;
         }
+        visible_finish(&visible);
+        RuntimeSurfaceCameraDetailEndEditor();
         SceneEditorMaterialPerfAdd(SCENE_MATERIAL_PERF_RASTER_SHADE,stage_start);
         stage_start=SceneEditorMaterialPerfNow();
         stats.rendered_outline_pixels = SceneEditorMeshPreviewApplyOutlines(
@@ -828,6 +887,10 @@ bool SceneEditorMeshPreviewSurfaceRender(
         if (!scene_editor_mesh_surface_upload(vk)) return false;
         SceneEditorMaterialPerfAdd(SCENE_MATERIAL_PERF_UPLOAD,stage_start);
         g_surface.renderer = vk;
+        if(fast && getenv("OPTIC_DETAIL_TRACE"))
+            fprintf(stderr,"detail-frame ns=%llu cost_ms=%.2f interactive=%d scale=%.3f pixels=%dx%d\n",
+                (unsigned long long)now,(double)core_time_diff_ns(core_time_now_ns(),now)/1e6,
+                interactive,projector->scale,g_surface.width,g_surface.height);
         g_surface.stats = stats;
         g_surface.rendered_interactive = interactive;
         g_surface.pixels_valid = true;

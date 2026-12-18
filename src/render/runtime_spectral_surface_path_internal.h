@@ -50,6 +50,7 @@ typedef struct {
 typedef struct {
     SpectralFinish finishes[OPTIC_MAX_FINISHES];
     int finish_count;
+    double film_coverage,film_depth;
     double rho, diffuse, specular, probability;
     RuntimePrincipledBSDF3D ggx;
     bool two_sided, mirror, opaque_dielectric;

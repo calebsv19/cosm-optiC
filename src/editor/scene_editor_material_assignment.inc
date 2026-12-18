@@ -8,8 +8,38 @@ static int assignment_selected = -1, assignment_section = 1, assignment_mode,
            assignment_choice = -1, assignment_scroll, assignment_sources[MAX_OBJECTS];
 static bool assignment_expanded = true;
 static unsigned long long assignment_revision;
-static const char *assignment_presets[] = {"noise3d", "triplanar_checker", "solid", "composition"};
-static const char *assignment_preset_labels[] = {"Noise", "Triplanar checker", "Solid color", "Image + procedural composition"};
+static const char *assignment_presets[] = {"noise3d", "triplanar_checker", "solid", "composition",
+"finish_wood",
+"finish_canvas",
+"finish_leather",
+"finish_stock",
+"finish_trace",
+"finish_stamp",
+"finish_recall",
+"finish_paper",
+"finish_plaster",
+"restore_late",
+"wear_late",
+#define FAMILY(key,label,...) #key,
+#include "scene_editor_family.def"
+#undef FAMILY
+};
+static const char *assignment_preset_labels[] = {"Noise", "Triplanar checker", "Solid color", "Image + procedural composition",
+"Keep maps / timber",
+"Keep maps / canvas",
+"Keep maps / leather",
+"Enable stock edge wear",
+"Enable use stroke",
+"Store stroke and start next",
+"Recall last stored stroke",
+"Keep maps / print",
+"Keep maps / plaster",
+"History / clean then seal",
+"History / abrade after seal",
+#define FAMILY(key,label,...) label,
+#include "scene_editor_family.def"
+#undef FAMILY
+};
 static const char *assignment_section_names[] = {"Appearance", "Sources", "Coordinates", "Preview"};
 static void assignment_invalidate(void) {
     assignment_bounds=assignment_title=assignment_preview=assignment_confirm=assignment_cancel=(SDL_Rect){0};
@@ -34,7 +64,7 @@ static void assignment_open(int mode) {
 int SceneEditorSurfaceMaterialSection(void) { return assignment_section; }
 bool SceneEditorSurfaceMaterialHeaderModal(void) { return assignment_mode != 0; }
 static int assignment_rows(void) {
-    if (assignment_mode != 2) return assignment_mode == 1 || assignment_mode == 3 ? 4 : 0;
+    if (assignment_mode != 2 && assignment_mode != 6) return assignment_mode == 1 || assignment_mode == 3 ? (int)(sizeof assignment_presets/sizeof *assignment_presets) : 0;
     int count = 0;
     SceneEditorDocumentObjectInfo item;
     for (int i = 0; i < SceneEditorDocumentObjectCount() && count < MAX_OBJECTS; ++i)
@@ -79,6 +109,7 @@ int SceneEditorSurfaceMaterialHeaderRender(SDL_Renderer *r, SDL_Rect b, int inde
     if (!selected_object) return assignment_limit(y,b);
     if (assignment_mode) {
         const char *description = assignment_mode == 1 ? "New source: choose a preset" :
+            assignment_mode == 6 ? "Record a seated round contact from an object" :
             assignment_mode == 2 ? "Assign an independent copy from an object" :
             assignment_mode == 3 ? "Replace source; retain previous declaration" :
             assignment_mode == 4 ? "Reset source values; keep coordinates" : "Reset coordinates; keep source values";
@@ -90,10 +121,10 @@ int SceneEditorSurfaceMaterialHeaderRender(SDL_Renderer *r, SDL_Rect b, int inde
         int count=assignment_rows();
         if(assignment_scroll>=count) assignment_scroll=count?count-1:0;
         for(int i=assignment_scroll;i<count && y+27<=b.y+b.h-28;++i) {
-            if(assignment_mode==2) {
+            if(assignment_mode==2 || assignment_mode==6) {
                 SceneEditorDocumentObjectInfo source;
                 assignment_object(assignment_sources[i],&source);
-                snprintf(text,sizeof(text),"%.70s",source.name);
+                snprintf(text,sizeof(text),"%.40s  %.30s",source.id,source.name);
             } else snprintf(text,sizeof(text),"%s",assignment_preset_labels[i]);
             assignment_choices[i]=(SDL_Rect){b.x,y,b.w,26};
             draw(r,assignment_choices[i],text,assignment_choice==i); y+=29;
@@ -151,6 +182,8 @@ bool SceneEditorSurfaceMaterialHeaderEvent(const SDL_Event *e,int index) {
                 ok=SceneEditorDocumentMaterialPreset(index,assignment_presets[assignment_choice],assignment_mode==3,assignment_revision,status,sizeof(status));
             else if(assignment_mode==2)
                 ok=SceneEditorDocumentMaterialAssign(index,assignment_sources[assignment_choice],assignment_revision,status,sizeof(status));
+            else if(assignment_mode==6)
+                ok=SceneEditorDocumentContactPrint(index,assignment_sources[assignment_choice],assignment_revision,status,sizeof(status));
             else if(assignment_mode==4)
                 ok=SceneEditorDocumentMaterialResetSource(index,assignment_revision,status,sizeof(status));
             else if(assignment_mode==5)
@@ -188,7 +221,7 @@ static bool assignment_control(const char *name,SDL_Rect *out) {
         for(int i=0;i<4;++i)if(!strcmp(name+8,assignment_section_names[i])){*out=assignment_sections[i];return out->w>0;}
         return false;
     } else if(!strncmp(name,"preset:",7)) {
-        for(int i=0;i<4;++i)if(!strcmp(name+7,assignment_presets[i])){*out=assignment_choices[i];return out->w>0;}
+        for(int i=0;i<(int)(sizeof assignment_presets/sizeof *assignment_presets);++i)if(!strcmp(name+7,assignment_presets[i])){*out=assignment_choices[i];return out->w>0;}
         return false;
     } else if(!strncmp(name,"assign:",7)) {
         for(int i=0;i<assignment_rows();++i){SceneEditorDocumentObjectInfo info;

@@ -151,6 +151,8 @@ void SceneEditorDocumentFailNextForTests(SceneEditorDocumentFailure failure);
 /* M5 resource authoring. PNGs are imported once into digest-named project assets.
  * The scene declaration is the undoable commit; immutable assets survive undo. */
 size_t SceneEditorDocumentSurfaceSamplingJSONSize(int index);
+bool SceneEditorDocumentContactPrint(int index,int source,unsigned long long revision,char *diag,size_t size);
+bool SceneEditorDocumentInspectionSnapshot(int index,const char *path);
 bool SceneEditorDocumentGetSurfaceSamplingJSON(int index,char* out,size_t size);
 bool SceneEditorDocumentSurfaceSamplingSupported(int index,char* diagnostic,size_t size);
 bool SceneEditorDocumentSetSurfaceSampling(int index,const char* json,unsigned long long revision,char* diagnostic,size_t size);

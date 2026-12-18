@@ -10,11 +10,21 @@
 #include "runtime_surface_resource_cache.inc"
 #include "runtime_machining.inc"
 #include "runtime_score.inc"
+#include "runtime_surface_detail.inc"
+#include "runtime_surface_residency.inc"
+#include "runtime_camera_detail.inc"
+#include "runtime_finish_fibres.inc"
+#include "runtime_finish_history.inc"
 typedef struct SurfaceSampling {
+    unsigned char generator[CORE_SURFACE_GRAPH_MAX_NODES];
+    FinishHistory history;
+    CameraDetail *camera;
+    FibreFinish grain;
     Machining machining;
     ScoreField score;
     bool declared, valid, composition;
-    double period[2], normal_strength, height_m;
+    unsigned resident_mip;
+    double period[2], normal_strength, height_m, detail_gain;
     RuntimeMaterialPayload3D base;
     Vec3 coordinate_gradient[3];
     double coordinate_offset[3];
@@ -37,6 +47,7 @@ static bool surface_preparation_fail(RuntimeSurfacePreparationFailure failure) {
 }
 static const char *sampling_channels[] = {"base_color", "roughness", "normal", "height"};
 static void sampling_free(SurfaceSampling *s) {
+    detail_destroy(s->camera);
     sampling_resource_release(s->material_resource);
     for (int c = 0; c < 4; ++c)
         sampling_resource_release(s->image_resources[c]);
@@ -45,41 +56,13 @@ static void sampling_free(SurfaceSampling *s) {
 static json_object *sampling_declaration(json_object *o) {
     return field(field(field(o, "extensions"), "ray_tracing"), "surface_sampling");
 }
-static bool sampling_image(json_object *entry, int channel, CoreAuthoredSurfacePyramid *out,
-                           SamplingResource **resource, bool composition) {
-    if (!json_object_is_type(entry, json_type_object))
-        return false;
-    const char *declared = json_object_get_string(field(entry, "path")),
-               *expected = json_object_get_string(field(entry, "sha256"));
-    char path[PATH_MAX];
-    if (!json_object_is_type(field(entry, "path"), json_type_string) ||
-        !sampling_resource_path(declared, path) || !ray_tracing_sha256_is_valid_hex(expected))
-        return false;
-    if (sampling_preparing && surface_preparation_fail(RUNTIME_SURFACE_FAIL_IMAGE_READ))
-        return false;
-    struct stat st;
+/* A null reservation builds private worker output without touching the cache. */
+static bool sampling_decode(const char *path,const char *expected,int channel,bool srgb,
+    bool composition,unsigned skip,SamplingResource **reserve,CoreAuthoredSurfacePyramid *result) {
     char digest[65];
-    if (stat(path, &st) || !S_ISREG(st.st_mode) || st.st_size > 16 * 1024 * 1024 ||
-        !ray_tracing_sha256_file(path, digest) || strcmp(digest, expected))
-        return false;
-    bool srgb = token(entry, "color_space", "srgb");
-    if (channel == 0 ? (!srgb && !token(entry, "color_space", "linear"))
-                     : !token(entry, "color_space", "data"))
-        return false;
-    /* Faults remain preparation-boundary failures even for warm cache hits. */
-    if (sampling_preparing && surface_preparation_fail(RUNTIME_SURFACE_FAIL_IMAGE_DECODE))
-        return false;
-    char key[96];
-    snprintf(key, sizeof(key), "image-v%d:%d:%d:%s", composition && channel==2 ? 2 : 1, channel, srgb, expected);
-    SamplingResource *cached = sampling_resource_find(key);
-    if (cached) {
-        *resource = cached;
-        *out = cached->pyramid;
-        return true;
-    }
     unsigned char *bytes = NULL;
     int w = 0, h = 0;
-    ++sampling_cache_stats.decodes;
+
     if (!RuntimeMaterialAuthoredTextureReadPNGData(path, 1024, &bytes, &w, &h))
         return false;
     if (w < 1 || h < 1 || (w & (w - 1)) || (h & (h - 1)) ||
@@ -87,9 +70,13 @@ static bool sampling_image(json_object *entry, int channel, CoreAuthoredSurfaceP
         free(bytes);
         return false;
     }
-    SamplingResource *slot =
-        sampling_resource_slot(sampling_pyramid_bytes((unsigned)w, (unsigned)h, 4));
-    if (!slot) {
+    if (skip && ((w>>skip)<8 || (h>>skip)<8)) {
+        free(bytes);
+        return false;
+    }
+    if (reserve) *reserve =
+        sampling_resource_slot(sampling_pyramid_bytes((unsigned)w>>skip, (unsigned)h>>skip, 4));
+    if (reserve && !*reserve) {
         free(bytes);
         return false;
     }
@@ -124,19 +111,65 @@ static bool sampling_image(json_object *entry, int channel, CoreAuthoredSurfaceP
                 pixels[4 * p + c] = (float)(n[c] / length);
         }
     }
+    if (channel==3) detail_encode(pixels,w,h);
+    free(bytes);
+    if (valid && skip) {
+        sampling_reduce(pixels,(unsigned)w,(unsigned)h,skip);
+        w>>=skip;
+        h>>=skip;
+    }
     CoreAuthoredSurfacePyramid built = {0};
     if (valid)
         valid = core_authored_surface_pyramid_build(&built, (unsigned)w, (unsigned)h, 4, pixels);
     free(pixels);
-    free(bytes);
-    if (valid) {
-        *resource = sampling_resource_publish(slot, key, &built);
-        *out = (*resource)->pyramid;
-        ++sampling_cache_stats.image_builds;
-    } else
-        core_authored_surface_pyramid_free(&built);
+    if(valid)*result=built;
+    else core_authored_surface_pyramid_free(&built);
     return valid;
 }
+static bool sampling_image(json_object *entry, int channel, CoreAuthoredSurfacePyramid *out,
+                           SamplingResource **resource, bool composition, unsigned skip) {
+    if (!json_object_is_type(entry, json_type_object))
+        return false;
+    const char *declared = json_object_get_string(field(entry, "path")),
+               *expected = json_object_get_string(field(entry, "sha256"));
+    char path[PATH_MAX];
+    if (!json_object_is_type(field(entry, "path"), json_type_string) ||
+        !sampling_resource_path(declared, path) || !ray_tracing_sha256_is_valid_hex(expected))
+        return false;
+    if (sampling_preparing && surface_preparation_fail(RUNTIME_SURFACE_FAIL_IMAGE_READ))
+        return false;
+    struct stat st;
+    char digest[65];
+    if (stat(path, &st) || !S_ISREG(st.st_mode) || st.st_size > 16 * 1024 * 1024 ||
+        !ray_tracing_sha256_file(path, digest) || strcmp(digest, expected))
+        return false;
+    bool srgb = token(entry, "color_space", "srgb");
+    if (channel == 0 ? (!srgb && !token(entry, "color_space", "linear"))
+                     : !token(entry, "color_space", "data"))
+        return false;
+    /* Faults remain preparation-boundary failures even for warm cache hits. */
+    if (sampling_preparing && surface_preparation_fail(RUNTIME_SURFACE_FAIL_IMAGE_DECODE))
+        return false;
+    char key[96];
+    snprintf(key, sizeof(key), "image-m%u-v%d:%d:%d:%s", skip, composition && channel==2 ? 2 : 1, channel, srgb, expected);
+    SamplingResource *cached = sampling_resource_find(key);
+    if (cached) {
+        *resource = cached;
+        *out = cached->pyramid;
+        return true;
+    }
+    ++sampling_cache_stats.decodes;
+    CoreAuthoredSurfacePyramid built={0};
+    SamplingResource *slot=NULL;
+    if(!sampling_decode(path,expected,channel,srgb,composition,skip,&slot,&built))return false;
+    *resource=sampling_resource_publish(slot,key,&built);
+    *out=(*resource)->pyramid;
+    ++sampling_cache_stats.image_builds;
+    return true;
+}
+#include "runtime_camera_stream.inc"
+#include "runtime_camera_update.inc"
+#include "runtime_structure_inputs.inc"
 static bool sampling_read(json_object *o, json_object *row, SurfaceSampling *s) {
     json_object *decl = sampling_declaration(o);
     if (!decl)
@@ -163,6 +196,17 @@ static bool sampling_read(json_object *o, json_object *row, SurfaceSampling *s) 
     if (map.version == 2 &&
         s->period[0] != round(6.2831853071795864769 * map.reference_radius_m / map.tile_m[0]))
         return false;
+    s->detail_gain=0;
+    if (field(decl,"footprint_gain") &&
+        (map.version!=3 || !s->composition ||
+         !number(field(decl,"footprint_gain"),&s->detail_gain) ||
+         s->detail_gain<0 || s->detail_gain>2)) return false;
+    json_object *level=field(decl,"resident_mip");
+    if (json_object_object_get_ex(decl,"resident_mip",&level)) {
+        if (!json_object_is_type(level,json_type_int) || map.version!=3 || !s->composition ||
+            json_object_get_int64(level)<0 || json_object_get_int64(level)>3) return false;
+        s->resident_mip=(unsigned)json_object_get_int(level);
+    }
     s->normal_strength = 1;
     s->height_m = 0;
     if (field(decl, "normal_strength") &&
@@ -181,9 +225,25 @@ static bool sampling_read(json_object *o, json_object *row, SurfaceSampling *s) 
             for (; c < 4; ++c)
                 if (!strcmp(key, sampling_channels[c]))
                     break;
-            if (c == 4 || !sampling_image(value, c, &s->images[c], &s->image_resources[c], s->composition))
+            if (c == 4 || !sampling_image(value, c, &s->images[c], &s->image_resources[c], s->composition, s->resident_mip))
                 return false;
         }
+    }
+    json_object *grain=NULL;
+    if(json_object_object_get_ex(decl,"finish_fibres_v1",&grain) &&
+       (!grain || !s->composition || map.version!=3 || field(decl,"machining") ||
+        !fibre_read(grain,&s->grain)))return false;
+    if(field(decl,"history_v1")){
+        if(!grain || !history_read(field(decl,"history_v1"),&s->history))return false;
+        s->history.stock.seed=s->history.seed=s->grain.seed;
+    }
+    json_object *camera=NULL;
+    if(s->composition && !structure_bind(row,s))return false;
+    if (json_object_object_get_ex(decl,"camera_detail_v1",&camera)) {
+        if (!camera || !s->composition || map.version!=3 || s->detail_gain<=0 ||
+            !token(o,"object_type","mesh_asset_instance") ||
+            !detail_configure(&s->camera,camera,channels,s->resident_mip)) return false;
+        s->camera->blend[0]=s->camera->blend[1]=-1.;
     }
     if (field(decl,"score_v1") && (!s->composition || map.version!=3 ||
         !token(o,"object_type","mesh_asset_instance") || !s->images[3].values ||
@@ -487,7 +547,7 @@ bool RuntimeSurfaceSamplingCoordinates(const HitInfo3D *hit, double uv[2], doubl
  * Stored channels are moments (premultiplied color, squared roughness, normal
  * vectors): average them before material decoding. Primary/editor sampling and
  * unknown secondary footprints retain their existing policy. */
-static bool sampling_pyramid_sample(const HitInfo3D *hit,
+static bool sampling_band_sample(const HitInfo3D *hit,
     const CoreAuthoredSurfacePyramid *p,const double uv[2],const double dx[2],
     const double dy[2],double *values,double *lod) {
     bool observe=hit && p && RuntimeReflectionFootprintProbe3D_Active() &&
@@ -495,6 +555,10 @@ static bool sampling_pyramid_sample(const HitInfo3D *hit,
         p==&sampling[hit->sceneObjectIndex].images[0];
     double observed_lod=0;
     double* sample_lod=observe?&observed_lod:lod;
+    if (hit && hit->hasPixelFootprint && !hit->footprintUnbounded &&
+        !hit->footprintTransported && RuntimeSurfaceSamplingActive(hit->sceneObjectIndex) &&
+        sampling[hit->sceneObjectIndex].detail_gain>0 && p && p->channels==4 && values)
+        return detail_sample(p,uv,dx,dy,values,lod);
     if(!hit || !hit->footprintTransported || !hit->hasPixelFootprint || hit->footprintUnbounded)
         {
             bool ok=core_authored_surface_pyramid_sample(p,uv,dx,dy,values,sample_lod);
@@ -527,6 +591,30 @@ static bool sampling_pyramid_sample(const HitInfo3D *hit,
 /* Composition image inputs and surface response query the same unperturbed hit.
  * Keep the exact coordinate result only for this resolve call; never across rays,
  * triangles, object revisions or material updates. */
+/* Blend linear colors and undecoded moments, including slope variance.
+ * Both pyramid LODs must use the same units for the downstream normal. */
+static bool sampling_pyramid_sample(const HitInfo3D *hit,const CoreAuthoredSurfacePyramid *p,
+    const double uv[2],const double dx[2],const double dy[2],double *values,double *lod) {
+    SurfaceSampling *s=hit && RuntimeSurfaceSamplingActive(hit->sceneObjectIndex)
+        ? &sampling[hit->sceneObjectIndex]:NULL;
+    CameraDetail *d=s?s->camera:NULL;
+    if(!d)return sampling_band_sample(hit,p,uv,dx,dy,values,lod);
+    int c=0;
+    while(c<4 && p!=&s->images[c])c++;
+    if(c==4)return sampling_band_sample(hit,p,uv,dx,dy,values,lod);
+    pthread_rwlock_rdlock(&detail_guard);
+    double mix=d->blend[detail_editor],high[8],hi=0,lo=0;
+    bool use=mix>0 && d->ready && d->high[c] &&
+        sampling_band_sample(hit,&d->high[c]->pyramid,uv,dx,dy,high,&hi);
+    pthread_rwlock_unlock(&detail_guard);
+    if(!use)return sampling_band_sample(hit,p,uv,dx,dy,values,lod);
+    if(mix<1 && !sampling_band_sample(hit,p,uv,dx,dy,values,&lo))return false;
+    for(unsigned j=0;j<p->channels;j++)
+        values[j]=mix>=1?high[j]:values[j]+mix*(high[j]-values[j]);
+    if(lod)*lod=lo*(1-mix)+mix*(hi+d->finest-s->resident_mip);
+    return true;
+}
+
 typedef struct SamplingCoordinatesPrepared {
     double uv[2],dx[2],dy[2],source_weight;
     Vec3 du,dv;
@@ -574,7 +662,15 @@ static bool sampling_finish_response_prepared(const HitInfo3D *hit, RuntimeMater
         if (!sampling_pyramid_sample(hit,p, uv, dx, dy, v, &lod))
             return false;
         double gradient[2], value[2][8];
-        for (int k = 0; k < 2; ++k) {
+        if (s->detail_gain>0 && hit->hasPixelFootprint && !hit->footprintUnbounded) {
+            /* Encoded slopes are measured at the original texel pitch. */
+            double u_scale=(p->width<<s->resident_mip)*s->height_m;
+            double v_scale=(p->height<<s->resident_mip)*s->height_m;
+            gradient[0]=v[1]*u_scale;
+            gradient[1]=v[2]*v_scale;
+            double variance=detail_variance(v,lod+s->resident_mip,u_scale/vec3_length(du),v_scale/vec3_length(dv));
+            e.roughness=sqrt(fmin(1.,e.roughness*e.roughness+s->detail_gain*variance));
+        } else for (int k = 0; k < 2; ++k) {
             double step = exp2(lod) / (k ? p->height : p->width), a[2] = {uv[0], uv[1]},
                    b[2] = {uv[0], uv[1]};
             a[k] -= step;
@@ -663,7 +759,7 @@ bool RuntimeSurfaceSamplingApplyResponse(const HitInfo3D *hit,RuntimeMaterialPay
     return sampling_apply_response_prepared(hit,payload,NULL);
 }
 static bool sampling_graph_inputs_prepared(const HitInfo3D *hit,const CoreSurfaceGraph *program,
-                                      CoreSurfaceGraphInputs *inputs,const SamplingCoordinatesPrepared *prepared, double *moments) {
+                                      CoreSurfaceGraphInputs *inputs,const SamplingCoordinatesPrepared *prepared, double *moments,const CoreSurfaceGraphQuery *query) {
     if(!hit || !program || !inputs || !RuntimeSurfaceSamplingActive(hit->sceneObjectIndex))return false;
     memset(inputs,0,sizeof(*inputs));
     SurfaceSampling *s=&sampling[hit->sceneObjectIndex];
@@ -681,6 +777,15 @@ static bool sampling_graph_inputs_prepared(const HitInfo3D *hit,const CoreSurfac
     for(size_t i=0;i<program->count;++i) {
         const CoreSurfaceGraphNode *node=&program->nodes[i];
         if(node->kind!=CORE_SG_IMAGE_COLOR && node->kind!=CORE_SG_IMAGE_SCALAR)continue;
+        if(s->generator[i]){
+            CoreSurfaceGraphInput *out=&inputs->nodes[i];
+            if(!query || node->kind!=CORE_SG_IMAGE_SCALAR)return false;
+            double v=structure_value(s,s->generator[i],query);
+            if(!isfinite(v))return false;
+            out->kind=CORE_SG_IMAGE_SCALAR;out->valid=true;
+            for(int c=0;c<3;c++)out->value[c]=fmin(1.,fmax(0.,v));
+            continue;
+        }
         int channel=node->resource==CORE_SG_RESOURCE_BASE_COLOR || node->resource==CORE_SG_RESOURCE_BASE_COLOR_ALPHA ? 0 :
                     node->resource==CORE_SG_RESOURCE_ROUGHNESS ? 1 : node->resource==CORE_SG_RESOURCE_HEIGHT ? 3 : -1;
         if(channel<0 || !s->images[channel].values)return false;
@@ -704,5 +809,30 @@ static bool sampling_graph_inputs_prepared(const HitInfo3D *hit,const CoreSurfac
 
 bool RuntimeSurfaceSamplingGraphInputs(const HitInfo3D *hit,const CoreSurfaceGraph *program,
                                       CoreSurfaceGraphInputs *inputs) {
-    return sampling_graph_inputs_prepared(hit,program,inputs,NULL,NULL);
+    if(!hit || !RuntimeSurfaceSamplingActive(hit->sceneObjectIndex))return false;
+    CoreSurfaceGraphQuery q={0};
+    const Binding *b=bindings+hit->sceneObjectIndex;
+    if(b->world_scale>0){
+        Vec3 local=vec3_sub(vec3_scale(hit->position,1./b->world_scale),
+                           vec3(b->position[0],b->position[1],b->position[2]));
+        for(int j=0;j<3;j++){
+            if(fabs(b->scale[j])<1e-12)continue;
+            Vec3 axis=vec3(b->basis[j][0],b->basis[j][1],b->basis[j][2]);
+            q.position[0][j]=vec3_dot(local,axis)/b->scale[j];
+            q.normal[0][j]=vec3_dot(hit->geometricNormal,axis)*b->scale[j];
+            if(hit->hasPixelFootprint){
+                q.dx[0][j]=vec3_dot(hit->pixelDpDx,axis)/(b->world_scale*b->scale[j]);
+                q.dy[0][j]=vec3_dot(hit->pixelDpDy,axis)/(b->world_scale*b->scale[j]);
+            }
+        }
+        q.unbounded=hit->footprintUnbounded;
+    }
+    return sampling_graph_inputs_prepared(hit,program,inputs,NULL,NULL,&q);
+}
+bool RuntimeSurfaceFinishCoat(const HitInfo3D *hit,RuntimeFinishCoat *out) {
+    int index=hit?hit->sceneObjectIndex:-1;
+    if(!out || !RuntimeSurfaceSamplingActive(index) || !(sampling[index].grain.coat.coverage>0))return false;
+    *out=sampling[index].grain.coat;
+    out->coverage=history_apply(&sampling[index].history,&bindings[index],hit,out->coverage,NULL);
+    return true;
 }

@@ -1,3 +1,5 @@
+#include "config/config_manager.h"
+#include "render/space_mode_adapter.h"
 #include "scene_editor_cloud_view.h"
 #include "editor/scene_editor_viewport_render.h"
 #include "editor/scene_editor_atmosphere_preview.h"
@@ -54,11 +56,13 @@ static void scene_editor_viewport_render_fluid_bounds(SDL_Renderer* renderer) {
 }
 
 static SceneEditorViewportRenderLane scene_editor_viewport_render_resolve_lane(void) {
-    RayTracingRuntimeRoute route = RayTracingModeBackend_ResolveRoute();
+    /* Both native and compatibility routes use the digest in 3D.
+     * Building triangles to distinguish them adds no information here. */
+    bool controlled=SpaceModeAdapter_ResolveMode(animSettings.spaceMode)==SPACE_MODE_3D;
     RuntimeSceneBridge3DDigestState digest = {0};
     runtime_scene_bridge_get_last_3d_digest_state(&digest);
     if (SceneEditorViewportRenderShouldUseDigestLaneForState(
-            RayTracingModeBackend_IsControlled3D(&route),
+            controlled,
             digest.valid)) {
         return SCENE_EDITOR_VIEWPORT_RENDER_LANE_DIGEST_3D;
     }

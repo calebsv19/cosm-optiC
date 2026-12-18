@@ -27,6 +27,8 @@ static bool unchanged(const View *v) {
         v->orbit_pitch_deg==motion.last.orbit_pitch_deg && v->orbit_yaw_deg==motion.last.orbit_yaw_deg;
 }
 
+bool SceneEditorAgentViewMoving(void) {return motion.duration!=0;}
+
 bool SceneEditorAgentViewTick(void) {
     if (!motion.duration) return false;
     SceneEditorPaneLayout layout;

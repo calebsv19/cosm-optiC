@@ -42,11 +42,21 @@ bool SceneEditorAgentMaterialDispatch(const char *name,json_object *p,json_objec
         return true;
     }
     if(!strcmp(name,"material.list")) {
-        if(!fields(p,NULL,0)) goto invalid;
+        const char *page_keys[]={"offset"};
+        int total=SceneEditorDocumentObjectCount(),start=0;
+        if(!fields(p,NULL,0)){
+            if(!fields(p,page_keys,1))goto invalid;
+            json_object *offset=member(p,"offset");
+            if(!json_object_is_type(offset,json_type_int) || json_object_get_int64(offset)<0 ||
+               json_object_get_int64(offset)>total)goto invalid;
+            start=json_object_get_int(offset);
+        }
+        size_t page_bytes=2;
+        int next=start;
         json_object *list=json_object_new_array();
-        for(int i=0;i<SceneEditorDocumentObjectCount();++i) {
+        for(int i=start;i<total;++i) {
             SceneEditorDocumentObjectInfo info;
-            if(!SceneEditorDocumentObjectAt(i,&info)) continue;
+            if(!SceneEditorDocumentObjectAt(i,&info)){json_object_put(list);goto invalid;}
             json_object *o=json_object_new_object();
             json_object_object_add(o,"object_id",json_object_new_string(info.id));
             json_object_object_add(o,"name",json_object_new_string(info.name));
@@ -54,11 +64,35 @@ bool SceneEditorAgentMaterialDispatch(const char *name,json_object *p,json_objec
             json_object_object_add(o,"locked",json_object_new_boolean(info.locked));
             json_object_object_add(o,"has_solid_graph",json_object_new_boolean(SceneEditorSolidGraphAttached(info.runtime_index)));
             json_object_object_add(o,"has_material_row",json_object_new_boolean(SceneEditorDocumentSurfaceMaterialJSONSize(info.runtime_index)>0));
+            size_t bytes=strlen(json_object_to_json_string_ext(o,JSON_C_TO_STRING_PLAIN))+1;
+            if(page_bytes+bytes>47000){
+                json_object_put(o);
+                if(i==start){json_object_put(list);goto invalid;}
+                break;
+            }
+            page_bytes+=bytes;
+            next=i+1;
             json_object_array_add(list,o);
         }
         if(!bounded(list,message,size)) {json_object_put(list);return false;}
         json_object_object_add(response,"objects",list);
+        json_object_object_add(response,"total",json_object_new_int(total));
+        if(next<total)json_object_object_add(response,"next_offset",json_object_new_int(next));
         json_object *presets=json_tokener_parse("[\"noise3d\",\"triplanar_checker\",\"solid\",\"composition\"]");
+        json_object_array_add(presets,json_object_new_string("finish_wood"));
+        json_object_array_add(presets,json_object_new_string("finish_canvas"));
+        json_object_array_add(presets,json_object_new_string("finish_leather"));
+        json_object_array_add(presets,json_object_new_string("finish_stock"));
+        json_object_array_add(presets,json_object_new_string("finish_trace"));
+        json_object_array_add(presets,json_object_new_string("finish_stamp"));
+        json_object_array_add(presets,json_object_new_string("finish_recall"));
+        json_object_array_add(presets,json_object_new_string("finish_paper"));
+        json_object_array_add(presets,json_object_new_string("finish_plaster"));
+        json_object_array_add(presets,json_object_new_string("restore_late"));
+        json_object_array_add(presets,json_object_new_string("wear_late"));
+#define FAMILY(key,label,...) json_object_array_add(presets,json_object_new_string(#key));
+#include "scene_editor_family.def"
+#undef FAMILY
         json_object_object_add(response,"presets",presets);return true;
     }
     const char *id=string(p,"object_id");SceneEditorDocumentObjectInfo info;

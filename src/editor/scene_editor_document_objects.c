@@ -59,6 +59,15 @@ bool SceneEditorDocumentObjectAt(int ordinal,SceneEditorDocumentObjectInfo* out)
     }
     out->visible=document_object_flag(object,"visible",true);
     out->locked=document_object_flag(object,"locked",false);
+    /* Verify the common one-to-one order before falling back to the scan.
+     * Hidden or non-runtime objects can shift the remaining indices. */
+    char direct[128];
+    if(ordinal<sceneSettings.objectCount &&
+       runtime_scene_bridge_get_last_object_id_for_scene_index(ordinal,direct,sizeof(direct)) &&
+       !strcmp(direct,out->id)) {
+        out->runtime_index=ordinal;
+        return true;
+    }
     for (int i=0;i<sceneSettings.objectCount;++i) {
         char id[128];
         if (runtime_scene_bridge_get_last_object_id_for_scene_index(i,id,sizeof(id)) && strcmp(id,out->id)==0) { out->runtime_index=i;break; }

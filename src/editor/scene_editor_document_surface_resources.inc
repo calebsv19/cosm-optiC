@@ -1,3 +1,4 @@
+#include "scene_editor_sampling_controls.h"
 /* Resource IO belongs to the editor command boundary, never the shading path. */
 static json_object* resource_array(json_object* parent,const char* key) {
     json_object* value=document_member(parent,key);
@@ -51,6 +52,7 @@ static json_object* resource_defaults(int index) {
         json_object_array_put_idx(document_member(value,"period_tiles"),0,json_object_new_int((int)round(6.2831853071795864769*map.reference_radius_m/map.tile_m[0])));
     return value;
 }
+#include "scene_editor_stock_modifier.inc"
 bool SceneEditorDocumentSetSurfaceSampling(int index,const char* text,unsigned long long revision,char* diagnostic,size_t size) {
     if(!material_guard(index,revision,diagnostic,size))return false;
     if(!text && material_composition(document_member(document_material_row(index),"surface_graph"))){document_diag(diagnostic,size,"Composition requires image sampling; remove individual unused channels instead");return false;}
@@ -62,9 +64,16 @@ bool SceneEditorDocumentSetSurfaceSampling(int index,const char* text,unsigned l
     if(!document_begin_command(diagnostic,size)){if(value)json_object_put(value);return false;}
     json_object* ray=material_ray(document_object_for_scene_index(index,diagnostic,size),true);
     if(!ray){if(value)json_object_put(value);return material_abort(diagnostic,size,"Cannot retain resource declaration");}
+    char created[PATH_MAX]={0};
+    if(value && !stock_modify(document_object_for_scene_index(index,diagnostic,size),value,created)){
+        json_object_put(value);
+        return material_abort(diagnostic,size,"Stock source, thickness or face validation failed");
+    }
     if(value)json_object_object_add(ray,"surface_sampling",value);
     else json_object_object_del(ray,"surface_sampling");
-    return document_finish_command(diagnostic,size);
+    bool committed=document_finish_command(diagnostic,size);
+    if(!committed && *created)unlink(created);
+    return committed;
 }
 static bool resource_path(int index,const char* path,char* out,size_t capacity) {
     (void)index;
@@ -201,6 +210,34 @@ bool SceneEditorDocumentSurfaceSamplingSetChannel(int index,const char* channel,
 }
 bool SceneEditorDocumentSurfaceSamplingSetValue(int index,const char* property,double value,unsigned long long revision,char* diagnostic,size_t size) {
     if(!material_guard(index,revision,diagnostic,size) || !SceneEditorDocumentSurfaceSamplingSupported(index,diagnostic,size))return false;
+    for(int i=0;property && i<DETAIL_CONTROLS;i++) {
+        const SamplingControl *c=&sampling_controls[i];
+        if(strcmp(property,c->key))continue;
+        json_object *source=resource_sampling(index);
+        bool film=!strcmp(c->group,"coat_v1");
+        const char *key=film?c->key+5:c->key;
+        if(film)source=document_member(source,"finish_fibres_v1");
+        if(!isfinite(value) || value<c->min || value>c->max ||
+           !document_member(document_member(source,c->group),key)) {
+            document_diag(diagnostic,size,"Missing control or value outside range");return false;
+        }
+        json_object *copy=material_clone(resource_sampling(index));
+        json_object *group=document_member(film?document_member(copy,"finish_fibres_v1"):copy,c->group),*number=json_object_new_double(value);
+        if(!group || !number || json_object_object_add(group,key,number)) {
+            if(number)json_object_put(number);
+            if(copy)json_object_put(copy);
+            return false;
+        }
+        if(!strcmp(c->group,"camera_detail_v1") &&
+           json_object_get_double(document_member(group,"near_m"))>=
+           json_object_get_double(document_member(group,"far_m"))) {
+            document_diag(diagnostic,size,"Full detail distance must be below base distance");
+            json_object_put(copy);return false;
+        }
+        const char *text=json_object_to_json_string_ext(copy,JSON_C_TO_STRING_PLAIN);
+        bool ok=text && SceneEditorDocumentSetSurfaceSampling(index,text,revision,diagnostic,size);
+        json_object_put(copy);return ok;
+    }
     bool period=property && (!strcmp(property,"period_u") || !strcmp(property,"period_v"));
     if(!isfinite(value) || !property || (period ? value<1 || value>32 || floor(value)!=value :
        (!strcmp(property,"normal_strength") ? value<0 || value>2 : !strcmp(property,"height_m") ? value<0 || value>1 : true))) {
@@ -286,3 +323,18 @@ bool SceneEditorDocumentAdoptSurfaceCandidate(const char* candidate_path,
     json_object_put(receipt);
     return adopted;
 }
+
+bool SceneEditorDocumentInspectionSnapshot(int index,const char *path){
+    json_object *o=document_object_for_scene_index(index,NULL,0);
+    json_object *id=document_member(o,"object_id");
+    if(!id || !path || !document_material_row(index))return false;
+    json_object *snapshot=json_object_new_object();
+    if(!snapshot)return false;
+    json_object_object_add(snapshot,"object_id",json_object_get(id));
+    json_object_object_add(snapshot,"scene",json_object_get(s_document.root));
+    bool ok=json_object_to_file_ext(path,snapshot,JSON_C_TO_STRING_PLAIN)==0;
+    json_object_put(snapshot);
+    return ok;
+}
+
+#include "scene_editor_contact_print.inc"

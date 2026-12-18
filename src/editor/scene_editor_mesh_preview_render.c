@@ -62,7 +62,7 @@ typedef struct SceneEditorMeshPreviewEdgeCandidate {
     SceneEditorMeshPreviewPoint3 normal;
 } SceneEditorMeshPreviewEdgeCandidate;
 
-static SceneEditorMeshDisplayMode g_mesh_preview_mode = SCENE_EDITOR_MESH_DISPLAY_SOLID;
+static SceneEditorMeshDisplayMode g_mesh_preview_mode = SCENE_EDITOR_MESH_DISPLAY_COUNT;
 static SceneEditorMeshPreviewInstanceCache
     g_mesh_preview_gpu[SCENE_EDITOR_MESH_PREVIEW_MAX_PLACEMENTS];
 
@@ -515,10 +515,15 @@ void SceneEditorMeshPreviewRenderReset(SDL_Renderer* renderer) {
     (void)renderer;
 #endif
     memset(g_mesh_preview_gpu, 0, sizeof(g_mesh_preview_gpu));
-    g_mesh_preview_mode = SCENE_EDITOR_MESH_DISPLAY_SOLID;
+    g_mesh_preview_mode = SCENE_EDITOR_MESH_DISPLAY_COUNT;
 }
 
 SceneEditorMeshDisplayMode SceneEditorMeshPreviewModeGet(void) {
+    if (g_mesh_preview_mode == SCENE_EDITOR_MESH_DISPLAY_COUNT) {
+        const char *initial = getenv("OPTIC_START_MATERIAL_VIEW");
+        g_mesh_preview_mode = initial && !strcmp(initial, "1")
+            ? SCENE_EDITOR_MESH_DISPLAY_MATERIAL : SCENE_EDITOR_MESH_DISPLAY_SOLID;
+    }
     return SceneEditorMeshDisplayModeClamp((int)g_mesh_preview_mode);
 }
 
