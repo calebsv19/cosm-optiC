@@ -257,7 +257,7 @@ Other external assets are outside the copy.
 
 #### Mapped interior and physical wear
 
-For a closed, consistently wound mesh with one surface group, use a UV composition with an inherited finish. Keep the pinned stock mesh and all derived assets with every saved copy.
+For a closed, consistently wound mesh with 1–256 named surface groups, use a UV composition with an inherited finish. Keep the pinned stock mesh and all derived assets with every saved copy.
 
 1. Set the height amplitude to zero. Under **Assignment → Replace**, choose **Height map reveals substrate**. Black keeps the outer finish. White exposes the underlying surface. Restrict the area with **Limit finish to UV region** if needed.
 2. Choose **Cut exposed stock** and edit **Exposure cut (mm)**. Version 4 inherits the incoming material response. **Assign cut interior** opts the cut into version 5. Adjust **Cut red**, **Cut green**, **Cut blue** in linear space and **Cut roughness**. The substrate still supplies the specular model and dielectric F0. The interior does not introduce a second clear film or a separate volume.
@@ -266,7 +266,11 @@ For a closed, consistently wound mesh with one surface group, use a UV compositi
 
 The opt-in declaration uses version 5 with capability `optic.stock_interior_v5`. Its `interior_v1` object requires `interior_red`, `interior_green`, `interior_blue` in [0, 1] and `interior_roughness` in [0.02, 1]. Filtered exposure blends linear color and squared roughness. The stored stock record binds the derivation to the mapping, bounds, image, depth and history. Change strokes through the editor to regenerate the derived asset from the original. Older documents do not opt in automatically.
 
-The geometry sampler uses the shallowest incident mask depth at shared vertices. The combined inward depth cannot exceed 4 mm or 18% of the measured local thickness. Version 5 also checks moved triangles against triangles with no common vertex, including coplanar contacts. The check rejects work beyond 32 million candidate pairs. It does not prove continuous collision freedom or detect every fold between incident faces. Subdivision can miss features smaller than the resolved triangles. Multiple material groups and cuts through the body are unsupported.
+To author a separate procedural interior, choose **Convert interior to graph** on a version 5 cut. In **Sources → Interior**, edit the two starting nodes or add and connect procedural nodes. **Graph** continues to edit the outer surface. The new graph starts with the previous linear color and roughness. A scalar connected to **Coating F0** changes reflectance under filtered exposure. Disconnect it to inherit the underlying response. Undo the conversion to return to the four version 5 controls.
+
+Version 6 requires `optic.stock_graph_v6` and `interior_graph`. It accepts base color, optional roughness and optional constant dielectric F0. The graph uses the hit coordinates and supports the typed procedural graph, mask and opaque mix capabilities. Separate image bindings, layer stacks and refractive interiors are outside this format. Save a separate copy for readers limited to earlier versions.
+
+The geometry sampler uses the shallowest incident mask depth at shared vertices. The combined inward depth cannot exceed 4 mm or 18% of the measured local thickness. Interior cuts also check moved triangles for intersections, including coplanar overlap beyond a shared edge or vertex. Triangle groups retain their IDs and matching corner attributes when faces are regrouped after subdivision. The check rejects work beyond 32 million candidate pairs. It does not prove continuous collision freedom or detect every fold between incident faces. Subdivision can miss features smaller than the resolved triangles. These edits retain the original topology apart from subdivision. They cannot cut through the body.
 
 #### Rest positions and adaptive weather meshes
 
