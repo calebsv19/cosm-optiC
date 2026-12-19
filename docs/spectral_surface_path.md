@@ -255,6 +255,19 @@ bounds and regenerates smooth normals. With no adaptive settings the bake keeps 
 triangulation. Always rebake from the original after changing fields.
 Other external assets are outside the copy.
 
+#### Mapped interior and physical wear
+
+For a closed, consistently wound mesh with one surface group, use a UV composition with an inherited finish. Keep the pinned stock mesh and all derived assets with every saved copy.
+
+1. Set the height amplitude to zero. Under **Assignment → Replace**, choose **Height map reveals substrate**. Black keeps the outer finish. White exposes the underlying surface. Restrict the area with **Limit finish to UV region** if needed.
+2. Choose **Cut exposed stock** and edit **Exposure cut (mm)**. Version 4 inherits the incoming material response. **Assign cut interior** opts the cut into version 5. Adjust **Cut red**, **Cut green**, **Cut blue** in linear space and **Cut roughness**. The substrate still supplies the specular model and dielectric F0. The interior does not introduce a second clear film or a separate volume.
+3. Use **Enable use stroke**. Set the endpoints in local metres and the radius, load and incision depth. Start with zero incision while positioning. Use **Store stroke and start next** for additional passes. Up to eight strokes share the same exposure mask. Each incision contributes its load times depth times radial falloff times mask coverage. The sum is added to the mapped base cut. An active cut that misses the sampled mask or exceeds the thickness guard rejects the edit.
+4. To return to an inherited interior, zero the incision depths first. Recall saved strokes from an empty active stroke or use Undo. Choose **Inherit cut interior** to keep the mapped geometry. **Restore uncut stock** reconnects the original asset. Disable exposure separately to restore the outer finish.
+
+The opt-in declaration uses version 5 with capability `optic.stock_interior_v5`. Its `interior_v1` object requires `interior_red`, `interior_green`, `interior_blue` in [0, 1] and `interior_roughness` in [0.02, 1]. Filtered exposure blends linear color and squared roughness. The stored stock record binds the derivation to the mapping, bounds, image, depth and history. Change strokes through the editor to regenerate the derived asset from the original. Older documents do not opt in automatically.
+
+The geometry sampler uses the shallowest incident mask depth at shared vertices. The combined inward depth cannot exceed 4 mm or 18% of the measured local thickness. Version 5 also checks moved triangles against triangles with no common vertex, including coplanar contacts. The check rejects work beyond 32 million candidate pairs. It does not prove continuous collision freedom or detect every fold between incident faces. Subdivision can miss features smaller than the resolved triangles. Multiple material groups and cuts through the body are unsupported.
+
 #### Rest positions and adaptive weather meshes
 
 New weather bakes store the original local vertex positions, creation
