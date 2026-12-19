@@ -72,6 +72,22 @@ static bool family_stock(json_object *object,json_object *history){
     return true;
 }
 #include "scene_editor_trace_history.inc"
+static json_object *finish_record(json_object *sampling) {
+    json_object *detail=document_member(sampling,"finish_fibres_v2");
+    return detail ? detail : document_member(sampling,"finish_fibres_v1");
+}
+
+/* Edit only a private copy. The document transaction owns validation, undo and rebuild. */
+static void finish_inherit(json_object *sampling,json_object *grain) {
+    json_object_object_del(grain,"f0");
+    json_object_object_add(grain,"optics",json_object_new_string("inherit"));
+    json_object_object_add(grain,"detail_strength",json_object_new_double(1));
+    json_object_object_add(sampling,"finish_fibres_v2",json_object_get(grain));
+    json_object_object_del(sampling,"finish_fibres_v1");
+    json_object_object_add(sampling,"version",json_object_new_int(2));
+    json_object_object_add(sampling,"required_capability",json_object_new_string("optic.surface_sampling_v2"));
+}
+
 static bool family_apply_finish(int index,json_object *object,const char *name,
     unsigned long long revision,char *diag,size_t size) {
     json_object *ray=material_ray(object,false);
@@ -83,6 +99,83 @@ static bool family_apply_finish(int index,json_object *object,const char *name,
     }
     json_object *copy=material_clone(src);
     if(!copy)return false;
+    json_object *existing=finish_record(copy);
+    bool cut=!strcmp(name,"finish_cut"),restore=!strcmp(name,"finish_restore");
+    if (cut || restore) {
+        json_object *stock=document_member(copy,"exposure_stock_v1");
+        if (!document_member(copy,"exposure_mask") || cut==!!stock ||
+            document_member(document_member(copy,"history_v1"),"loss_mm")) {
+            document_diag(diag,size,"Select a zero-height exposure mask on closed, uncut stock first.");
+            json_object_put(copy);
+            return false;
+        }
+        if (cut) {
+            stock=json_object_new_object();
+            if(!stock)goto fail;
+            json_object_object_add(copy,"exposure_stock_v1",stock);
+            if(!family_stock(object,stock))goto fail;
+            json_object_object_add(stock,"exposure_depth_mm",json_object_new_double(.25));
+            json_object_object_add(stock,"abrade",json_object_new_double(0));
+            json_object_object_add(stock,"loss_mm",json_object_new_double(0));
+        } else json_object_object_del(copy,"exposure_stock_v1");
+        json_object_object_add(copy,"version",json_object_new_int(cut?4:3));
+        json_object_object_add(copy,"required_capability",json_object_new_string(
+            cut?"optic.stock_exposure_v4":"optic.surface_exposure_v3"));
+        bool ok=SceneEditorDocumentSetSurfaceSampling(index,json_object_to_json_string(copy),revision,diag,size);
+        json_object_put(copy);
+        return ok;
+    }
+    bool inherit=!strcmp(name,"finish_inherit"),film=!strcmp(name,"finish_film");
+    bool uncoat=!strcmp(name,"finish_uncoat"),expose=!strcmp(name,"finish_expose");
+    bool cover=!strcmp(name,"finish_cover");
+    bool bound=!strcmp(name,"finish_bound"),unbound=!strcmp(name,"finish_unbound");
+    if(inherit || film || uncoat || expose || cover || bound || unbound) {
+        if(!existing)goto fail;
+        if(inherit) {
+            if(!document_member(copy,"finish_fibres_v1"))goto fail;
+            finish_inherit(copy,existing);
+        } else if(bound || unbound) {
+            if(!document_member(copy,"finish_fibres_v2") ||
+               bound==!!document_member(existing,"uv_rect") ||
+               document_member(document_member(copy,"history_v1"),"loss_mm")) {
+                document_diag(diag,size,"Use inherited optics without stock loss and check the existing UV region.");
+                json_object_put(copy);
+                return false;
+            }
+            if(bound) {
+                json_object *bounds=json_tokener_parse("[0.25,0.25,0.75,0.75]");
+                if(!bounds)goto fail;
+                json_object_object_add(existing,"uv_rect",bounds);
+            } else json_object_object_del(existing,"uv_rect");
+        } else if(film) {
+            if(document_member(existing,"coat_v1"))goto fail;
+            json_object *coat=json_tokener_parse("{\"coverage\":1,\"level\":0.6,\"roughness\":0.24,\"f0\":0.04,\"depth\":0.01}");
+            if(!coat)goto fail;
+            json_object_object_add(existing,"coat_v1",coat);
+        } else if(uncoat) {
+            if(!document_member(existing,"coat_v1"))goto fail;
+            json_object_object_del(existing,"coat_v1");
+        } else {
+            if(document_member(copy,"exposure_stock_v1") || !document_member(copy,"finish_fibres_v2") ||
+               (expose && (!document_member(document_member(copy,"channels"),"height") ||
+                           json_object_get_double(document_member(copy,"height_m"))!=0 ||
+                           document_member(copy,"score_v1") || document_member(document_member(copy,"history_v1"),"loss_mm"))) ||
+               (cover && !document_member(copy,"exposure_mask"))) {
+                document_diag(diag,size,"Use inherited optics and a height map with zero displacement, without stock loss or scoring.");
+                json_object_put(copy);
+                return false;
+            }
+            json_object_object_add(copy,"version",json_object_new_int(expose?3:2));
+            json_object_object_add(copy,"required_capability",json_object_new_string(
+                expose?"optic.surface_exposure_v3":"optic.surface_sampling_v2"));
+            if(expose)json_object_object_add(copy,"exposure_mask",json_object_new_string("height"));
+            else json_object_object_del(copy,"exposure_mask");
+        }
+        bool changed=SceneEditorDocumentSetSurfaceSampling(index,
+            json_object_to_json_string_ext(copy,JSON_C_TO_STRING_PLAIN),revision,diag,size);
+        json_object_put(copy);
+        return changed;
+    }
     bool trace=!strcmp(name,"finish_trace") || !strcmp(name,"finish_stamp") || !strcmp(name,"finish_recall");
     const char *profile=NULL;
     if(!strcmp(name,"finish_wood"))profile="{\"structure\":\"wood\",\"pitch_m\":0.0028,\"stretch\":16,\"slope\":0.085,\"contrast\":0.17,\"gloss\":0.6,\"f0\":0.025,\"seal\":0.08,\"axis\":0,\"seed\":104729,\"density\":0.83,\"checks\":0.6,\"structure_strength\":1.1,\"coat_v1\":{\"coverage\":0.67,\"level\":0.63,\"roughness\":0.24,\"f0\":0.04,\"depth\":0.012}}";
@@ -97,16 +190,41 @@ static bool family_apply_finish(int index,json_object *object,const char *name,
         const char *id=json_object_get_string(document_member(object,"object_id"));
         for(;id && *id;id++)seed=(seed^(unsigned char)*id)*16777619u;
         json_object_object_add(grain,"seed",json_object_new_int(seed&0x7fffffff));
-        json_object_object_add(copy,"finish_fibres_v1",grain);
-    } else if(!document_member(copy,"finish_fibres_v1") || (!strncmp(name,"finish_",7) && strcmp(name,"finish_stock") && !trace))goto fail;
+        if (document_member(copy,"finish_fibres_v2") || !existing) {
+            /* New detail inherits optics. Preserve explicitly authored film and masks. */
+            json_object_object_del(grain,"coat_v1");
+            json_object *coat=document_member(existing,"coat_v1");
+            json_object *bounds=document_member(existing,"uv_rect");
+            json_object *gain=document_member(existing,"detail_strength");
+            if(coat)json_object_object_add(grain,"coat_v1",json_object_get(coat));
+            if(bounds)json_object_object_add(grain,"uv_rect",json_object_get(bounds));
+            if(existing) {
+                json_object_object_del(grain,"f0");
+                json_object_object_add(grain,"optics",json_object_new_string("inherit"));
+                json_object_object_add(grain,"detail_strength",json_object_get(gain));
+                json_object_object_add(copy,"finish_fibres_v2",grain);
+            } else {
+                finish_inherit(copy,grain);
+                json_object_put(grain);
+            }
+        } else json_object_object_add(copy,"finish_fibres_v1",grain);
+    } else if(!finish_record(copy) || (!strncmp(name,"finish_",7) && strcmp(name,"finish_stock") && !trace))goto fail;
     json_object *history=document_member(copy,"history_v1");
+    /* Choosing inherited texture must never create a wear history. */
+    if(profile && document_member(copy,"finish_fibres_v2")) {
+        bool changed=SceneEditorDocumentSetSurfaceSampling(index,
+            json_object_to_json_string_ext(copy,JSON_C_TO_STRING_PLAIN),revision,diag,size);
+        json_object_put(copy);
+        return changed;
+    }
     if(!history) {
         history=json_tokener_parse("{\"scale_m\":0.06,\"abrade\":0.32,\"stain\":0.23,\"deposit\":0.12,\"wipe\":0.32,\"reseal\":0.1,\"scuff\":0.14}");
         if(!history)goto fail;
         json_object_object_add(copy,"history_v1",history);
     }
     if(!strcmp(name,"finish_stock") && !family_stock(object,history))goto fail;
-    if(trace && !trace_preset(object,history,name)){
+    if(trace && !trace_preset(object,history,name,
+        document_member(copy,"exposure_mask") || document_member(finish_record(copy),"uv_rect"))){
         document_diag(diag,size,"Enable a trace once. Store a nonempty stroke or recall into an empty stroke (8 max).");
         json_object_put(copy);return false;
     }

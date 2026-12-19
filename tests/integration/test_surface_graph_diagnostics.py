@@ -169,7 +169,7 @@ def main():
                ('missing_reference', '-', 'outputs.base_color'))
     graph_case('output_unknown', lambda g: g['outputs'].update(displacement='rough'),
                ('unsupported_output', '-', 'outputs.displacement'))
-    graph_case('too_many', lambda g: g['nodes'].extend(copy.deepcopy(g['nodes']) * 6),
+    graph_case('too_many', lambda g: g['nodes'].extend(copy.deepcopy(g['nodes']) * 64),
                ('node_limit', '-', 'nodes'))
 
     scene = json.loads((ROOT / 'tests/fixtures/disney_v2_visual_matrix/mirror_surface_unification/scene_prism_runtime.json').read_text())

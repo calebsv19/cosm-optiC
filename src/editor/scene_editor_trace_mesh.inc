@@ -43,7 +43,8 @@ static bool trace_indices(json_object *face,TraceFace *f,int n){
     }
     return true;
 }
-static bool trace_refine(json_object *mesh,const TraceLog *log,int levels,int (*parents)[2]){
+#include "scene_editor_exposure_chart.inc"
+static bool trace_refine(json_object *mesh,const ExposureChart *chart,const TraceLog *log,int levels,int (*parents)[2]){
     json_object *faces=document_member(mesh,"triangles"),*vertices=document_member(mesh,"vertices");
     json_object *corners=document_member(document_member(mesh,"surface_attributes"),"corners");
     if(!json_object_is_type(faces,json_type_array)||!json_object_is_type(corners,json_type_array) ||
@@ -54,15 +55,18 @@ static bool trace_refine(json_object *mesh,const TraceLog *log,int levels,int (*
     bool ok=false;
     for(int level=0;level<levels;level++){
         memset(edges,0,131072*sizeof *edges);
+        if(chart && m>=3072)break;
         int old=m,added=0;
         for(int i=0;i<old;i++){
             TraceFace f;
             if(!trace_indices(json_object_array_get_idx(faces,i),&f,n))goto done;
+            if(chart && !exposure_overlap(chart,corners,i))continue;
             double best=0;int split=-1;
             for(int j=0;j<3;j++){
                 Vec3 a=trace_vec(json_object_array_get_idx(vertices,f.v[j]));
                 Vec3 b=trace_vec(json_object_array_get_idx(vertices,f.v[(j+1)%3]));
                 double len=vec3_length(vec3_sub(a,b));if(len<=best)continue;
+                if(chart){best=len;split=j;continue;}
                 Vec3 center=vec3_scale(vec3_add(a,b),.5);
                 double p[]={center.x,center.y,center.z};
                 for(unsigned k=0;k<log->count;k++){
@@ -138,7 +142,7 @@ static double trace_thickness(Vec3 *p,TraceFace *faces,int m,int id,Vec3 dir){
     }
     return nearest;
 }
-static bool trace_cut(json_object *mesh,const TraceLog *log,Vec3 *p,Vec3 *q,int n){
+static bool trace_cut(json_object *mesh,const TraceLog *log,Vec3 *p,Vec3 *q,int n,const double *mask_depth){
     json_object *tri=document_member(mesh,"triangles"),*verts=document_member(mesh,"vertices");
     int m=(int)json_object_array_length(tri);
     TraceFace *faces=calloc(m,sizeof *faces);
@@ -159,7 +163,7 @@ static bool trace_cut(json_object *mesh,const TraceLog *log,Vec3 *p,Vec3 *q,int 
     size_t tests=0;
     int hits[TRACE_COUNT]={0};
     for(int i=0;i<n;i++){
-        double x[]={p[i].x,p[i].y,p[i].z},d=0;
+        double x[]={p[i].x,p[i].y,p[i].z},d=mask_depth?mask_depth[i]:0;
         for(unsigned j=0;j<log->count;j++){
             const UseTrace *t=log->items+j;
             double amount=t->cut*t->load*trace_mask(trace_distance2(t,x));
@@ -172,7 +176,7 @@ static bool trace_cut(json_object *mesh,const TraceLog *log,Vec3 *p,Vec3 *q,int 
         double thickness=trace_thickness(p,faces,m,i,dir);
         if(!isfinite(thickness))goto done;
         double limit=fmin(.004,.18*thickness)-vec3_length(vec3_sub(q[i],p[i]));
-        if(!(limit>0))goto done;
+        if(!(limit>0) || (mask_depth && d>limit))goto done;
         q[i]=vec3_add(q[i],vec3_scale(dir,fmin(limit,d)));
         json_object_array_put_idx(verts,i,trace_point(q[i]));
     }

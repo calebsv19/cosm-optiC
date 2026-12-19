@@ -6,6 +6,8 @@ typedef struct FibreFinish {
     double density,checks,strength;
     RuntimeFinishCoat coat;
     unsigned seed;
+    bool inherit, bounded;
+    double bounds[4], gain;
 } FibreFinish;
 
 static bool fibre_read(json_object *v,FibreFinish *f) {
@@ -29,6 +31,19 @@ static bool fibre_read(json_object *v,FibreFinish *f) {
         !number(field(coat,"f0"),&f->coat.f0) || f->coat.f0<.01 || f->coat.f0>.12 ||
         !number(field(coat,"depth"),&f->coat.depth) || f->coat.depth<0 || f->coat.depth>4 ||
         !number(field(coat,"level"),&f->coat.level) || f->coat.level<0 || f->coat.level>1))return false;
+    if (f->inherit) {
+        json_object *unused;
+        if (json_object_object_get_ex(v,"f0",&unused) || !token(v,"optics","inherit") ||
+            !number(field(v,"detail_strength"),&f->gain) || f->gain<0 || f->gain>1)
+            return false;
+        if (json_object_object_get_ex(v,"uv_rect",&unused)) {
+            if (!vector(v,"uv_rect",f->bounds,4)) return false;
+            for (int i=0;i<2;i++)
+                if (f->bounds[i]<0 || f->bounds[i+2]>1 || f->bounds[i]>=f->bounds[i+2])
+                    return false;
+            f->bounded=true;
+        }
+    }
     f->axis=json_object_get_int(axis);
     f->seed=(unsigned)json_object_get_int(seed);
     return number(field(v,"pitch_m"),&f->pitch) && f->pitch>=.00005 && f->pitch<=.05 &&
@@ -36,7 +51,7 @@ static bool fibre_read(json_object *v,FibreFinish *f) {
            number(field(v,"slope"),&f->slope) && f->slope>=0 && f->slope<=.5 &&
            number(field(v,"contrast"),&f->contrast) && f->contrast>=0 && f->contrast<=.6 &&
            number(field(v,"gloss"),&f->gloss) && f->gloss>=0 && f->gloss<=1 &&
-           number(field(v,"f0"),&f->f0) && f->f0>=.01 && f->f0<=.12 &&
+           (f->inherit || (number(field(v,"f0"),&f->f0) && f->f0>=.01 && f->f0<=.12)) &&
            number(field(v,"seal"),&f->seal) && f->seal>=0 && f->seal<=1;
 }
 static double fibre_value(unsigned h) {
@@ -51,8 +66,10 @@ static void fibre_apply(const FibreFinish *f,const CoreSurfaceGraphQuery *q,
     double coverage=f->seal*fmax(0.,fmin(1.,1.25-1.38*out->bsdf.roughness));
     double amount=f->slope*(1-.6*coverage);
     double rough=out->bsdf.roughness*(1-coverage)+coverage*(.55-.43*f->gloss);
-    out->hasAuthoredDielectricF0=true;
-    out->authoredDielectricF0=f->f0*(.78+.22*coverage);
+    if (!f->inherit) {
+        out->hasAuthoredDielectricF0=true;
+        out->authoredDielectricF0=f->f0*(.78+.22*coverage);
+    }
     double power=0.,tone=0.;
     Vec3 slope=vec3(0,0,0);
     for(int layer=0;layer<2;layer++) {
@@ -108,10 +125,13 @@ static void fibre_apply(const FibreFinish *f,const CoreSurfaceGraphQuery *q,
     if(f->family<=3)structure_apply(hit->hasPixelFootprint,f,q,gradients,&slope,&tone,&power);
     if(hit->hasPixelFootprint)material_relief(f,q,gradients,&slope,&tone,&power);
     if(hit->hasPixelFootprint)timber_checks(f,q,gradients,&slope,&tone);
+    if (!f->inherit || f->contrast>0) {
     double tint=fmax(0.,1.+f->contrast*tone);
     out->baseColorR=out->bsdf.baseColorR=fmin(1.,out->baseColorR*tint);
     out->baseColorG=out->bsdf.baseColorG=fmin(1.,out->baseColorG*tint);
     out->baseColorB=out->bsdf.baseColorB=fmin(1.,out->baseColorB*tint);
+    }
+    if (f->inherit && amount==0 && coverage==0) return;
     rough=fmax(.08,rough+.26*amount*tone);
     out->bsdf.roughness=fmin(1.,sqrt(rough*rough+.45*amount*amount*power));
     if(amount<=0 || vec3_length(slope)<1e-10)return;

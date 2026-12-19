@@ -184,7 +184,14 @@ static int resource_render(SDL_Renderer *r, SDL_Rect b, int index) {
         if(i>=4) {
             const SamplingControl *control=&sampling_controls[i-4];
             bool film=!strcmp(control->group,"coat_v1");
-            json_object *v=get(get(film?get(sampling,"finish_fibres_v1"):sampling,control->group),film?control->key+5:control->key);
+            const char *grain=get(sampling,"finish_fibres_v2")?"finish_fibres_v2":"finish_fibres_v1";
+            const char *section=!strcmp(control->group,"finish_fibres_v1")?grain:control->group;
+            json_object *v=get(get(film?get(sampling,grain):sampling,section),film?control->key+5:control->key);
+            int bound=sampling_bound_index(control);
+            if(bound>=0) {
+                json_object *rect=get(get(sampling,grain),"uv_rect");
+                v=rect?json_object_array_get_idx(rect,bound):NULL;
+            }
             if(!v)continue;
             resource_values[i]=json_object_get_double(v);
             label_text=control->label;

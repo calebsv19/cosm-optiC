@@ -22,7 +22,7 @@ typedef struct SurfaceSampling {
     FibreFinish grain;
     Machining machining;
     ScoreField score;
-    bool declared, valid, composition;
+    bool declared, valid, composition, expose_height;
     unsigned resident_mip;
     double period[2], normal_strength, height_m, detail_gain;
     RuntimeMaterialPayload3D base;
@@ -126,6 +126,10 @@ static bool sampling_decode(const char *path,const char *expected,int channel,bo
     else core_authored_surface_pyramid_free(&built);
     return valid;
 }
+bool RuntimeSurfaceExposureDecode(const char *path,const char *sha,CoreAuthoredSurfacePyramid *out) {
+    return path && sha && out && ray_tracing_sha256_is_valid_hex(sha) &&
+           sampling_decode(path,sha,3,false,true,0,NULL,out);
+}
 static bool sampling_image(json_object *entry, int channel, CoreAuthoredSurfacePyramid *out,
                            SamplingResource **resource, bool composition, unsigned skip) {
     if (!json_object_is_type(entry, json_type_object))
@@ -176,10 +180,31 @@ static bool sampling_read(json_object *o, json_object *row, SurfaceSampling *s) 
         return true;
     s->declared = true;
     s->composition = composition_source(row);
+    bool physical=token(decl,"required_capability","optic.stock_exposure_v4");
+    json_object *stock=NULL;
+    if (json_object_object_get_ex(decl,"exposure_stock_v1",&stock)!=physical) return false;
+    if (physical) {
+        double depth;
+        json_object *line=field(field(o,"extensions"),"line_drawing");
+        const char *pin=json_object_get_string(field(stock,"stock_sha256"));
+        const char *asset=json_object_get_string(field(stock,"derived_id"));
+        if (!stock || !pin || !asset || !ray_tracing_sha256_is_valid_hex(pin) ||
+            !token(line,"wear_source_sha256",pin) || !token(line,"mesh_asset_id",asset) ||
+            strncmp(asset,"wear_",5) || !number(field(stock,"exposure_depth_mm"),&depth) ||
+            depth<.001 || depth>4 || !json_object_equal(field(stock,"baked_depth_mm"),field(stock,"exposure_depth_mm")) ||
+            !token(o,"object_type","mesh_asset_instance") || !field(stock,"stock_path") ||
+            !token(field(o,"geometry_ref"),"id",asset) || !json_object_equal(mapping(o),field(stock,"chart")) ||
+            !json_object_equal(field(decl,"period_tiles"),field(stock,"period")) ||
+            !json_object_equal(field(field(decl,"channels"),"height"),field(stock,"image")) ||
+            !json_object_equal(field(field(decl,"finish_fibres_v2"),"uv_rect"),field(stock,"bounds")))
+            return false;
+    }
+    s->expose_height=physical || token(decl,"required_capability","optic.surface_exposure_v3");
+    bool v2=s->expose_height || token(decl,"required_capability","optic.surface_sampling_v2");
     if (!json_object_is_type(decl, json_type_object) ||
-        !token(decl, "required_capability", "optic.surface_sampling_v1") ||
+        (!v2 && !token(decl, "required_capability", "optic.surface_sampling_v1")) ||
         !json_object_is_type(field(decl, "version"), json_type_int) ||
-        json_object_get_int(field(decl, "version")) != 1 || !token(decl, "filter", "trilinear") ||
+        json_object_get_int64(field(decl, "version")) != (physical?4:s->expose_height?3:v2?2:1) || !token(decl, "filter", "trilinear") ||
         !token(decl, "address", "repeat") || !token(decl, "color_space", "linear") ||
         !vector(decl, "period_tiles", s->period, 2) || !mapping(o) ||
         field(o, "procedural_solid_material_ref") || field(row, "authored_texture") ||
@@ -230,11 +255,26 @@ static bool sampling_read(json_object *o, json_object *row, SurfaceSampling *s) 
         }
     }
     json_object *grain=NULL;
-    if(json_object_object_get_ex(decl,"finish_fibres_v1",&grain) &&
+    if (json_object_object_get_ex(decl,v2?"finish_fibres_v1":"finish_fibres_v2",&grain))
+        return false;
+    s->grain.inherit=v2;
+    if (v2 && !field(decl,"finish_fibres_v2")) return false;
+    if(json_object_object_get_ex(decl,v2?"finish_fibres_v2":"finish_fibres_v1",&grain) &&
        (!grain || !s->composition || map.version!=3 || field(decl,"machining") ||
         !fibre_read(grain,&s->grain)))return false;
+    /* A white exposure texel reveals the complete incoming graph. Reserve
+     * height for this mask to avoid displacing the exposed substrate. */
+    json_object *exposure=NULL;
+    if (json_object_object_get_ex(decl,"exposure_mask",&exposure)!=s->expose_height ||
+        (s->expose_height && (!token(decl,"exposure_mask","height") || !s->images[3].values ||
+                             s->height_m!=0 || field(decl,"score_v1")))) return false;
     if(field(decl,"history_v1")){
         if(!grain || !history_read(field(decl,"history_v1"),&s->history))return false;
+        if (s->grain.bounded || s->expose_height) {
+            if (field(field(decl,"history_v1"),"loss_mm")) return false;
+            for (unsigned i=0;i<s->history.traces.count;i++)
+                if (s->history.traces.items[i].cut>0) return false;
+        }
         s->history.stock.seed=s->history.seed=s->grain.seed;
     }
     json_object *camera=NULL;
@@ -829,10 +869,47 @@ bool RuntimeSurfaceSamplingGraphInputs(const HitInfo3D *hit,const CoreSurfaceGra
     }
     return sampling_graph_inputs_prepared(hit,program,inputs,NULL,NULL,&q);
 }
+/* Box filter over the axis-aligned pixel footprint in sampling UV. */
+static double finish_weight(const FibreFinish *f,const SamplingCoordinatesPrepared *p,
+                            const HitInfo3D *hit) {
+    if (!f->bounded) return 1;
+    double weight=1;
+    for (int i=0;i<2;i++) {
+        double lo=f->bounds[i],hi=f->bounds[i+2],u=p->uv[i];
+        double width=fabs(p->dx[i])+fabs(p->dy[i]);
+        if (hit->footprintUnbounded) weight*=hi-lo;
+        else if (width<1e-10) {
+            if (u<lo || u>=hi) return 0;
+        } else {
+            double overlap=fmin(hi,u+width*.5)-fmax(lo,u-width*.5);
+            weight*=fmin(1,fmax(0,overlap/width));
+        }
+    }
+    return weight;
+}
+static bool finish_support(const SurfaceSampling *s,const SamplingCoordinatesPrepared *p,
+                           const HitInfo3D *hit,double *support) {
+    *support=finish_weight(&s->grain,p,hit);
+    if (s->expose_height && *support>0) {
+        double mask[8];
+        if (!sampling_pyramid_sample(hit,&s->images[3],p->uv,p->dx,p->dy,mask,NULL)) return false;
+        /* Preserve exact white through floating-point footprint filtering. */
+        if (mask[0] >= 1.-1e-12) *support=0;
+        else *support*=1.-fmax(0.,mask[0]);
+    }
+    return true;
+}
 bool RuntimeSurfaceFinishCoat(const HitInfo3D *hit,RuntimeFinishCoat *out) {
     int index=hit?hit->sceneObjectIndex:-1;
     if(!out || !RuntimeSurfaceSamplingActive(index) || !(sampling[index].grain.coat.coverage>0))return false;
     *out=sampling[index].grain.coat;
-    out->coverage=history_apply(&sampling[index].history,&bindings[index],hit,out->coverage,NULL);
-    return true;
+    double support=1;
+    if (sampling[index].grain.bounded || sampling[index].expose_height) {
+        SamplingCoordinatesPrepared p;
+        if (!sampling_prepare_coordinates(hit,&p) ||
+            !finish_support(&sampling[index],&p,hit,&support) || !(support>0)) return false;
+    }
+    /* Resealing runs inside the covered region. Apply area exactly once. */
+    out->coverage=support*history_apply(&sampling[index].history,&bindings[index],hit,out->coverage,NULL);
+    return !sampling[index].grain.inherit || out->coverage>0;
 }

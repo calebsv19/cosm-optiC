@@ -1,4 +1,7 @@
 #pragma once
+#include "core_authored_surface_sampling.h"
+/* Private, full-resolution mask for offline stock derivation. Caller frees the pyramid. */
+bool RuntimeSurfaceExposureDecode(const char *path,const char *sha,CoreAuthoredSurfacePyramid *out);
 #include "render/runtime_material_payload_3d.h"
 #include "core_authored_surface_graph.h"
 /* Immutable resources prepared with the retained scene. No shading-time IO. */

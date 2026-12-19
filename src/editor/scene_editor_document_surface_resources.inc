@@ -65,7 +65,7 @@ bool SceneEditorDocumentSetSurfaceSampling(int index,const char* text,unsigned l
     json_object* ray=material_ray(document_object_for_scene_index(index,diagnostic,size),true);
     if(!ray){if(value)json_object_put(value);return material_abort(diagnostic,size,"Cannot retain resource declaration");}
     char created[PATH_MAX]={0};
-    if(value && !stock_modify(document_object_for_scene_index(index,diagnostic,size),value,created)){
+    if(value && !stock_modify(index,document_object_for_scene_index(index,diagnostic,size),value,created)){
         json_object_put(value);
         return material_abort(diagnostic,size,"Stock source, thickness or face validation failed");
     }
@@ -214,15 +214,43 @@ bool SceneEditorDocumentSurfaceSamplingSetValue(int index,const char* property,d
         const SamplingControl *c=&sampling_controls[i];
         if(strcmp(property,c->key))continue;
         json_object *source=resource_sampling(index);
+        int bound=sampling_bound_index(c);
+        if(bound>=0) {
+            json_object *copy=material_clone(source);
+            json_object *rect=document_member(finish_record(copy),"uv_rect");
+            bool valid=rect && isfinite(value) && value>=0 && value<=1;
+            if(valid) {
+                double opposite=json_object_get_double(json_object_array_get_idx(rect,bound^2));
+                valid=bound<2 ? value<opposite : value>opposite;
+            }
+            if(!valid) {
+                document_diag(diagnostic,size,"Keep UV min below max within [0,1]");
+                if(copy)json_object_put(copy);
+                return false;
+            }
+            json_object *number=json_object_new_double(value);
+            if(!number || json_object_array_put_idx(rect,bound,number)) {
+                if(number)json_object_put(number);
+                json_object_put(copy);
+                return false;
+            }
+            bool ok=SceneEditorDocumentSetSurfaceSampling(index,
+                json_object_to_json_string_ext(copy,JSON_C_TO_STRING_PLAIN),revision,diagnostic,size);
+            json_object_put(copy);
+            return ok;
+        }
         bool film=!strcmp(c->group,"coat_v1");
         const char *key=film?c->key+5:c->key;
-        if(film)source=document_member(source,"finish_fibres_v1");
+        const char *section=c->group;
+        if(!strcmp(section,"finish_fibres_v1") && document_member(source,"finish_fibres_v2"))
+            section="finish_fibres_v2";
+        if(film)source=finish_record(source);
         if(!isfinite(value) || value<c->min || value>c->max ||
-           !document_member(document_member(source,c->group),key)) {
+           !document_member(document_member(source,section),key)) {
             document_diag(diagnostic,size,"Missing control or value outside range");return false;
         }
         json_object *copy=material_clone(resource_sampling(index));
-        json_object *group=document_member(film?document_member(copy,"finish_fibres_v1"):copy,c->group),*number=json_object_new_double(value);
+        json_object *group=document_member(film?finish_record(copy):copy,section),*number=json_object_new_double(value);
         if(!group || !number || json_object_object_add(group,key,number)) {
             if(number)json_object_put(number);
             if(copy)json_object_put(copy);

@@ -5,7 +5,7 @@ static double stock_number(json_object *v){
     return json_object_is_type(v,json_type_double)||json_object_is_type(v,json_type_int)?json_object_get_double(v):NAN;
 }
 #include "scene_editor_trace_mesh.inc"
-static bool stock_faces(json_object *mesh,Vec3 *p,Vec3 *q,size_t n){
+static bool stock_faces(json_object *mesh,Vec3 *p,Vec3 *q,size_t n,bool detach_corners){
     json_object *faces=document_member(mesh,"triangles");
     json_object *corners=document_member(document_member(mesh,"surface_attributes"),"corners");
     if(!json_object_is_type(faces,json_type_array)||!json_object_is_type(corners,json_type_array))return false;
@@ -25,6 +25,17 @@ static bool stock_faces(json_object *mesh,Vec3 *p,Vec3 *q,size_t n){
         Vec3 b=vec3_cross(vec3_sub(q[v[1]],q[v[0]]),vec3_sub(q[v[2]],q[v[0]]));
         if(!(vec3_dot(a,b)>.4*vec3_dot(a,a)))return false;
         if(vec3_length(vec3_sub(a,b))<1e-16)continue;
+        /* Subdivision shares corner objects between children. Rotate only
+         * this face's frame, preserving all untouched incident faces. */
+        if(detach_corners)for(int j=0;j<3;j++){
+            size_t slot=3*i+j;
+            json_object *copy=material_clone(json_object_array_get_idx(corners,slot));
+            if(!copy)return false;
+            if(json_object_array_put_idx(corners,slot,copy)){
+                json_object_put(copy);
+                return false;
+            }
+        }
         a=vec3_normalize(a);b=vec3_normalize(b);
         Vec3 w=vec3_cross(a,b);
         for(int j=0;j<3;j++)for(int k=0;k<2;k++){
@@ -41,12 +52,27 @@ static bool stock_faces(json_object *mesh,Vec3 *p,Vec3 *q,size_t n){
     return true;
 }
 /* Derive only from the pinned original, including after undo or reopening. */
-static bool stock_modify(json_object *object,json_object *sampling,char created[PATH_MAX]){
+#include "scene_editor_exposure_mesh.inc"
+static bool stock_modify(int index,json_object *object,json_object *sampling,char created[PATH_MAX]){
     json_object *h=document_member(sampling,"history_v1");
     json_object *old=document_member(material_ray(object,false),"surface_sampling");
     json_object *prior=document_member(old,"history_v1");
     TraceLog log={0};
     if(h && !trace_read(h,&log))return false;
+    if ((document_member(sampling,"exposure_mask") || document_member(finish_record(sampling),"uv_rect")) &&
+        document_member(h,"loss_mm"))return false;
+    json_object *stock=document_member(sampling,"exposure_stock_v1");
+    json_object *previous=document_member(old,"exposure_stock_v1");
+    bool restore=previous && !stock;
+    if(stock || restore) {
+        if(document_member(h,"loss_mm") || document_member(prior,"loss_mm"))return false;
+        h=stock?stock:previous;
+        prior=NULL;
+        for(unsigned i=0;i<log.count;i++)if(log.items[i].cut>0)return false;
+        if(!document_member(h,"loss_mm") || (stock && !document_member(sampling,"exposure_mask")))return false;
+        if(previous && stock && (!json_object_equal(document_member(previous,"stock_path"),document_member(stock,"stock_path")) ||
+           !json_object_equal(document_member(previous,"stock_sha256"),document_member(stock,"stock_sha256"))))return false;
+    }
     bool cut=false;
     for(unsigned i=0;i<log.count;i++)cut|=log.items[i].cut*log.items[i].load>0;
     if(!document_member(h,"loss_mm"))return !cut && !document_member(prior,"loss_mm");
@@ -63,11 +89,34 @@ static bool stock_modify(json_object *object,json_object *sampling,char created[
     const char *pinned=json_object_get_string(document_member(line,"wear_source_sha256"));
     if(!current || (pinned ? strcmp(pinned,sha) : strcmp(current,source)))return false;
     /* Color, coat and texture priority edits do not require re-tessellation. */
-    if(pinned && !log.count && !document_member(prior,"trace_radius")){
+    if(stock && previous && pinned && json_object_equal(previous,stock) &&
+       json_object_equal(document_member(stock,"chart"),document_member(material_ray(object,false),"surface_mapping")) &&
+       json_object_equal(document_member(stock,"period"),document_member(sampling,"period_tiles")) &&
+       json_object_equal(document_member(stock,"image"),document_member(document_member(sampling,"channels"),"height")) &&
+       json_object_equal(document_member(stock,"bounds"),document_member(finish_record(sampling),"uv_rect")))return true;
+    if(restore) {
+        json_object *source_asset=json_object_from_file(path);
+        json_object *mesh=document_member(source_asset,"mesh");
+        json_object *id=document_member(source_asset,"asset_id");
+        json_object *vertices=document_member(mesh,"vertices"),*faces=document_member(mesh,"triangles");
+        if(!id || !json_object_is_type(vertices,json_type_array) || !json_object_is_type(faces,json_type_array)){
+            if(source_asset)json_object_put(source_asset);
+            return false;
+        }
+        json_object_object_add(line,"runtime_mesh_path",json_object_new_string(source));
+        json_object_object_add(line,"mesh_asset_id",json_object_get(id));
+        json_object_object_add(ref,"id",json_object_get(id));
+        json_object_object_add(line,"runtime_vertex_count",json_object_new_int((int)json_object_array_length(vertices)));
+        json_object_object_add(line,"runtime_triangle_count",json_object_new_int((int)json_object_array_length(faces)));
+        json_object_object_del(line,"wear_source_sha256");
+        json_object_put(source_asset);
+        return true;
+    }
+    if(!stock && pinned && !log.count && !document_member(prior,"trace_radius")){
         const char *keys[]={"stock_min","stock_max","stock_sha256","stock_path","loss_mm",
                             "edge_radius_m","abrade","pressure","contact_center","contact_width"};
-        bool same=json_object_equal(document_member(document_member(old,"finish_fibres_v1"),"seed"),
-                                    document_member(document_member(sampling,"finish_fibres_v1"),"seed"));
+        bool same=json_object_equal(document_member(finish_record(old),"seed"),
+                                    document_member(finish_record(sampling),"seed"));
         for(size_t i=0;same && i<sizeof keys/sizeof keys[0];i++)
             same=json_object_equal(document_member(prior,keys[i]),document_member(h,keys[i]));
         if(same)return true;
@@ -76,20 +125,23 @@ static bool stock_modify(json_object *object,json_object *sampling,char created[
     StockContact b={.radius=stock_number(document_member(h,"edge_radius_m")),
         .center=stock_number(document_member(h,"contact_center")),.width=stock_number(document_member(h,"contact_width")),
         .pressure=stock_number(document_member(h,"pressure")),
-        .seed=(unsigned)json_object_get_int(document_member(document_member(sampling,"finish_fibres_v1"),"seed"))};
+        .seed=(unsigned)json_object_get_int(document_member(finish_record(sampling),"seed"))};
     double loss=stock_number(document_member(h,"loss_mm"))*.001;
     double use=stock_number(document_member(h,"abrade"));
+    if(stock && (loss!=0 || use!=0))return false;
     if(!(loss>=0 && loss<=.004 && use>=0 && use<=1 && b.width>=.01 && b.width<=1 && b.center>=0 && b.center<=1 && b.pressure>=0 && b.pressure<=1 && b.radius>0 && b.radius<=.1))return false;
     json_object *asset=json_object_from_file(path);
     json_object *mesh=document_member(asset,"mesh"),*vertices=document_member(mesh,"vertices");
-    bool ok=false;Vec3 *p=NULL,*q=NULL;int (*parents)[2]=NULL;
+    bool ok=false;double *depth=NULL;Vec3 *p=NULL,*q=NULL;int (*parents)[2]=NULL;
     if(!json_object_is_type(vertices,json_type_array))goto done;
     size_t n=json_object_array_length(vertices);
     if(!n || n>32000 || (!pinned && n!=(size_t)json_object_get_int(document_member(line,"runtime_vertex_count"))))goto done;
     size_t original=n;
-    if(cut){
+    ExposureChart chart;
+    if(stock && !exposure_chart(&chart,index,mesh,sampling))goto done;
+    if(cut || stock){
         parents=calloc(32000,sizeof *parents);
-        if(!parents || !trace_refine(mesh,&log,4,parents))goto done;
+        if(!parents || !trace_refine(mesh,stock?&chart:NULL,&log,stock?14:4,parents))goto done;
     }
     n=json_object_array_length(vertices);
     const char *keys[]={"x","y","z"};
@@ -127,8 +179,17 @@ static bool stock_modify(json_object *object,json_object *sampling,char created[
         }
         q[i]=vec3(x[0],x[1],x[2]);
     }
-    if(cut && !trace_cut(mesh,&log,p,q,(int)n))goto done;
-    if(!stock_faces(mesh,p,q,n))goto done;
+    if(stock) {
+        depth=calloc(n,sizeof *depth);
+        if(!depth || !exposure_mesh(&chart,mesh,sampling,stock,(int)n,depth))goto done;
+        json_object *groups=document_member(asset,"surface_groups");
+        if(!json_object_is_type(groups,json_type_array) || json_object_array_length(groups)!=1)goto done;
+        json_object *span=document_member(json_object_array_get_idx(groups,0),"triangle_span");
+        if(!json_object_is_type(span,json_type_object))goto done;
+        json_object_object_add(span,"count",json_object_new_int((int)json_object_array_length(document_member(mesh,"triangles"))));
+    }
+    if((cut || stock) && !trace_cut(mesh,&log,p,q,(int)n,depth))goto done;
+    if(!stock_faces(mesh,p,q,n,stock!=NULL))goto done;
     json_object_object_add(line,"runtime_vertex_count",json_object_new_int((int)n));
     json_object_object_add(line,"runtime_triangle_count",json_object_new_int((int)json_object_array_length(document_member(mesh,"triangles"))));
     const char *body=json_object_to_json_string_ext(asset,JSON_C_TO_STRING_PLAIN);
@@ -153,11 +214,21 @@ static bool stock_modify(json_object *object,json_object *sampling,char created[
            !ray_tracing_sha256_file(dst,digest) || strcmp(check,digest)){unlink(tmp);goto done;}
     }
     unlink(tmp);
+    if(stock) {
+        json_object_object_add(stock,"baked_depth_mm",json_object_get(document_member(stock,"exposure_depth_mm")));
+        json_object_object_add(stock,"derived_id",json_object_new_string(id));
+        json_object_object_add(stock,"chart",material_clone(document_member(material_ray(object,false),"surface_mapping")));
+        json_object_object_add(stock,"period",material_clone(document_member(sampling,"period_tiles")));
+        json_object_object_add(stock,"image",material_clone(document_member(document_member(sampling,"channels"),"height")));
+        json_object *bounds=document_member(finish_record(sampling),"uv_rect");
+        if(bounds)json_object_object_add(stock,"bounds",material_clone(bounds));
+        else json_object_object_del(stock,"bounds");
+    }
     json_object_object_add(line,"runtime_mesh_path",json_object_new_string(relative));
     json_object_object_add(line,"mesh_asset_id",json_object_new_string(id));
     json_object_object_add(ref,"id",json_object_new_string(id));
     ok=true;
 done:
-    free(parents);free(p);free(q);if(asset)json_object_put(asset);
+    free(depth);free(parents);free(p);free(q);if(asset)json_object_put(asset);
     return ok;
 }

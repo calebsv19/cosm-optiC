@@ -1,5 +1,5 @@
 #include "render/runtime_use_trace.h"
-static bool trace_preset(json_object *object,json_object *h,const char *name){
+static bool trace_preset(json_object *object,json_object *h,const char *name,bool optical_only){
     const char *keys[]={"from_x","from_y","from_z","to_x","to_y","to_z","trace_radius","trace_load","moisture","cut_mm"};
     if(!strcmp(name,"finish_trace")){
         if(document_member(h,"trace_radius"))return false;
@@ -18,7 +18,7 @@ static bool trace_preset(json_object *object,json_object *h,const char *name){
         json_object_object_add(h,"trace_radius",json_object_new_double(.012));
         json_object_object_add(h,"trace_load",json_object_new_double(.6));
         json_object_object_add(h,"moisture",json_object_new_double(.2));
-        if(document_member(h,"loss_mm"))json_object_object_add(h,"cut_mm",json_object_new_double(0));
+        if(optical_only || document_member(h,"loss_mm"))json_object_object_add(h,"cut_mm",json_object_new_double(0));
         else if(family_stock(object,h)){
             json_object_object_add(h,"loss_mm",json_object_new_double(0));
             json_object_object_add(h,"cut_mm",json_object_new_double(0));

@@ -54,9 +54,11 @@ static SurfaceGraph surface_graphs[MAX_OBJECTS];
 static const char *sg_kinds[] = {
     "scalar",   "color", "coordinate",  "noise3d",      "triplanar_checker",
     "multiply", "mix",   "image_color", "image_scalar", "roughness_mix"};
+#define GRAPH_STRING_INNER(n) #n
+#define GRAPH_STRING(n) GRAPH_STRING_INNER(n)
 const char *RuntimeSurfaceGraphCapabilities(void) {
     return "{\"version\":1,\"capability\":\"optic.surface_graph_v1\",\"max_"
-           "nodes\":32,"
+           "nodes\":" GRAPH_STRING(CORE_SURFACE_GRAPH_MAX_NODES) ","
            "\"nodes\":[\"scalar\",\"color\",\"coordinate\",\"noise3d\","
            "\"triplanar_checker\","
            "\"multiply\",\"mix\"],"
@@ -197,7 +199,7 @@ bool RuntimeSurfaceGraphParseDetailed(json_object *source, const char *object_id
         return graph_error(d, NULL, "nodes", "invalid_type", "Provide an array of graph nodes.");
     g.count = json_object_array_length(nodes);
     if (!g.count || g.count > CORE_SURFACE_GRAPH_MAX_NODES)
-        return graph_error(d, NULL, "nodes", "node_limit", "Provide between 1 and 32 nodes.");
+        return graph_error(d, NULL, "nodes", "node_limit", "Provide between 1 and " GRAPH_STRING(CORE_SURFACE_GRAPH_MAX_NODES) " nodes.");
     if (!json_object_is_type(outputs, json_type_object))
         return graph_error(d, NULL, "outputs", "invalid_type", "Provide named graph outputs.");
     if (graph_has_field(source,"refinement")) {
@@ -913,8 +915,32 @@ static bool graph_resolve_cut(const HitInfo3D *hit,RuntimeMaterialPayload3D *out
             Vec3 dy=vec3_add(vec3_scale(p->du,p->dy[0]),vec3_scale(p->dv,p->dy[1]));
             score_apply(&sampling[index].score,&bindings[index],hit,dx,dy,out);
         }
-        fibre_apply(&sampling[index].grain,&q,gradients,hit,out);
-        history_apply(&sampling[index].history,&bindings[index],hit,sampling[index].grain.coat.coverage,out);
+        const FibreFinish *grain=&sampling[index].grain;
+        double support=1;
+        if (!grain->inherit) {
+            fibre_apply(grain,&q,gradients,hit,out);
+        } else {
+            if (!finish_support(&sampling[index],&prepared_sampling,hit,&support)) return false;
+            double weight=grain->gain*support;
+            if (weight>0 && (grain->contrast>0 || grain->slope>0 || grain->seal>0)) {
+                FibreFinish local=*grain;
+                local.slope*=weight;
+                local.contrast*=weight;
+                local.seal*=weight;
+                fibre_apply(&local,&q,gradients,hit,out);
+            }
+        }
+        if (support>0 && sampling[index].history.count) {
+            double r=out->bsdf.roughness,red=out->baseColorR,green=out->baseColorG,blue=out->baseColorB;
+            history_apply(&sampling[index].history,&bindings[index],hit,grain->coat.coverage,out);
+            if (support<1) {
+                out->baseColorR=out->bsdf.baseColorR=red+support*(out->baseColorR-red);
+                out->baseColorG=out->bsdf.baseColorG=green+support*(out->baseColorG-green);
+                out->baseColorB=out->bsdf.baseColorB=blue+support*(out->baseColorB-blue);
+                double worn=out->bsdf.roughness;
+                out->bsdf.roughness=sqrt((1-support)*r*r+support*worn*worn);
+            }
+        }
         machining_apply(&sampling[index].machining,&bindings[index],hit,moments,out);
         return true;
     }

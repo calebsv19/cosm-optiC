@@ -53,7 +53,7 @@ bool SceneEditorDocumentContactPrint(int index,int source,unsigned long long rev
     json_object *src=document_object_for_scene_index(source,diag,size);
     json_object *sampling=resource_sampling(index);
     double x[3],radius;
-    if(!src || !o || !document_member(sampling,"finish_fibres_v1") ||
+    if(!src || !o || !finish_record(sampling) ||
        !document_member(sampling,"history_v1") || !print_fit(o,src,x,&radius)){
         document_diag(diag,size,"Use a mapped finish and a seated round foot on flat level stock, unit scale");return false;
     }

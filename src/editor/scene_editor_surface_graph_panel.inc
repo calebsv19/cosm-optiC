@@ -1,3 +1,4 @@
+#include "core_authored_surface_graph.h"
 static const char *const graph_output_keys[] = {"base_color", "roughness", "dielectric_f0", OPTIC_DETAIL_OUTPUTS, OPTIC_LAYER_OUTPUTS, OPTIC_FINISH_DETAILS};
 enum { GRAPH_PORT_COUNT = sizeof(graph_output_keys) / sizeof(graph_output_keys[0]) };
 static const char *const graph_labels[GRAPH_PORT_COUNT] = {
@@ -212,8 +213,8 @@ static int graph_picker_render(SDL_Renderer *r, SDL_Rect b, json_object *row) {
     SceneEditorSharedUiPanelButton(r,401,384,graph_cancel_rect,"Cancel",false,true);
     y += 29;
     json_object *nodes = get(get(row, "surface_graph"), "nodes"), *node = graph_node(row);
-    const char *ids[33];
-    bool valid[33];
+    const char *ids[CORE_SURFACE_GRAPH_MAX_NODES+1];
+    bool valid[CORE_SURFACE_GRAPH_MAX_NODES+1];
     int count = 0;
     const char *port = graph_picker >= 4 ? graph_output_keys[graph_picker - 4] : "";
     bool layer = RuntimeSurfaceGraphLayerOutput(port);
@@ -231,7 +232,7 @@ static int graph_picker_render(SDL_Renderer *r, SDL_Rect b, json_object *row) {
     int total = graph_picker == 2 ? (int)(sizeof(graph_kinds)/sizeof(graph_kinds[0])) :
                                    (int)json_object_array_length(nodes);
     int version = json_object_get_int(get(get(row,"surface_graph"),"version"));
-    for (int i = 0; i < total; ++i) {
+    for (int i = 0; i < total && count < CORE_SURFACE_GRAPH_MAX_NODES+1; ++i) {
         json_object *item = graph_picker == 2 ? NULL : json_object_array_get_idx(nodes, i);
         const char *id =
             graph_picker == 2 ? graph_kinds[i] : json_object_get_string(get(item, "id"));

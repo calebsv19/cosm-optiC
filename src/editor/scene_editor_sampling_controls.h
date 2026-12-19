@@ -4,19 +4,25 @@ typedef struct SamplingControl {
     double min,max;
 } SamplingControl;
 static const SamplingControl sampling_controls[]={
+    {"exposure_stock_v1","exposure_depth_mm","Exposure cut (mm)",.001,4},
     {"camera_detail_v1","importance","Detail priority",.1,10},
     {"camera_detail_v1","near_m","Full detail (m)",.000001,1e6},
     {"camera_detail_v1","far_m","Base detail (m)",.000001,1e6},
     {"camera_detail_v1","reach_m","Surface reach (m)",0,1e6},
+    {"finish_fibres_v2","detail_strength","Inherited optics / detail",0,1},
     {"finish_fibres_v1","pitch_m","Grain pitch (m)",.00005,.05},
     {"finish_fibres_v1","stretch","Grain stretch",1,100},
     {"finish_fibres_v1","slope","Fine relief",0,.5},
     {"finish_fibres_v1","contrast","Pigment variation",0,.6},
     {"finish_fibres_v1","gloss","Finish gloss",0,1},
-    {"finish_fibres_v1","f0","Reflectance F0",.01,.12},
+    {"finish_fibres_v1","f0","Legacy finish F0",.01,.12},
     {"finish_fibres_v1","seal","Seal coverage",0,1},
     {"finish_fibres_v1","checks","Timber checks",0,1},
     {"finish_fibres_v1","density","Feature density",0,1},
+    {"uv_rect","u_min","Finish U min",0,1},
+    {"uv_rect","v_min","Finish V min",0,1},
+    {"uv_rect","u_max","Finish U max",0,1},
+    {"uv_rect","v_max","Finish V max",0,1},
     {"coat_v1","coat_coverage","Film coverage",0,1},
     {"coat_v1","coat_roughness","Film roughness",.08,1},
     {"coat_v1","coat_f0","Film F0",.01,.12},
@@ -48,3 +54,8 @@ static const SamplingControl sampling_controls[]={
 };
 enum { DETAIL_CONTROLS=sizeof(sampling_controls)/sizeof(sampling_controls[0]),
        RESOURCE_FIELDS=4+DETAIL_CONTROLS };
+
+static inline int sampling_bound_index(const SamplingControl *c) {
+    if(strcmp(c->group,"uv_rect")) return -1;
+    return (c->key[0]=='v')+2*(!strcmp(c->key+2,"max"));
+}

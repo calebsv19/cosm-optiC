@@ -79,6 +79,15 @@ bool SceneEditorAgentMaterialDispatch(const char *name,json_object *p,json_objec
         json_object_object_add(response,"total",json_object_new_int(total));
         if(next<total)json_object_object_add(response,"next_offset",json_object_new_int(next));
         json_object *presets=json_tokener_parse("[\"noise3d\",\"triplanar_checker\",\"solid\",\"composition\"]");
+        json_object_array_add(presets,json_object_new_string("finish_inherit"));
+        json_object_array_add(presets,json_object_new_string("finish_film"));
+        json_object_array_add(presets,json_object_new_string("finish_uncoat"));
+        json_object_array_add(presets,json_object_new_string("finish_expose"));
+        json_object_array_add(presets,json_object_new_string("finish_cover"));
+        json_object_array_add(presets,json_object_new_string("finish_bound"));
+        json_object_array_add(presets,json_object_new_string("finish_unbound"));
+        json_object_array_add(presets,json_object_new_string("finish_cut"));
+        json_object_array_add(presets,json_object_new_string("finish_restore"));
         json_object_array_add(presets,json_object_new_string("finish_wood"));
         json_object_array_add(presets,json_object_new_string("finish_canvas"));
         json_object_array_add(presets,json_object_new_string("finish_leather"));
