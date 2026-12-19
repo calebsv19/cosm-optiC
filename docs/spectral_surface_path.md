@@ -198,7 +198,7 @@ row-level reflectivity stay with the destination. Unprefixed shared relief
 is outside the portable slot. Move it to a slot before publishing if needed.
 
 Groups expand into editable nodes with independent values. Files are
-snapshots with no live link. The 32-node limit applies after expansion.
+snapshots with no live link. The 64-node limit applies after expansion. Older 32-node readers reject larger graphs.
 The `node_groups` array stores each unique name, its disjoint member IDs
 and a controls object mapping member IDs to artist-facing labels. Each
 instance can be saved, reopened and edited without a group file on disk.
@@ -206,11 +206,11 @@ instance can be saved, reopened and edited without a group file on disk.
 #### Stacked finishes and weather
 
 For larger graphs use version 4, capability `optic.finish_stack_v1`.
-The root can have 32 nodes, including published controls. Its base, layer
+The root can have 64 nodes, including published controls. Its base, layer
 and top are followed in order by up to four entries in `instances`.
 Each instance names a closed v3 overlay in `definitions` and binds
 published leaf IDs to root nodes of matching kind. Unbound inputs keep
-their defaults. Each definition can contain another 32 nodes. Recursive
+their defaults. Each definition can contain another 64 nodes. Recursive
 groups and image compositions are unsupported. Instances with identical
 bindings to the same definition reuse the prepared layer and its sampled
 coverage and finish. Different bindings prepare distinct programs. These

@@ -49,7 +49,7 @@ Composition adds three node kinds:
 The seven existing kinds remain `scalar`, `color`, `coordinate`, `noise3d`,
 `triplanar_checker`, `multiply`, and `mix`. Existing color `mix` takes two colors
 and a scalar factor. `multiply` remains scalar multiplication. Programs are
-bounded to 32 nodes, with unique IDs, typed edges, no cycles, a required
+bounded to 64 nodes, with unique IDs, typed edges, no cycles, a required
 `outputs.base_color`, and optional `outputs.roughness`.
 
 An illustrative graph fragment, with matching object mapping and sampling

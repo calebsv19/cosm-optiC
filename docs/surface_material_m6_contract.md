@@ -37,7 +37,7 @@ additionally validates identity, geometry, transforms and source combinations.
 Store `surface_graph` in the object's `extensions.ray_tracing.authoring.object_materials`
 row (the extension is on the scene root). It requires `version: 1`,
 `required_capability: "optic.surface_graph_v1"`, `color_space: "linear"`, `nodes`
-and `outputs`. Stable node IDs are unique strings of 1–63 bytes. Up to 32 nodes
+and `outputs`. Stable node IDs are unique strings of 1–63 bytes. Up to 64 nodes
 may appear in any storage order; preparation topologically orders them. All
 nodes, including disconnected nodes, must validate and be acyclic. Additional
 producer metadata is retained; `required_features` is rejected rather than ignored.
