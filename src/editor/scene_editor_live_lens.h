@@ -1,6 +1,9 @@
 /* Private to scene_editor_focus_preview.c. The renderer and texture belong
    to the existing editor session. No render queue beyond the newest draft. */
 #include "app/ray_tracing_durable_io.h"
+#include "render/runtime_spectral_lens_library.h"
+#include "render/runtime_spectral_lens_bench.h"
+#include "render/runtime_spectral_lens_resolution.h"
 #include <errno.h>
 #include <sys/stat.h>
 enum {
@@ -17,10 +20,32 @@ enum {
     RECALL,
     STORE,
     REVERT,
+    MAKE_EDITABLE,
+    SECTION_OPEN,
+    SECTION_DONE,
+    SECTION_RESET,
+    SECTION_GRAPH,
+    SECTION_ELEMENT,
+    SECTION_FACE,
+    SECTION_PREV,
+    SECTION_FIELD,
+    SECTION_NEXT,
+    SECTION_MINUS,
+    SECTION_VALUE,
+    SECTION_PLUS,
+    SECTION_PATHS, SECTION_FIELD_ANGLE, SECTION_BAND, SECTION_STATS, SECTION_COVERAGE,
+    SECTION_MTF, SECTION_MAP, SECTION_LOCATION, SECTION_RANGE, SECTION_STOP, SECTION_CHANNEL, SECTION_FOCUS_NM,
+    SECTION_BUILD, BUILD_NEW, BUILD_POS, BUILD_NEG, BUILD_COPY, BUILD_REMOVE, BUILD_LEFT,
+    BUILD_RIGHT, BUILD_GATE, BUILD_W_DOWN, BUILD_W_UP, BUILD_H_DOWN, BUILD_H_UP,
     LIVE_COUNT
 };
 static const char *const live_names[] = {"back",     "pair", "triplet", "focus",  "iris",  "near",  "table",
-                                         "portrait", "far",  "slot",    "recall", "store", "revert"};
+                                         "portrait", "far",  "slot",    "recall", "store", "revert", "editable",
+    "section_open", "section_done", "section_reset", "section_graph", "section_element", "section_face", "section_prev", "section_field", "section_next", "section_minus", "section_value", "section_plus",
+    "section_paths","section_field_angle","section_band","section_stats","section_coverage",
+    "section_mtf", "section_map", "section_location", "section_range", "section_stop", "section_channel", "section_focus_nm",
+    "section_build", "build_new", "build_pos", "build_neg", "build_copy", "build_remove", "build_left",
+    "build_right", "build_gate", "build_w_down", "build_w_up", "build_h_down", "build_h_up"};
 static struct {
     bool open, pending, refine, dirty, failed, confirming;
     int drag, slot, spp;
@@ -29,7 +54,7 @@ static struct {
     SceneEditorRenderOptions base;
     RuntimeSpectralCameraLens wanted, initial;
     SDL_Rect viewport, controls[LIVE_COUNT];
-    char note[96], labels[3][64];
+    char note[96], labels[4][64];
 } live;
 
 bool SceneEditorLiveLensBusy(void) {
@@ -49,7 +74,7 @@ static bool live_slot(RuntimeSpectralCameraLens *lens, bool save) {
     if (!exists && errno != ENOENT)
         return false;
     if (exists) {
-        if (!S_ISREG(st.st_mode) || st.st_size > 4096)
+        if (!S_ISREG(st.st_mode) || st.st_size > 32768)
             return false;
         json_object *o = json_object_from_file(path);
         RuntimeSpectralCameraLens decoded = {0};
@@ -181,6 +206,7 @@ static void live_button(SDL_Renderer *r, int index, int x, int y, int w, const c
     live.controls[index] = b;
     SceneEditorSharedUiPanelButton(r, 6, 460 + index, b, name, selected, true);
 }
+#include "scene_editor_lens_section.h"
 static double focus_pos(double m) { return log(m / .30) / log(100. / .30); }
 static void live_draw(SDL_Renderer *r, SDL_Rect v) {
     live_tick(r);
@@ -191,47 +217,89 @@ static void live_draw(SDL_Renderer *r, SDL_Rect v) {
     int x = v.x + 6, y = v.y + 6;
     SDL_Color ink = {224, 231, 239, 255};
     RuntimeSpectralCameraLens l = live.wanted;
-    live_button(r, BACK, x, y, 96, "< Lens", false);
-    live_button(r, REVERT, x + 100, y, 96, "Reset", false);
-    live_button(r, PAIR, x, y + 27, 96, "Original", l.model == SPECTRAL_ORIGINAL);
-    live_button(r, TRIPLET, x + 100, y + 27, 96, "Solar III", l.model == SPECTRAL_SOLAR_III);
-    snprintf(live.labels[0], 64, "Focus   %.5g m", l.focus_distance_m);
-    snprintf(live.labels[1], 64, "Iris   %.2f mm", 1000 * l.aperture_diameter_m);
-    for (int i = 0; i < 2; i++) {
-        int top = y + 54 + i * 39;
-        scene_editor_shared_label_at(r, live.labels[i], x, top, ink, 12);
-        SDL_Rect b = {x, top + 16, 196, 21};
-        live.controls[FOCUS + i] = b;
-        double t = i ? (l.aperture_diameter_m - .004) / .024 : focus_pos(l.focus_distance_m);
-        SDL_Rect track = {x + 4, b.y + 8, 188, 4},
-                 thumb = {x + (int)lround(188 * fmin(1, fmax(0, t))), b.y + 2, 8, 16};
-        SDL_SetRenderDrawColor(r, 71, 85, 100, 255);
-        SDL_RenderFillRect(r, &track);
-        SDL_SetRenderDrawColor(r, 131, 210, 242, 255);
-        SDL_RenderFillRect(r, &thumb);
+    memset(live.controls, 0, sizeof(live.controls));
+    if (section.open) section_draw(r,x,y,v.h);
+    else {
+        live_button(r, BACK, x, y, 96, "< Lens", false);
+        live_button(r, REVERT, x + 100, y, 96, "Reset", false);
+        live_button(r, PAIR, x, y + 27, 96, "Original", l.model == SPECTRAL_ORIGINAL);
+        live_button(r, TRIPLET, x + 100, y + 27, 96, "Solar III", l.model == SPECTRAL_SOLAR_III);
+        snprintf(live.labels[0], 64, "Focus   %.5g m", l.focus_distance_m);
+        snprintf(live.labels[1], 64, "Iris   %.2f mm", 1000 * l.aperture_diameter_m);
+        for (int i = 0; i < 2; i++) {
+            int top = y + 54 + i * 39;
+            scene_editor_shared_label_at(r, live.labels[i], x, top, ink, 12);
+            SDL_Rect b = {x, top + 16, 196, 21};
+            live.controls[FOCUS + i] = b;
+            double t = i ? (l.aperture_diameter_m - .004) / .024 : focus_pos(l.focus_distance_m);
+            SDL_Rect track = {x + 4, b.y + 8, 188, 4},
+                     thumb = {x + (int)lround(188 * fmin(1, fmax(0, t))), b.y + 2, 8, 16};
+            SDL_SetRenderDrawColor(r, 71, 85, 100, 255);
+            SDL_RenderFillRect(r, &track);
+            SDL_SetRenderDrawColor(r, 131, 210, 242, 255);
+            SDL_RenderFillRect(r, &thumb);
+        }
+        live_button(r, NEAR, x, y + 134, 96, "Close-up", false);
+        live_button(r, TABLE, x + 100, y + 134, 96, "Tabletop", false);
+        live_button(r, PORTRAIT, x, y + 160, 96, "Portrait", false);
+        live_button(r, FAR_VIEW, x + 100, y + 160, 96, "Distant", false);
+        snprintf(live.labels[2], 64, "Slot %c", 'A' + live.slot);
+        live_button(r, SLOT, x, y + 187, 60, live.labels[2], false);
+        live_button(r, RECALL, x + 64, y + 187, 64, "Recall", false);
+        live_button(r, STORE, x + 132, y + 187, 64, "Store", live.confirming);
+        bool custom = l.model == SPECTRAL_PRESCRIPTION;
+        snprintf(live.labels[3], 64, "Custom lens (%d elements)", l.definition.count);
+        if (l.definition.sensor_width_mm)
+            snprintf(live.labels[3], 64, "%d elem   %.5g x %.5g mm", l.definition.count,
+                     l.definition.sensor_width_mm, l.definition.sensor_height_mm);
+        live_button(r, MAKE_EDITABLE, x, y + 214, 196, custom ? live.labels[3] : "Make editable copy", custom);
+        live_button(r, SECTION_OPEN, x, y + 241, 196, "Lens design >", false);
+        scene_editor_shared_label_at(r, live.note, x, y + 268, ink, 11);
     }
-    live_button(r, NEAR, x, y + 134, 96, "Close-up", false);
-    live_button(r, TABLE, x + 100, y + 134, 96, "Tabletop", false);
-    live_button(r, PORTRAIT, x, y + 160, 96, "Portrait", false);
-    live_button(r, FAR_VIEW, x + 100, y + 160, 96, "Distant", false);
-    snprintf(live.labels[2], 64, "Slot %c", 'A' + live.slot);
-    live_button(r, SLOT, x, y + 187, 60, live.labels[2], false);
-    live_button(r, RECALL, x + 64, y + 187, 64, "Recall", false);
-    live_button(r, STORE, x + 132, y + 187, 64, "Store", live.confirming);
-    scene_editor_shared_label_at(r, live.note, x, y + 214, ink, 11);
     int width = v.w - 218, height = v.h - 40;
+    int image_x = x + 206, image_y = y + 24;
+    if (section.open) {
+        int size = width >= 400 ? 110 : 84;
+        height -= size+4;
+        bool compact = width < 400;
+        live_button(r, SECTION_MTF, x + (compact ? 250 : width + 44), y, compact ? 46 : 60,
+                    section.mtf ? "Spots" : "MTF", section.mtf);
+        live_button(r, SECTION_COVERAGE, x + (compact ? 299 : width + 109), y, compact ? 53 : 93,
+                    section.show_coverage ? "Spots" : compact ? "Cover" : "Coverage", section.show_coverage);
+        if (compact)
+            live_button(r, SECTION_STATS, x + 355, y, 48, section.stats ? "Spots" : "Bench", false);
+        if (compact)
+            scene_editor_shared_label_at(r, live.failed ? "Failed" : live.pending || live.dirty ? "Busy" :
+                                          live.refine ? "6 spp" : "24 spp", x + 208, y + 4, ink, 11);
+        if (section.mtf) {
+            section_resolution(r, x + 208, compact ? y + 27 : v.y + v.h - 211, width, compact);
+            if (compact) {
+                image_x = x + 208 + width - 73;
+                image_y = y + 44;
+                width = 73;
+                height = 55;
+            } else
+                height = v.h - 249;
+        } else if (section.show_coverage)
+            section_coverage(r, x + 208, v.y + v.h - size - 6, width, size);
+        else if (compact && section.stats)
+            section_metrics(r,x+208,v.y+v.h-size-6);
+        else
+            section_spots(r,x+208,v.y+v.h-size-6,width,size);
+    }
     if (width <= 0 || height <= 0)
         return;
     const char *status = live.failed                  ? "Unavailable"
                          : live.pending || live.dirty ? "Updating ..."
                          : live.refine                ? "Draft  /  6 spp"
                                                       : "Refined  /  24 spp";
-    scene_editor_shared_label_at(r, status, x + 210, y, ink, 12);
+    if (!section.open || width >= 400)
+        scene_editor_shared_label_at(r, status, x + 210, y, ink, 12);
     if (!preview.image_ready || preview.width <= 0 || preview.height <= 0)
         return;
     double scale = fmin((double)width / preview.width, (double)height / preview.height);
     int w = lround(preview.width * scale), h = lround(preview.height * scale);
-    preview.image = (SDL_Rect){x + 206 + (width - w) / 2, y + 24 + (height - h) / 2, w, h};
+    preview.image = (SDL_Rect){image_x + (width - w) / 2, image_y + (height - h) / 2, w, h};
 #if USE_VULKAN
     vk_renderer_draw_texture(r, &preview.texture, NULL, &preview.image);
 #else
@@ -246,6 +314,10 @@ static void live_change(RuntimeSpectralCameraLens lens, SceneEditorRenderOptions
     if (live.pending && live.spp == 24 && !live.dirty && SceneEditorRenderActive() &&
         !strcmp(preview.job_id, SceneEditorRenderLatestId()))
         SceneEditorRenderCancel(preview.job_id, preview.message, sizeof(preview.message));
+    section.diagram_ready=false;
+    section.colored = section.mapped = section.plotted = false;
+    section.scanned=false;
+    section.measured=false;
     live.wanted = draft->lens = lens;
     draft->override_lens = true;
     live.changed = SDL_GetTicks();
@@ -254,6 +326,12 @@ static void live_change(RuntimeSpectralCameraLens lens, SceneEditorRenderOptions
     live.note[0] = 0;
 }
 static void live_slide(int x, SceneEditorRenderOptions *draft) {
+    if (live.drag==SECTION_GRAPH || live.drag==SECTION_VALUE) {
+        double delta=x-section.origin_x;
+        if (live.drag==SECTION_GRAPH) delta /= .05 * section.drag_scale;
+        section_adjust((int)lround(delta),draft);
+        return;
+    }
     double t = fmin(1, fmax(0, (x - live.controls[live.drag].x - 4) / 188.));
     RuntimeSpectralCameraLens l = live.wanted;
     if (live.drag == FOCUS)
@@ -269,11 +347,15 @@ bool SceneEditorLiveLensSliderEvent(const SDL_Event *e) {
     if (e->type != SDL_MOUSEBUTTONDOWN || e->button.button != SDL_BUTTON_LEFT)
         return false;
     SDL_Point p = {e->button.x, e->button.y};
-    return SDL_PointInRect(&p, &live.controls[FOCUS]) || SDL_PointInRect(&p, &live.controls[IRIS]);
+    return SDL_PointInRect(&p, &live.controls[SECTION_GRAPH]) ||
+           SDL_PointInRect(&p, &live.controls[SECTION_VALUE]) ||
+           SDL_PointInRect(&p, &live.controls[FOCUS]) || SDL_PointInRect(&p, &live.controls[IRIS]);
 }
 
 static bool live_event(SDL_Event *e, SceneEditorRenderOptions *draft) {
     if (e->type == SDL_WINDOWEVENT && e->window.event == SDL_WINDOWEVENT_FOCUS_LOST)
+        live.drag = 0;
+    if (live.drag && live.revision != SceneEditorDocumentRevision())
         live.drag = 0;
     if (live.drag && e->type == SDL_MOUSEMOTION) {
         if (e->motion.state & SDL_BUTTON_LMASK)
@@ -307,6 +389,11 @@ static bool live_event(SDL_Event *e, SceneEditorRenderOptions *draft) {
         if (e->button.button != SDL_BUTTON_LEFT)
             return true;
     }
+    if (escape && section.open) {
+        section.open=false;
+        live.drag=0;
+        return true;
+    }
     if (escape || SDL_PointInRect(&p, &live.controls[BACK])) {
         if (live.pending && SceneEditorRenderActive() &&
             !strcmp(preview.job_id, SceneEditorRenderLatestId()))
@@ -321,13 +408,25 @@ static bool live_event(SDL_Event *e, SceneEditorRenderOptions *draft) {
             RuntimeSpectralCameraLens l = live.wanted;
             if (i != STORE)
                 live.confirming = false;
+            if (i >= SECTION_OPEN) {
+                section_event(i,p.x,p.y,draft);
+                return true;
+            }
             switch (i) {
             case PAIR:
-                l.model = SPECTRAL_ORIGINAL;
+            case TRIPLET: {
+                double nm = l.definition.focus_nm;
+                double w = l.definition.sensor_width_mm, h = l.definition.sensor_height_mm;
+                l.definition = (SpectralPrescription){0};
+                l.model = i == PAIR ? SPECTRAL_ORIGINAL : SPECTRAL_SOLAR_III;
+                if (w || nm) {
+                    l = section_copy(l);
+                    l.definition.focus_nm = nm;
+                    l.definition.sensor_width_mm = w;
+                    l.definition.sensor_height_mm = h;
+                }
                 break;
-            case TRIPLET:
-                l.model = SPECTRAL_SOLAR_III;
-                break;
+            }
             case FOCUS:
             case IRIS:
                 live.drag = i;
@@ -349,6 +448,17 @@ static bool live_event(SDL_Event *e, SceneEditorRenderOptions *draft) {
                 l.focus_distance_m = 100;
                 l.aperture_diameter_m = .014;
                 break;
+            case MAKE_EDITABLE: {
+                const SpectralPrescription *preset = RuntimeSpectralLensPreset(l.model);
+                if (!preset) {
+                    snprintf(live.note, sizeof(live.note), "Use Lens design to edit");
+                    return true;
+                }
+                l.definition = *preset;
+                l.model = SPECTRAL_PRESCRIPTION;
+                snprintf(live.note, sizeof(live.note), "Store to edit the slot JSON");
+                break;
+            }
             case REVERT:
                 l = live.initial;
                 break;

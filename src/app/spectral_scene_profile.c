@@ -3,6 +3,7 @@
 #include "render/runtime_spectral_surface_path.h"
 #include "app/ray_tracing_sha256.h"
 #include "spectral_profile_json_fields.h"
+#include "spectral_prescription_json.h"
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -10,7 +11,8 @@ static const double lens_min_m = 1e-6, lens_focus_max_m = 1e6, lens_diameter_max
 
 bool RuntimeSpectralCameraLens_Valid(RuntimeSpectralCameraLens lens) {
     if (lens.model)
-        return (lens.model==SPECTRAL_ORIGINAL || lens.model==SPECTRAL_SOLAR_III) &&
+        return (lens.model==SPECTRAL_ORIGINAL || lens.model==SPECTRAL_SOLAR_III ||
+                (lens.model==SPECTRAL_PRESCRIPTION && SpectralPrescriptionValid(&lens.definition))) &&
             lens.focus_distance_m>=.30 && lens.focus_distance_m<=lens_focus_max_m &&
             lens.aperture_diameter_m>=.004 && lens.aperture_diameter_m<=.028;
     return (lens.focus_distance_m == 0 && lens.aperture_diameter_m == 0) ||
@@ -27,10 +29,16 @@ bool RuntimeSpectralCameraLens_Parse(json_object *object, RuntimeSpectralCameraL
         return false;
     if (!strcmp(mode,"solar_pair")) lens.model=SPECTRAL_ORIGINAL;
     if (!strcmp(mode,"solar_iii")) lens.model=SPECTRAL_SOLAR_III;
+    if (!strcmp(mode, "prescription")) {
+        lens.model = SPECTRAL_PRESCRIPTION;
+        if (!read_prescription(json_object_object_get(object, "definition"), &lens.definition)) return false;
+    }
     if (!strcmp(mode, "off")) {
         if (!ONLY(object, "mode")) return false;
     } else if ((!lens.model && strcmp(mode, "thin_lens")) ||
-               !ONLY(object, "mode", "focus_distance_m", "aperture_diameter_m") ||
+               !(lens.model == SPECTRAL_PRESCRIPTION ?
+                 ONLY(object, "mode", "focus_distance_m", "aperture_diameter_m", "definition") :
+                 ONLY(object, "mode", "focus_distance_m", "aperture_diameter_m")) ||
                !number(json_object_object_get(object, "focus_distance_m"), lens_min_m,
                        lens_focus_max_m, &lens.focus_distance_m) ||
                !number(json_object_object_get(object, "aperture_diameter_m"), lens_min_m,
@@ -57,6 +65,9 @@ json_object *RuntimeSpectralCameraLens_JSON(RuntimeSpectralCameraLens lens) {
         if (json_object_object_add(object, "focus_distance_m", focus)) goto fail;
         focus = NULL;
         if (json_object_object_add(object, "aperture_diameter_m", diameter)) goto fail;
+        diameter = NULL;
+        if (lens.model == SPECTRAL_PRESCRIPTION &&
+            !lens_add(object, "definition", prescription_json(&lens.definition))) goto fail;
     }
     return object;
 fail:

@@ -49,6 +49,7 @@ void SceneEditorFocusPreviewClose(void) {
     clear_image();
     memset(&preview, 0, sizeof(preview));
     memset(&live, 0, sizeof(live));
+    memset(&section, 0, sizeof(section));
 }
 
 bool SceneEditorFocusPreviewOpen(const SceneEditorRenderOptions *draft, bool pick,

@@ -287,7 +287,7 @@ bool SceneEditorTimelineKeyFocus(int64_t frame, double distance_m, unsigned long
         return false;
     }
     if (revision != SceneEditorDocumentRevision() || SceneEditorCommandInteractionActive() || !sync_document() ||
-        !RuntimeSpectralCameraLens_Valid((RuntimeSpectralCameraLens){distance_m,saved.aperture_diameter_m,saved.model})) {
+        !RuntimeSpectralCameraLens_Valid((RuntimeSpectralCameraLens){distance_m,saved.aperture_diameter_m,saved.model,saved.definition})) {
         snprintf(diagnostic,size,"Focus keys require an authored timeline and valid focus distance.");
         return false;
     }

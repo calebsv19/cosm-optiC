@@ -356,6 +356,7 @@ static bool start_frame(const char* id,const SceneEditorRenderOptions* o,unsigne
             profile.surface_path.lens_focus_distance_m = effective_lens.focus_distance_m;
             profile.surface_path.lens_aperture_diameter_m = effective_lens.aperture_diameter_m;
             profile.surface_path.lens_model = effective_lens.model;
+            profile.surface_path.lens_definition = effective_lens.definition;
         }
     }
     if (o->lens_preview) profile.surface_path.linear_components = false;

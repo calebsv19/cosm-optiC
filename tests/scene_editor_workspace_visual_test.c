@@ -607,8 +607,10 @@ int main(int argc, char** argv) {
         SDL_Quit();
         return 0;
     }
-    if (argc == 4 && (!strcmp(argv[3],"--live-lens") || !strcmp(argv[3],"--live-reopen") || !strcmp(argv[3],"--solar-workflow") || !strcmp(argv[3],"--solar-reopen"))) {
-        if(!strncmp(argv[3],"--live-",7))live_workflow(&editor,!strcmp(argv[3],"--live-reopen"));
+    if (argc == 4 && (!strcmp(argv[3],"--live-design-original") || !strcmp(argv[3],"--live-design-solar") ||
+        !strcmp(argv[3],"--live-definition") || !strcmp(argv[3],"--live-lens") || !strcmp(argv[3],"--live-reopen") || !strcmp(argv[3],"--solar-workflow") || !strcmp(argv[3],"--solar-reopen"))) {
+        if(!strncmp(argv[3],"--live-",7))live_workflow(&editor,!strcmp(argv[3],"--live-reopen"),
+            !strcmp(argv[3],"--live-definition"),argv[3]);
         else solar_workflow(&editor,!strcmp(argv[3],"--solar-reopen"));
         DestroySceneEditor(&editor);
         active_editor=NULL;

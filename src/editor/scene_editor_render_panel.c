@@ -22,7 +22,7 @@
 static bool open,result_verified,lens_open;
 static unsigned long long result_revision;
 enum { LENS_FOCUS_FIELD = 7, LENS_APERTURE_FIELD, PANEL_FIELD_COUNT };
-static RuntimeSpectralCameraLens last_thin_lens = {5, .030, SPECTRAL_STANDARD};
+static RuntimeSpectralCameraLens last_thin_lens = {5, .030, SPECTRAL_STANDARD, {0}};
 static SDL_Rect original_button, solar_button;
 static SDL_Rect lens_tab, lens_back, lens_mode, lens_default, lens_apply, lens_pick, lens_preview;
 static int field=-1;
@@ -48,7 +48,7 @@ void SceneEditorRenderPanelReset(void) {
     SceneEditorPreviewPanelClose();
     open = lens_open = false;
     SceneEditorFocusPreviewClose();
-    last_thin_lens = (RuntimeSpectralCameraLens){5, .030, SPECTRAL_STANDARD};
+    last_thin_lens = (RuntimeSpectralCameraLens){5, .030, SPECTRAL_STANDARD, {0}};
     result_verified = false;
     result_summary[0] = 0;
     feedback[0] = 0;
@@ -135,6 +135,7 @@ static bool lens_click(int x, int y) {
         if (!lens.model && lens.aperture_diameter_m>0) last_thin_lens=lens;
         if (lens.focus_distance_m<.30) lens.focus_distance_m=5;
         if (lens.aperture_diameter_m<.004 || lens.aperture_diameter_m>.028) lens.aperture_diameter_m=.028;
+        lens.definition = (SpectralPrescription){0};
         lens.model=hit(original_button,x,y)?SPECTRAL_ORIGINAL:SPECTRAL_SOLAR_III;
         draft_options.lens=lens;
         draft_options.override_lens=true;
@@ -336,7 +337,7 @@ static void draw_lens_settings(SDL_Renderer *renderer, RuntimeSpectralCameraLens
     lens_mode = (SDL_Rect){panel.x+184, panel.y+8, 166, 24};
     SceneEditorSharedUiPanelButton(renderer, 6, 420, lens_back, "< Render settings", false, editable);
     SceneEditorSharedUiPanelButton(renderer, 6, 421, lens_mode,
-                                   lens.model ? "Turn lens off" : thin ? "Lens: Thin lens" : "Lens: Off", false, editable);
+                                   lens.model == SPECTRAL_PRESCRIPTION ? "Disable custom" : lens.model ? "Turn lens off" : thin ? "Lens: Thin lens" : "Lens: Off", false, editable);
     original_button=(SDL_Rect){panel.x+8,panel.y+35,170,24};
     solar_button=(SDL_Rect){panel.x+184,panel.y+35,166,24};
     SceneEditorSharedUiPanelButton(renderer,6,429,original_button,"Original 135 mm",lens.model==SPECTRAL_ORIGINAL,editable);

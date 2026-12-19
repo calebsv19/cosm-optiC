@@ -171,6 +171,7 @@ static bool prepare(const ShutterStillRequest *q, const ShutterExposurePlan *pla
     }
     const RuntimeSpectralSurfacePathConfig *prepared_profile = &frame->spectralFrame->profile.surface_path;
     if (prepared_profile->lens_model != profile.surface_path.lens_model ||
+        !SpectralPrescriptionEqual(&prepared_profile->lens_definition, &profile.surface_path.lens_definition) ||
         prepared_profile->lens_aperture_diameter_m != profile.surface_path.lens_aperture_diameter_m ||
         prepared_profile->lens_focus_distance_m != RuntimeSpectralTransport_FocusDistance(
             &profile.surface_path, &evaluated.snapshot.camera)) {

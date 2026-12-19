@@ -112,6 +112,7 @@ static bool surface_lens_parse(json_object *options, RuntimeSpectralSurfacePathC
     path->lens_focus_distance_m = lens.focus_distance_m;
     path->lens_aperture_diameter_m = lens.aperture_diameter_m;
     path->lens_model = lens.model;
+    path->lens_definition = lens.definition;
     return true;
 }
 

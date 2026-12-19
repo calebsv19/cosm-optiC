@@ -10,9 +10,13 @@ import subprocess
 import test_headless_spectral_shutter as shutter
 
 
-def run(editor, root, scene, modes):
+def run(editor, root, scene, modes, definition=None, assets=None):
     root.mkdir()
     shutil.copytree(shutter.REPO / "config", root / "config")
+    if assets:
+        shutil.copytree(assets, root / "assets")
+    if definition:
+        shutil.copyfile(definition, root / ".optic-lens-A-v1.json")
     path = root / "scene.json"
     path.write_text(json.dumps(scene))
     env = dict(os.environ, RAY_TRACING_PROGRAM_ROOT=str(root),
@@ -23,7 +27,7 @@ def run(editor, root, scene, modes):
         with (root / (mode + ".log")).open("w") as out:
             subprocess.run([editor, root, path, "--" + mode], cwd=root,
                            env=env, stdout=out, stderr=subprocess.STDOUT,
-                           check=True, timeout=240)
+                           check=True, timeout=420 if mode.startswith("live-design-") else 240)
         assert not list((root / ".optic-renders").glob("live-*"))
 
 
@@ -54,6 +58,16 @@ def live(editor, root):
     frames = {(root / (name + suffix + ".bmp")).read_bytes()
               for name in ("original", "solar") for suffix in ("", "-focus", "-iris")}
     assert len(frames) == 6
+    assert (root / "editable.bmp").read_bytes() == (root / "original.bmp").read_bytes()
+    for name, filename in (("original", "original"), ("solar", "solar_iii")):
+        asset = shutter.REPO / "assets/lenses" / (filename + ".json")
+        output = root / filename
+        run(editor, output, scene, ["live-definition"], asset)
+        assert json.loads((output / ".optic-lens-B-v1.json").read_text()) == json.loads(asset.read_text())
+        for suffix in ("", "-focus", "-iris", "-recalled"):
+            saved = output / ("definition" + suffix + ".bmp")
+            expected = root / (name + ("" if suffix == "-recalled" else suffix) + ".bmp")
+            assert saved.read_bytes() == expected.read_bytes(), (name, suffix)
     reference = (root / "solar.bmp").read_bytes()
     for name in ("restored.bmp", "recalled.bmp"):
         assert (root / name).read_bytes() == reference

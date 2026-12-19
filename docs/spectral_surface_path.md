@@ -608,9 +608,10 @@ iris. The ordinary solid modeling view is unchanged.
 Drag Focus from 0.30 to 100 m or enter an exact value in Lens up to 1,000,000 m.
 Iris sets the side of the square stop from 4 to 28 mm. Reducing the opening
 reduces light throughput. These designs use analytic glass surfaces and
-wavelength-dependent refraction. Zoom and field of view define a virtual gate
-at a nominal 135 mm. The prescriptions are fixed. Ghosts and diffraction are
-outside this model.
+wavelength-dependent refraction. By default, zoom and field of view define
+a virtual gate at a nominal 135 mm. Choose a physical sensor in Build to
+override that gate. Both presets support editable copies. Ghosts and
+diffraction are outside this model.
 
 Live View shows the last verified frame while updating. Drafts use six samples
 per pixel within 100 × 56. After 450 ms idle, refinement uses 24 within
@@ -655,6 +656,275 @@ For a native desktop check, build `make scene-editor-workspace-visual-test`
 and run `python3 -B tests/integration/test_editor_modeled_lenses.py` with
 `--editor` pointing to the built `tests/scene_editor_workspace_visual_test`
 and `--output-root` pointing to an unused directory.
+
+### Design a lens in Live View
+
+Choose **Original** or **Solar III**, set focus and iris, then choose
+**Lens design**. The drawing runs from the front stop on the left toward
+the sensor on the right. Both axes share a scale. Blue highlights the
+selected glass and gold marks its active face. The drawing shows glass
+surfaces at their clear radii, with the shorter face extended radially at
+its rim for display if the two clear radii differ.
+
+- Click a glass element or cycle **Element**. Drag a later element
+  horizontally to move both faces together. The first vertex is fixed,
+  so dragging the first element changes its thickness instead.
+- Choose **Front** or **Back**. Use the arrows beside the property name
+  to cycle glass index at 546 nm, dispersion, preceding air gap (stop gap
+  for the first element), thickness, clear radius and surface shape. A
+  spherical face has one signed radius. A polynomial face has A, B and C.
+- Drag the blue value horizontally or use **−** and **+**. Each step
+  changes index by 0.001, dispersion or a sag coefficient by 0.01,
+  gap or thickness by 0.05 mm, clear radius by 0.1 mm or sphere radius by
+  1 mm. Values that violate construction or central focus limits leave
+  the last accepted draft in place.
+- The first accepted edit creates a custom draft. **Reset** restores
+  the construction from entry to Lens design. **< Live** keeps the draft
+  and returns to focus, iris and slot controls. Use **Store** to keep a
+  preset, or go back to **Apply lens defaults** and save the scene. Selecting
+  a named lens replaces the current draft. Save edits before switching.
+
+The readout follows the proposed construction while the last rendered
+image remains visible during refinement. **EFL** is paraxial effective
+focal length in air at infinity. **Film z** is the focused image plane
+relative to the first vertex at the current object distance. Both are in mm.
+The bench samples 33 × 33 points across the square stop at 546 nm and
+reports energy-weighted RMS spot radius in micrometers about each centroid,
+plus the percentage of geometric rays reaching the film. Smaller spots
+indicate a tighter focus. Check the percentage too, since clipping can
+reduce measured spot size. The 24.7° field is a fixed bench angle independent
+of the viewport crop. Dispersion edits can affect the spectral image while
+leaving this single-wavelength measurement unchanged.
+
+Run `python3 -B tests/integration/test_editor_lens_section.py` with
+`--editor` pointing to the native visual test harness and `--output-root`
+pointing to a fresh directory for the two native edit and measurement cases.
+
+### Build an optical stack and choose a sensor
+
+Open **Lens design → Build**. Select glass in the drawing or cycle the
+element number. The arrows move the selected element toward the stop or
+the film. **New** replaces the draft with a positive singlet. **+ Convex**,
+**+ Concave** and **Copy** insert after the selection. **Remove** keeps at
+least one element. The limit is eight. Each existing element carries its
+glass, faces, thickness and preceding air gap. Insertions start with 3 mm
+of air. The editor opens gaps as needed to clear adjacent surfaces and
+rejects a construction without usable central focus. Choose **Edit** to
+fine-tune the selected element. **Reset** restores the entire entry draft.
+
+Cycle **Sensor** through Scene FOV, full frame (36 × 24 mm), APS-C
+(23.6 × 15.7), Micro 4/3 (17.3 × 13), 44 × 33, 6 × 6 (56 × 56) and
+4 × 5 (120 × 96). Width and height adjust in 0.1 mm steps starting from
+full frame when automatic. From Custom, cycle once to return to Scene FOV.
+Live View keeps the physical size when switching Original and Solar III.
+Store saves the size with the construction.
+
+A physical size replaces the nominal projector gate for modeled V3 rays.
+The whole sensor fits the output using square pixels with black margins.
+Smaller formats sample a narrower field. **Film** draws the sensor width.
+A fixed-angle test spot may fall outside the active area. The bench
+measures the glass independently of that crop. Larger sensors can reveal
+vignetting. These controls set geometry only. They leave the scene camera
+pose, sampling resolution, spectral response and exposure model unchanged.
+
+### Measure the image circle and sensor corners
+
+In **Lens design**, open **Build** and choose a physical **Sensor**, then
+select **Coverage** above Live View. Switch formats while keeping the lens,
+focus and iris fixed. **Spots** returns to the spectral plot. Scene FOV
+has no explicit sensor dimensions, so the panel prompts for a format.
+
+The amber rectangle shows the active sensor. The blue circle estimates
+the diameter where illumination first drops below half of the on-axis
+value at 546 nm. A dashed circle and lower bound indicate the scan ended
+before a crossing. Red corner marks flag an oversized diagonal or a side
+or corner below half illumination. The drawing rescales for each lens.
+Compare the numbers in mm when changing optics.
+
+- **Diag** gives the sensor diagonal. **Corner** is the illumination at the
+  actual corner relative to center for uniform incoming radiance.
+- **RMS** measures the corner spot radius about its centroid in micrometers.
+  Smaller is sharper. The chief ray through the pupil center sets the
+  object direction for a 33 × 33 forward trace at the chosen distance.
+  **Dist** compares its image height with the paraxial prediction at that
+  distance. Negative values indicate barrel distortion. If the chief ray
+  is blocked, the panel withholds those measurements.
+- Wider panels show the long-axis side illumination and radial falloff.
+  The horizontal guide marks 50% and the amber line marks the corner
+  radius. The curve samples the dimmest of 0°, 22.5° and 45° because
+  the pupil is square. The corner readout uses the sensor's own angle.
+
+The interactive estimate uses the V3 camera connection weights at 9 × 9
+pupil midpoints. It scans 24 radial intervals out to 141.42 mm and refines
+the first sampled crossing by bisection. It can miss narrow dips. A pass
+indicates light coverage only. Check the spot size separately. These
+geometric results omit diffraction, housing obstructions and detector
+response. Coverage refreshes after releasing a drag and leaves scene
+sampling and the rendered frame unchanged.
+
+### Inspect sharpness and modulation transfer
+
+In **Lens design → Build**, select a physical **Sensor** and open **MTF**.
+Wide windows keep the scene above the plots. Compact windows show a smaller
+Live View beside the map. **Spots** returns to the spectral view. Use
+**Coverage** (**Cover** in compact windows) to check light falloff separately.
+
+- The map samples 17 × 17 positions from edge to edge. Click a cell or
+  cycle **Corner**, **Center** and **Side**. The white marker and RMS
+  readout track the selected position. The right edge is the side preset.
+  Blue through teal, amber and red correspond to 5, 50, 500 and 5,000 µm
+  on a fixed logarithmic scale. Smaller radii indicate tighter focus.
+  Gray means no valid spot. The spot can extend past the sensor boundary.
+- The curve shows normalized geometric contrast from zero at the bottom
+  to one at the top. Blue is radial spatial frequency and dashed gold is
+  tangential. At center they use horizontal and vertical. The percentages
+  below the plot report the midpoint frequency marked with @. **Range**
+  cycles the upper limit among 20, 50 and 5 line pairs per mm. A dip
+  followed by a rise can reflect a contrast reversal. Inspect the whole
+  curve before comparing lenses.
+- The opening button steps down through 28, 14, 8 and 4 mm, then returns
+  to 28 mm. It changes the Live View draft. Use the Live iris slider for
+  intermediate openings. Moving the marker and changing the plot range
+  leave the exposure alone.
+
+The initial MTF and RMS views measure 546 nm at the current film plane. The centered glass
+and square pupil allow reflection of one quadrant across both axes.
+Each cell uses the existing 33 × 33 energy-weighted spot calculation at
+the field angle found by tracing back through the stop center. The MTF
+uses a separate 128 × 128 stratified square pupil at that angle. It sums
+weighted complex phases of the transmitted hits at 101 frequencies, then
+takes the magnitude and divides by the zero-frequency response. This
+normalizes out light loss. If the chief ray is blocked the plot stays empty.
+Results near zero are sensitive to sampling. The curves omit diffraction,
+continuous spectral integration and sensor sampling. They cannot determine a real
+camera's optimum aperture.
+
+### Compare color focus and chromatic aberration
+
+In **Lens design → Build**, choose a physical sensor and open **MTF**.
+Use the two buttons below the plot controls independently.
+
+- **546 nm >** cycles through Poly, Lateral, Axial, 450 nm, 650 nm and
+  back to 546 nm. Changing this diagnostic keeps the current exposure.
+- **Focus** cycles the actual sensor plane from 546 to 450 to 650 nm
+  and back to 546 nm. Live View re-renders the full scene spectrum at the
+  new plane. The focus distance and glass stay fixed. Save the setting
+  with Store or Apply lens defaults. In an editable definition, set
+  `focus_nm` to any wavelength from 450 to 650. The dispersion model
+  interpolates between the three anchors. A real rear focus is required.
+
+For a first experiment, use Solar III at Tabletop with a 36 × 24 mm
+sensor. Select Poly, click the map center and cycle Focus. Compare the
+color blur against the 546 nm view. Then select Lateral and move the
+marker toward a corner. Change the glass dispersion in Edit and compare
+the maps again.
+
+**Poly** uses equal incident energy at 450, 546 and 650 nm. All bands
+use the same object direction from the 546 nm chief ray at the selected
+film coordinate. The RMS radius includes separation between centroids.
+MTF sums the complex responses using one film origin before taking
+magnitude and normalizing by total transmitted energy. The result can
+show contrast loss even where each band individually resolves detail.
+This three-band diagnostic is independent of scene lighting and detector
+sensitivity. Live View continues using the scene spectrum.
+
+**Lateral** shows the largest pairwise distance between the three spot
+centroids on the current film plane. Its logarithmic scale runs from
+0.5 to 500 µm. **Axial** shows the span of the three local minimum-RMS
+planes along the optical axis. Its linear Auto legend fits the measured
+range in µm to show small field differences on top of a large axial shift.
+Compare numeric values across different axial maps.
+For each wavelength, the displacement to minimum variance is the negative
+position–slope covariance divided by the exit-slope variance, summed over
+both transverse dimensions. This finite-pupil measurement can differ from
+the paraxial plane selected by Focus. Both maps show unsigned distances.
+Read the numeric value for cells outside the color scale. Gray marks
+missing bands or an undefined focus. Both views retain the Poly curves.
+
+### Trace rays and inspect spectral spots
+
+Use the three buttons below the selected value in **Lens design**. These
+diagnostics follow the current draft and do not change the camera or launch
+another exposure when switching views.
+
+| Control | What changes |
+| --- | --- |
+| **Rays → Film → Glass** | Rays shows the local paths inside the construction. Film fits the complete path from the square stop to the white film line. Glass hides the fan for editing. |
+| **Center / 24.7 deg** | Switch the meridional ray fan and spot plot between an axial subject and a fixed off-axis field. |
+| **RGB → 450 → 546 → 650** | Cycle the combined view and individual wavelengths in nm. Blue, green and red are display colors for three discrete samples. |
+
+The nine rays are a section through the center of the same 33 × 33
+square pupil grid used for spot measurements. RGB interleaves wavelengths
+across the fan so overlapping paths remain visible. An individual band
+shows all nine rays at that wavelength. An amber square marks the last
+successful intersection (or the stop) of an interrupted ray. The diagram
+follows the directly transmitted path. It omits reflections and diffraction.
+
+All three bands hit the **same film plane**, focused at 546 nm by default. The plot
+uses a shared horizontal and vertical scale and the green centroid as its
+origin. If green is blocked it uses the first passing band. A color shift
+between centroids indicates lateral color. Plot width in mm updates with
+the design and field angle, so compare the numerical radii across edits.
+Changing only the band filter keeps the plot scale fixed. For clarity the
+plot draws every fourth accepted hit. Each RMS radius in micrometers uses
+all accepted hits of that wavelength, weighted by transmitted energy and
+measured about that band's own centroid. Blocked bands have no radius.
+
+In compact windows use **Bench** and **Spots** to switch the lower readout.
+For a quick experiment choose Solar III at Tabletop, switch to Film and
+24.7 deg, then edit the first element's dispersion. Check the red and
+blue spots against green and use Reset to compare with the starting lens.
+The Live View image uses the scene's actual spectrum and progressively
+refines independently of the three diagnostic wavelengths.
+
+### Edit a native lens as JSON
+
+1. In Live View select a lens and choose **Make editable copy**. The model
+   becomes a custom lens with the same glass, focus and aperture. The two
+   built-in buttons always restore the standard designs.
+2. Select a spare slot and choose **Store**. Open its hidden JSON file
+   next to the scene, for example `.optic-lens-B-v1.json`. On macOS,
+   Command-Shift-Period shows hidden files in Finder.
+3. Edit a value, save the file and choose **Recall**. For example, move
+   both vertices of the Original's second element from 9 and 15 mm to
+   10 and 16 mm to increase the air gap by 1 mm. Recall reads a snapshot.
+   Editing the file alone does not change an exposure in progress.
+4. Compare to the built-in design at the same settings. Use **< Lens**,
+   **Apply lens defaults** and save to embed the edited construction in
+   the scene. Keep the original scene if it must open in older versions.
+
+[Original](../assets/lenses/original.json) and
+[Solar III](../assets/lenses/solar_iii.json) are complete `camera_lens`
+objects. Use either as a slot, a scene value or a shutter override. Each
+uses `mode` = `prescription` with a `definition` containing the following.
+
+| Field | Version 1 meaning |
+| --- | --- |
+| `version` | Integer 1 |
+| `stop_z_mm` | Square pupil plane from −500 mm up to, excluding, 0. Camera pose and focus are measured at this plane. |
+| `focus_nm` | Optional paraxial focus wavelength in nm, 450–650 inclusive. The default is 546. |
+| `sensor_mm` | Optional [width, height] in mm, each 1–200. Omit to inherit Scene FOV. |
+| `elements` | One to eight air-spaced elements, ordered toward the sensor |
+| `ior_546`, `dispersion_scale` | Element index at 546 nm (1.05–3) and scale (0–5) for the existing dispersion model. Index offsets are +0.006 at 450 nm, zero at 546 nm and −0.00372 at 650 nm before scaling, linearly interpolated and clamped outside. |
+| `front`, `back` | Surface objects with absolute `vertex_mm` (0–1000, first vertex at 0), `clear_radius_mm` (positive, at most 100) and exactly one shape |
+| `sphere_radius_mm` | Signed spherical radius, magnitude above clear radius and at most 1,000,000 mm. Positive centers lie toward the sensor. |
+| `sag_mm` | Three coefficients [a, b, c] each within ±100 mm. For q = (radius / 30 mm)² the surface offset is a q + b q² + c q³. Three zeros define a plane. |
+
+Slots have a 32 KiB limit. The loader conservatively requires strictly
+separated axial surface bounds, including clearance from the stop.
+Rendering requires a real rear focus at the selected distance. Passing
+validation does not guarantee useful corner coverage or good image quality.
+The sensor position follows the chosen paraxial focus wavelength. The chosen gate
+stays fixed as the glass changes. This format describes the native taking
+lens. It does not rebuild separate ground-glass mesh assemblies.
+
+Developers changing the two shipped assets should run
+`python3 -B tools/compile_lens_presets.py` to regenerate the embedded
+prescriptions. The named modes retain the current camera settings.
+Run `python3 -B tests/integration/test_spectral_lens_definitions.py`
+with `--cli` pointing at the native render CLI and `--output-root` at a
+fresh directory to check preset synchronization, saved scene and shutter
+parity, an optical edit and invalid inputs.
 
 ## Thin-lens stills
 

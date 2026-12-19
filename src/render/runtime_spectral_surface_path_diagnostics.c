@@ -121,15 +121,9 @@ fail:json_object_put(o);return NULL;
 bool RuntimeSpectralSurfacePath_AddCameraLensJSON(json_object *object,
                                                   const RuntimeSpectralSurfacePathConfig *p) {
     if (p->lens_aperture_diameter_m <= 0.0) return true;
-    json_object *lens = json_object_new_object();
-    if (!lens) return false;
-    S(lens, "mode", SpectralLensMode(p->lens_model));
-    N(lens, "focus_distance_m", p->lens_focus_distance_m);
-    N(lens, "aperture_diameter_m", p->lens_aperture_diameter_m);
-    return spectral_json_add(object, "camera_lens", lens);
-fail:
-    json_object_put(lens);
-    return false;
+    RuntimeSpectralCameraLens lens = {p->lens_focus_distance_m, p->lens_aperture_diameter_m,
+                                      p->lens_model, p->lens_definition};
+    return spectral_json_add(object, "camera_lens", RuntimeSpectralCameraLens_JSON(lens));
 }
 
 static json_object *quality_json(const RuntimeSpectralPencil *profile) {

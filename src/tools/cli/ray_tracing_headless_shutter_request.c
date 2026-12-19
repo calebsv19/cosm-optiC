@@ -263,6 +263,7 @@ static bool admitted_scene(ShutterStillRequest *q, char *diag, size_t size) {
         q->profile.surface_path.lens_focus_distance_m = q->lens.focus_distance_m;
         q->profile.surface_path.lens_aperture_diameter_m = q->lens.aperture_diameter_m;
         q->profile.surface_path.lens_model = q->lens.model;
+        q->profile.surface_path.lens_definition = q->lens.definition;
     }
     if (recorded_volume) {
         if (q->rigid || q->rigid_subtick)

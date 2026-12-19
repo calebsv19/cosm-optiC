@@ -1,7 +1,7 @@
 #ifndef RENDER_RUNTIME_SPECTRAL_PENCIL_H
 #define RENDER_RUNTIME_SPECTRAL_PENCIL_H
 
-#include <stdbool.h>
+#include "render/runtime_spectral_prescription.h"
 #include <stdint.h>
 #include "render/runtime_spectral_sampling.h"
 #include "render/runtime_spectral_profile.h"
@@ -263,6 +263,7 @@ typedef struct {
     RuntimeSpectralCurve sigma_a, sigma_s;
     double g, caustic_cell_m;
     int lens_model;
+    SpectralPrescription lens_definition;
     double lens_focus_distance_m, lens_aperture_diameter_m;
     bool lens_focus_locked; /* Explicit one-render lens override. */
     bool observer_sampling;

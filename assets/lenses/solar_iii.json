@@ -1,0 +1,77 @@
+{
+  "mode": "prescription",
+  "focus_distance_m": 0.6,
+  "aperture_diameter_m": 0.028,
+  "definition": {
+    "version": 1,
+    "stop_z_mm": -1,
+    "elements": [
+      {
+        "ior_546": 1.72,
+        "dispersion_scale": 1,
+        "front": {
+          "vertex_mm": 0.0,
+          "clear_radius_mm": 24.0,
+          "sag_mm": [
+            3.00601964123,
+            -3.52206408019,
+            -2.67741169934
+          ]
+        },
+        "back": {
+          "vertex_mm": 9.0,
+          "clear_radius_mm": 24.0,
+          "sag_mm": [
+            -5.22252739279,
+            -2.71736521702,
+            -0.317526890771
+          ]
+        }
+      },
+      {
+        "ior_546": 1.49,
+        "dispersion_scale": 1.5,
+        "front": {
+          "vertex_mm": 17.0,
+          "clear_radius_mm": 32.0,
+          "sag_mm": [
+            -7.94489651061,
+            0.850222836636,
+            4.16017932492
+          ]
+        },
+        "back": {
+          "vertex_mm": 20.0,
+          "clear_radius_mm": 32.0,
+          "sag_mm": [
+            7.49180156242,
+            -1.23993120965,
+            0.531404794422
+          ]
+        }
+      },
+      {
+        "ior_546": 1.72,
+        "dispersion_scale": 1,
+        "front": {
+          "vertex_mm": 29.0,
+          "clear_radius_mm": 43.0,
+          "sag_mm": [
+            -0.806550316106,
+            0.522746395258,
+            -0.106864385618
+          ]
+        },
+        "back": {
+          "vertex_mm": 42.0,
+          "clear_radius_mm": 43.0,
+          "sag_mm": [
+            -7.07472914357,
+            0.260959836791,
+            0.258494026164
+          ]
+        }
+      }
+    ]
+  }
+}

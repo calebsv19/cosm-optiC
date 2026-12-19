@@ -2,33 +2,37 @@
  * Sample a point on the physical front stop. Solve for the incident slope
  * which refracts onto this film sample, then reverse that exterior segment.
  * No taking optics are inserted into the scene or scene acceleration tree. */
-#include "render/runtime_spectral_camera_lens.h"
-typedef struct {
-    double z, r, sphere, a, b, c;
-} SolarFace;
+#include "render/runtime_spectral_lens_bench.h"
+#include "runtime_spectral_presets.h"
+
 typedef struct {
     const SolarFace *faces;
     int count;
-    double eta[3];
+    double eta[SPECTRAL_LENS_ELEMENTS];
 } SolarTrain;
-static SolarTrain solar_train(int model, double nm) {
-    static const SolarFace pair[] = {
-        {0, 20, 256, 0, 0, 0}, {6, 20, -256, 0, 0, 0}, {9, 20, 300, 0, 0, 0}, {15, 20, -300, 0, 0, 0}};
-    static const SolarFace triplet[] = {{0, 24, 0, 3.00601964123, -3.52206408019, -2.67741169934},
-                                        {9, 24, 0, -5.22252739279, -2.71736521702, -.317526890771},
-                                        {17, 32, 0, -7.94489651061, .850222836636, 4.16017932492},
-                                        {20, 32, 0, 7.49180156242, -1.23993120965, .531404794422},
-                                        {29, 43, 0, -.806550316106, .522746395258, -.106864385618},
-                                        {42, 43, 0, -7.07472914357, .260959836791, .258494026164}};
-    double d = nm <= 546 ? .006 * fmin(1, (546 - nm) / 96) : -.00372 * fmin(1, (nm - 546) / 104);
-    if (model == SPECTRAL_ORIGINAL)
-        return (SolarTrain){pair, 4, {1.514 + d, 1.53 + d, 0}};
-    return (SolarTrain){triplet, 6, {1.72 + d, 1.49 + 1.5 * d, 1.72 + d}};
+
+const SpectralPrescription *RuntimeSpectralLensPreset(SpectralLensModel model) {
+    switch (model) {
+    case SPECTRAL_ORIGINAL: return &original_preset;
+    case SPECTRAL_SOLAR_III: return &solar_iii_preset;
+    default: return NULL;
+    }
 }
-/* 546 nm paraxial transfer. Only sets focus and the initial guess. */
-static double solar_focus(int model, double distance, double *scale) {
-    SolarTrain t = solar_train(model, 546);
-    double z = -1, x = 1, u = 1 / (1000 * distance), y = 0, v = 1;
+static const SpectralPrescription *solar_definition(const RuntimeSpectralSurfacePathConfig *p) {
+    return p->lens_model == SPECTRAL_PRESCRIPTION ? &p->lens_definition :
+           RuntimeSpectralLensPreset(p->lens_model);
+}
+static SolarTrain solar_train(const SpectralPrescription *lens, double nm) {
+    double d = nm <= 546 ? .006 * fmin(1, (546 - nm) / 96) : -.00372 * fmin(1, (nm - 546) / 104);
+    SolarTrain t = {lens->faces, 2 * lens->count, {0}};
+    for (int i = 0; i < lens->count; ++i)
+        t.eta[i] = lens->ior_546[i] + lens->dispersion_scale[i] * d;
+    return t;
+}
+/* Paraxial transfer sets the shared physical film plane and initial guess. */
+static double solar_focus_at(const SpectralPrescription *lens, double distance, double nm, double *scale) {
+    SolarTrain t = solar_train(lens, nm);
+    double z = lens->stop_z_mm, x = 1, u = 1 / (1000 * distance), y = 0, v = 1;
     for (int i = 0; i < t.count; i++) {
         const SolarFace *s = t.faces + i;
         double n = t.eta[i / 2], a = i % 2 ? n : 1, b = i % 2 ? 1 : n;
@@ -42,8 +46,16 @@ static double solar_focus(int model, double distance, double *scale) {
     *scale = y - v * x / u;
     return z - x / u;
 }
-static bool solar_project(const SolarTrain *t, double film, Vec3 pupil, double u, double v, Vec3 *image,
-                          double *energy) {
+static double solar_focus(const SpectralPrescription *lens, double distance, double *scale) {
+    return solar_focus_at(lens, distance, SpectralFocusNm(lens), scale);
+}
+static bool solar_trace(const SolarTrain *t, double film, Vec3 pupil, double u, double v, Vec3 *image,
+                          double *energy, LensMeridianRay *path, Vec3 *exit_dir) {
+    if (path) {
+        path->count = 1;
+        path->reached_film = false;
+        path->vertices[0] = (LensMeridianPoint){pupil.z, pupil.x};
+    }
     Vec3 pos = pupil, dir = vec3_normalize(vec3(u, v, 1));
     const RuntimeMaterialPayload3D material = {.hasGlassTransportOverride = true, .bsdf.roughness = 0};
     *energy = 1;
@@ -56,15 +68,7 @@ static bool solar_project(const SolarTrain *t, double film, Vec3 pupil, double u
                 return false;
             p = vec3_add(pos, vec3_scale(dir, step));
             double r2 = p.x * p.x + p.y * p.y, sag;
-            if (s->sphere) {
-                double h = copysign(sqrt(s->sphere * s->sphere - r2), s->sphere);
-                sag = r2 / (s->sphere + h);
-                grad = 1 / h;
-            } else {
-                double q = r2 / 900;
-                sag = q * (s->a + q * (s->b + q * s->c));
-                grad = (s->a + q * (2 * s->b + 3 * q * s->c)) / 450;
-            }
+            sag = SpectralFaceSag(s, r2, &grad);
             double err = p.z - s->z - sag;
             if (fabs(err) < 1e-8)
                 break;
@@ -75,6 +79,8 @@ static bool solar_project(const SolarTrain *t, double film, Vec3 pupil, double u
         }
         if (!(step > 0 && p.x * p.x + p.y * p.y <= s->r * s->r))
             return false;
+        if (path)
+            path->vertices[path->count++] = (LensMeridianPoint){p.z, p.x};
         Vec3 normal = vec3(grad * p.x, grad * p.y, -1);
         double n = t->eta[i / 2];
         RuntimeDielectricTransport3D event;
@@ -87,21 +93,40 @@ static bool solar_project(const SolarTrain *t, double film, Vec3 pupil, double u
         pos = p;
         dir = event.refractionDir;
     }
+    if (exit_dir) *exit_dir = dir;
     *image = vec3_add(pos, vec3_scale(dir, (film - pos.z) / dir.z));
+    if (path) {
+        path->vertices[path->count++] = (LensMeridianPoint){film, image->x};
+        path->reached_film = true;
+    }
     return true;
+}
+static bool solar_project(const SolarTrain *t, double film, Vec3 pupil, double u, double v, Vec3 *image,
+                          double *energy) {
+    return solar_trace(t, film, pupil, u, v, image, energy, NULL, NULL);
 }
 static Vec3 solar_direction(const RuntimeCameraProjector3D *c, double u, double v) {
     return vec3_normalize(vec3_sub(c->forward, vec3_add(vec3_scale(c->right, u), vec3_scale(c->up, v))));
 }
 static double solar_camera_ray(const RuntimeCameraProjector3D *c, const RuntimeSpectralSurfacePathConfig *p,
                                double nm, double a, double b, Ray3D *ray) {
-    SolarTrain train = solar_train(p->lens_model, nm);
+    const SpectralPrescription *lens = solar_definition(p);
+    SolarTrain train = solar_train(lens, nm);
     double side = p->lens_aperture_diameter_m * 1000, scale;
-    double film = solar_focus(p->lens_model, p->lens_focus_distance_m, &scale);
-    Vec3 pupil = vec3((a - .5) * side, (b - .5) * side, -1);
+    double film = solar_focus(lens, p->lens_focus_distance_m, &scale);
+    Vec3 pupil = vec3((a - .5) * side, (b - .5) * side, lens->stop_z_mm);
     // Projector FOV defines the gate on a nominal 135 mm camera.
     double f = -135 / vec3_dot(ray->direction, c->forward);
     double tx = f * vec3_dot(ray->direction, c->right), ty = f * vec3_dot(ray->direction, c->up);
+    // Fit the entire physical sensor with square pixels. Samples outside are masked.
+    double pitch = 0;
+    if (lens->sensor_width_mm) {
+        pitch = fmax(lens->sensor_width_mm / c->viewportWidth, lens->sensor_height_mm / c->viewportHeight);
+        tx *= pitch * c->viewportWidth / (270 * c->tanHalfFovX);
+        ty *= pitch * c->viewportHeight / (270 * c->tanHalfFovY);
+        if (fabs(tx) > lens->sensor_width_mm / 2 || fabs(ty) > lens->sensor_height_mm / 2)
+            return 0;
+    }
     double u = tx / scale + pupil.x / (1000 * p->lens_focus_distance_m);
     double v = ty / scale + pupil.y / (1000 * p->lens_focus_distance_m);
     for (int j = 0; j < 7; j++) {
@@ -126,6 +151,10 @@ static double solar_camera_ray(const RuntimeCameraProjector3D *c, const RuntimeS
             ray->originDx = ray->originDy = origin;
             double sx = -270 * c->tanHalfFovX / (c->viewportWidth * det),
                    sy = 270 * c->tanHalfFovY / (c->viewportHeight * det);
+            if (pitch) {
+                sx = -pitch / det;
+                sy = pitch / det;
+            }
             ray->directionDx = solar_direction(c, u + sx * y.y, v - sx * x.y);
             ray->directionDy = solar_direction(c, u - sy * y.x, v + sy * x.x);
             // Incident projected solid angle per film area, relative to 28 mm at infinity.

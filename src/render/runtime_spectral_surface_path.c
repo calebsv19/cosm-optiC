@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "runtime_spectral_solar.h"
+#include "runtime_spectral_lens_bench_impl.h"
 
 /* Only the coordinator allocates and frees this object. Band workers copy
  * state by value and borrow the immutable trailing table through bindings. */
@@ -327,11 +328,24 @@ RuntimeSpectralSurfacePath *RuntimeSpectralSurfacePath_Create(const RuntimeSpect
         snprintf(diag,size,"Modeled camera lenses require camera-band transport");
         return NULL;
     }
-    if (p->lens_model && !(p->lens_model>=1 && p->lens_model<=2 &&
+    if (p->lens_model && !(
         p->lens_focus_distance_m>=.30 && p->lens_focus_distance_m<=1e6 &&
         p->lens_aperture_diameter_m>=.004 && p->lens_aperture_diameter_m<=.028)) {
         snprintf(diag,size,"Modeled lens requires focus >= 0.30 m and a 4 to 28 mm aperture");
         return NULL;
+    }
+    if (p->lens_model) {
+        const SpectralPrescription *lens = solar_definition(p);
+        double scale;
+        if (!lens || !SpectralPrescriptionValid(lens)) {
+            snprintf(diag,size,"Invalid modeled lens construction");
+            return NULL;
+        }
+        double film = solar_focus(lens, p->lens_focus_distance_m, &scale);
+        if (!isfinite(film) || !isfinite(scale) || scale < 1e-6 || film <= lens->faces[2*lens->count-1].z) {
+            snprintf(diag,size,"Modeled lens cannot focus behind the last element");
+            return NULL;
+        }
     }
     if(width<1 || height<1 || width>4096 || height>4096 || p->samples<1 || p->samples>8192 ||
        p->max_depth<1 || p->max_depth>12 || !spectral_glass_budget_valid(profile) ||
