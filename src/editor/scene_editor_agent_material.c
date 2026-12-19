@@ -88,6 +88,8 @@ bool SceneEditorAgentMaterialDispatch(const char *name,json_object *p,json_objec
         json_object_array_add(presets,json_object_new_string("finish_unbound"));
         json_object_array_add(presets,json_object_new_string("finish_cut"));
         json_object_array_add(presets,json_object_new_string("finish_restore"));
+        json_object_array_add(presets,json_object_new_string("finish_interior"));
+        json_object_array_add(presets,json_object_new_string("finish_inherit_interior"));
         json_object_array_add(presets,json_object_new_string("finish_wood"));
         json_object_array_add(presets,json_object_new_string("finish_canvas"));
         json_object_array_add(presets,json_object_new_string("finish_leather"));

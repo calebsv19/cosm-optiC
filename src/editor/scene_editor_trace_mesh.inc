@@ -2,7 +2,7 @@
 /* Split both incident faces of each selected edge. Corners interpolate per
  * face, so chart seams remain independent while positions share one index. */
 typedef struct TraceEdge {int a,b,mid;} TraceEdge;
-typedef struct TraceFace {int v[3];} TraceFace;
+#include "scene_editor_stock_clearance.h"
 static const char *const trace_keys[]={"a","b","c"};
 static const char *const trace_axes[]={"x","y","z"};
 static Vec3 trace_vec(json_object *v){
@@ -142,7 +142,7 @@ static double trace_thickness(Vec3 *p,TraceFace *faces,int m,int id,Vec3 dir){
     }
     return nearest;
 }
-static bool trace_cut(json_object *mesh,const TraceLog *log,Vec3 *p,Vec3 *q,int n,const double *mask_depth){
+static bool trace_cut(json_object *mesh,const TraceLog *log,Vec3 *p,Vec3 *q,int n,const double *mask_depth,double mask_limit,bool interior){
     json_object *tri=document_member(mesh,"triangles"),*verts=document_member(mesh,"vertices");
     int m=(int)json_object_array_length(tri);
     TraceFace *faces=calloc(m,sizeof *faces);
@@ -167,6 +167,9 @@ static bool trace_cut(json_object *mesh,const TraceLog *log,Vec3 *p,Vec3 *q,int 
         for(unsigned j=0;j<log->count;j++){
             const UseTrace *t=log->items+j;
             double amount=t->cut*t->load*trace_mask(trace_distance2(t,x));
+            /* Accumulate only on exposed stock. Depth already includes the
+             * minimum across incident charts, so a closed seam remains pinned. */
+            if(interior)amount*=mask_depth[i]/mask_limit;
             if(amount>1e-9)hits[j]++;
             d+=amount;
         }
@@ -186,7 +189,7 @@ static bool trace_cut(json_object *mesh,const TraceLog *log,Vec3 *p,Vec3 *q,int 
         int *v=faces[i].v;
         after+=vec3_dot(q[v[0]],vec3_cross(q[v[1]],q[v[2]]));
     }
-    ok=after>0 && after<before;
+    ok=after>0 && after<before && (!interior || stock_clearance(faces,m,p,q));
 done:
     free(faces);free(norm);return ok;
 }

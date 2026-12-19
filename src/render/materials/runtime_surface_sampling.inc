@@ -22,7 +22,8 @@ typedef struct SurfaceSampling {
     FibreFinish grain;
     Machining machining;
     ScoreField score;
-    bool declared, valid, composition, expose_height;
+    bool declared, valid, composition, expose_height, interior;
+    double cut_surface[4];
     unsigned resident_mip;
     double period[2], normal_strength, height_m, detail_gain;
     RuntimeMaterialPayload3D base;
@@ -180,10 +181,22 @@ static bool sampling_read(json_object *o, json_object *row, SurfaceSampling *s) 
         return true;
     s->declared = true;
     s->composition = composition_source(row);
-    bool physical=token(decl,"required_capability","optic.stock_exposure_v4");
+    s->interior=token(decl,"required_capability","optic.stock_interior_v5");
+    bool physical=s->interior || token(decl,"required_capability","optic.stock_exposure_v4");
+    json_object *surface=NULL;
+    if(json_object_object_get_ex(decl,"interior_v1",&surface)!=s->interior)return false;
+    if(s->interior){
+        const char *keys[]={"interior_red","interior_green","interior_blue","interior_roughness"};
+        if(!json_object_is_type(surface,json_type_object) || json_object_object_length(surface)!=4)return false;
+        for(int k=0;k<4;k++)
+            if(!number(field(surface,keys[k]),s->cut_surface+k) ||
+               !(s->cut_surface[k]>=(k==3?.02:0) && s->cut_surface[k]<=1))return false;
+    }
     json_object *stock=NULL;
     if (json_object_object_get_ex(decl,"exposure_stock_v1",&stock)!=physical) return false;
     if (physical) {
+        json_object *baked=field(stock,"baked_history");
+        if(s->interior ? !json_object_equal(baked,field(decl,"history_v1")) : baked!=NULL)return false;
         double depth;
         json_object *line=field(field(o,"extensions"),"line_drawing");
         const char *pin=json_object_get_string(field(stock,"stock_sha256"));
@@ -204,7 +217,7 @@ static bool sampling_read(json_object *o, json_object *row, SurfaceSampling *s) 
     if (!json_object_is_type(decl, json_type_object) ||
         (!v2 && !token(decl, "required_capability", "optic.surface_sampling_v1")) ||
         !json_object_is_type(field(decl, "version"), json_type_int) ||
-        json_object_get_int64(field(decl, "version")) != (physical?4:s->expose_height?3:v2?2:1) || !token(decl, "filter", "trilinear") ||
+        json_object_get_int64(field(decl, "version")) != (s->interior?5:physical?4:s->expose_height?3:v2?2:1) || !token(decl, "filter", "trilinear") ||
         !token(decl, "address", "repeat") || !token(decl, "color_space", "linear") ||
         !vector(decl, "period_tiles", s->period, 2) || !mapping(o) ||
         field(o, "procedural_solid_material_ref") || field(row, "authored_texture") ||
@@ -273,7 +286,7 @@ static bool sampling_read(json_object *o, json_object *row, SurfaceSampling *s) 
         if (s->grain.bounded || s->expose_height) {
             if (field(field(decl,"history_v1"),"loss_mm")) return false;
             for (unsigned i=0;i<s->history.traces.count;i++)
-                if (s->history.traces.items[i].cut>0) return false;
+                if (!s->interior && s->history.traces.items[i].cut>0) return false;
         }
         s->history.stock.seed=s->history.seed=s->grain.seed;
     }
@@ -888,14 +901,16 @@ static double finish_weight(const FibreFinish *f,const SamplingCoordinatesPrepar
     return weight;
 }
 static bool finish_support(const SurfaceSampling *s,const SamplingCoordinatesPrepared *p,
-                           const HitInfo3D *hit,double *support) {
+                           const HitInfo3D *hit,double *support,double *exposed) {
     *support=finish_weight(&s->grain,p,hit);
+    double region=*support;
     if (s->expose_height && *support>0) {
         double mask[8];
         if (!sampling_pyramid_sample(hit,&s->images[3],p->uv,p->dx,p->dy,mask,NULL)) return false;
         /* Preserve exact white through floating-point footprint filtering. */
         if (mask[0] >= 1.-1e-12) *support=0;
         else *support*=1.-fmax(0.,mask[0]);
+        if(exposed)*exposed=region-*support;
     }
     return true;
 }
@@ -907,7 +922,7 @@ bool RuntimeSurfaceFinishCoat(const HitInfo3D *hit,RuntimeFinishCoat *out) {
     if (sampling[index].grain.bounded || sampling[index].expose_height) {
         SamplingCoordinatesPrepared p;
         if (!sampling_prepare_coordinates(hit,&p) ||
-            !finish_support(&sampling[index],&p,hit,&support) || !(support>0)) return false;
+            !finish_support(&sampling[index],&p,hit,&support,NULL) || !(support>0)) return false;
     }
     /* Resealing runs inside the covered region. Apply area exactly once. */
     out->coverage=support*history_apply(&sampling[index].history,&bindings[index],hit,out->coverage,NULL);

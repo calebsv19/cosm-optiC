@@ -4,6 +4,10 @@ typedef struct SamplingControl {
     double min,max;
 } SamplingControl;
 static const SamplingControl sampling_controls[]={
+    {"interior_v1","interior_red","Cut red (linear)",0,1},
+    {"interior_v1","interior_green","Cut green (linear)",0,1},
+    {"interior_v1","interior_blue","Cut blue (linear)",0,1},
+    {"interior_v1","interior_roughness","Cut roughness",.02,1},
     {"exposure_stock_v1","exposure_depth_mm","Exposure cut (mm)",.001,4},
     {"camera_detail_v1","importance","Detail priority",.1,10},
     {"camera_detail_v1","near_m","Full detail (m)",.000001,1e6},

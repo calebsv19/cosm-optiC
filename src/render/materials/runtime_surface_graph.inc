@@ -920,7 +920,18 @@ static bool graph_resolve_cut(const HitInfo3D *hit,RuntimeMaterialPayload3D *out
         if (!grain->inherit) {
             fibre_apply(grain,&q,gradients,hit,out);
         } else {
-            if (!finish_support(&sampling[index],&prepared_sampling,hit,&support)) return false;
+            double exposed=0;
+            if (!finish_support(&sampling[index],&prepared_sampling,hit,&support,&exposed)) return false;
+            /* Area coverage, separate from coat support. Outside the UV rect
+             * both weights vanish. Preserve the substrate's specular model. */
+            if(sampling[index].interior && exposed>0){
+                const double *c=sampling[index].cut_surface;
+                double r=out->bsdf.roughness,keep=1-exposed;
+                out->baseColorR=out->bsdf.baseColorR=keep*out->baseColorR+exposed*c[0];
+                out->baseColorG=out->bsdf.baseColorG=keep*out->baseColorG+exposed*c[1];
+                out->baseColorB=out->bsdf.baseColorB=keep*out->baseColorB+exposed*c[2];
+                out->bsdf.roughness=sqrt(keep*r*r+exposed*c[3]*c[3]);
+            }
             double weight=grain->gain*support;
             if (weight>0 && (grain->contrast>0 || grain->slope>0 || grain->seal>0)) {
                 FibreFinish local=*grain;

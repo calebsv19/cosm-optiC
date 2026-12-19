@@ -100,6 +100,29 @@ static bool family_apply_finish(int index,json_object *object,const char *name,
     json_object *copy=material_clone(src);
     if(!copy)return false;
     json_object *existing=finish_record(copy);
+    bool interior=!strcmp(name,"finish_interior");
+    if(interior || !strcmp(name,"finish_inherit_interior")){
+        if(!document_member(copy,"exposure_stock_v1") || interior==!!document_member(copy,"interior_v1")){
+            document_diag(diag,size,"Cut the stock first, then select a different interior mode.");
+            json_object_put(copy);
+            return false;
+        }
+        if(interior){
+            json_object *surface=json_object_new_object();
+            if(!surface)goto fail;
+            json_object_object_add(surface,"interior_red",json_object_new_double(.32));
+            json_object_object_add(surface,"interior_green",json_object_new_double(.18));
+            json_object_object_add(surface,"interior_blue",json_object_new_double(.09));
+            json_object_object_add(surface,"interior_roughness",json_object_new_double(.65));
+            json_object_object_add(copy,"interior_v1",surface);
+        }else json_object_object_del(copy,"interior_v1");
+        json_object_object_add(copy,"version",json_object_new_int(interior?5:4));
+        json_object_object_add(copy,"required_capability",json_object_new_string(
+            interior?"optic.stock_interior_v5":"optic.stock_exposure_v4"));
+        bool ok=SceneEditorDocumentSetSurfaceSampling(index,json_object_to_json_string(copy),revision,diag,size);
+        json_object_put(copy);
+        return ok;
+    }
     bool cut=!strcmp(name,"finish_cut"),restore=!strcmp(name,"finish_restore");
     if (cut || restore) {
         json_object *stock=document_member(copy,"exposure_stock_v1");
@@ -117,7 +140,10 @@ static bool family_apply_finish(int index,json_object *object,const char *name,
             json_object_object_add(stock,"exposure_depth_mm",json_object_new_double(.25));
             json_object_object_add(stock,"abrade",json_object_new_double(0));
             json_object_object_add(stock,"loss_mm",json_object_new_double(0));
-        } else json_object_object_del(copy,"exposure_stock_v1");
+        } else {
+            json_object_object_del(copy,"exposure_stock_v1");
+            json_object_object_del(copy,"interior_v1");
+        }
         json_object_object_add(copy,"version",json_object_new_int(cut?4:3));
         json_object_object_add(copy,"required_capability",json_object_new_string(
             cut?"optic.stock_exposure_v4":"optic.surface_exposure_v3"));

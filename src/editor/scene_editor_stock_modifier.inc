@@ -64,11 +64,13 @@ static bool stock_modify(int index,json_object *object,json_object *sampling,cha
     json_object *stock=document_member(sampling,"exposure_stock_v1");
     json_object *previous=document_member(old,"exposure_stock_v1");
     bool restore=previous && !stock;
+    bool interior=stock && document_member(sampling,"interior_v1");
+    json_object *history=h;
     if(stock || restore) {
         if(document_member(h,"loss_mm") || document_member(prior,"loss_mm"))return false;
         h=stock?stock:previous;
         prior=NULL;
-        for(unsigned i=0;i<log.count;i++)if(log.items[i].cut>0)return false;
+        for(unsigned i=0;i<log.count;i++)if(!interior && log.items[i].cut>0)return false;
         if(!document_member(h,"loss_mm") || (stock && !document_member(sampling,"exposure_mask")))return false;
         if(previous && stock && (!json_object_equal(document_member(previous,"stock_path"),document_member(stock,"stock_path")) ||
            !json_object_equal(document_member(previous,"stock_sha256"),document_member(stock,"stock_sha256"))))return false;
@@ -90,6 +92,8 @@ static bool stock_modify(int index,json_object *object,json_object *sampling,cha
     if(!current || (pinned ? strcmp(pinned,sha) : strcmp(current,source)))return false;
     /* Color, coat and texture priority edits do not require re-tessellation. */
     if(stock && previous && pinned && json_object_equal(previous,stock) &&
+       interior==!!document_member(old,"interior_v1") &&
+       (!interior || json_object_equal(history,document_member(stock,"baked_history"))) &&
        json_object_equal(document_member(stock,"chart"),document_member(material_ray(object,false),"surface_mapping")) &&
        json_object_equal(document_member(stock,"period"),document_member(sampling,"period_tiles")) &&
        json_object_equal(document_member(stock,"image"),document_member(document_member(sampling,"channels"),"height")) &&
@@ -188,7 +192,8 @@ static bool stock_modify(int index,json_object *object,json_object *sampling,cha
         if(!json_object_is_type(span,json_type_object))goto done;
         json_object_object_add(span,"count",json_object_new_int((int)json_object_array_length(document_member(mesh,"triangles"))));
     }
-    if((cut || stock) && !trace_cut(mesh,&log,p,q,(int)n,depth))goto done;
+    double mask_limit=stock?.001*stock_number(document_member(stock,"exposure_depth_mm")):0;
+    if((cut || stock) && !trace_cut(mesh,&log,p,q,(int)n,depth,mask_limit,interior))goto done;
     if(!stock_faces(mesh,p,q,n,stock!=NULL))goto done;
     json_object_object_add(line,"runtime_vertex_count",json_object_new_int((int)n));
     json_object_object_add(line,"runtime_triangle_count",json_object_new_int((int)json_object_array_length(document_member(mesh,"triangles"))));
@@ -215,6 +220,8 @@ static bool stock_modify(int index,json_object *object,json_object *sampling,cha
     }
     unlink(tmp);
     if(stock) {
+        if(interior && history)json_object_object_add(stock,"baked_history",material_clone(history));
+        else json_object_object_del(stock,"baked_history");
         json_object_object_add(stock,"baked_depth_mm",json_object_get(document_member(stock,"exposure_depth_mm")));
         json_object_object_add(stock,"derived_id",json_object_new_string(id));
         json_object_object_add(stock,"chart",material_clone(document_member(material_ray(object,false),"surface_mapping")));
