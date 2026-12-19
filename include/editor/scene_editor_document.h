@@ -138,6 +138,22 @@ bool SceneEditorDocumentSurfaceGraphSetRegionOutput(int index, const char* face_
 bool SceneEditorDocumentSurfaceGraphSetOutput(int index, const char* output,
     const char* source_node_id, unsigned long long revision, char* diagnostic, size_t size);
 
+/* Explicit graph target. Existing calls always edit the outer graph. */
+bool SceneEditorDocumentSetInteriorGraph(int index,const char *text,unsigned long long rev,char *diag,size_t size);
+bool SceneEditorDocumentSurfaceGraphAddNodeAt(int index, bool interior, const char *node_json,
+                                            unsigned long long revision, char *diagnostic,
+                                            size_t size);
+bool SceneEditorDocumentSurfaceGraphDeleteNodeAt(int index, bool interior, const char *node_id,
+                                               unsigned long long revision, char *diagnostic,
+                                               size_t size);
+bool SceneEditorDocumentSurfaceGraphConnectAt(int index, bool interior, const char *node_id, const char *port,
+                                            const char *source_node_id, unsigned long long revision,
+                                            char *diagnostic, size_t size);
+bool SceneEditorDocumentSurfaceGraphSetOutputAt(int index, bool interior, const char *output,
+                                              const char *source_node_id,
+                                              unsigned long long revision, char *diagnostic,
+                                              size_t size);
+
 /* One-shot deterministic lifecycle faults, disabled during normal operation. */
 typedef enum SceneEditorDocumentFailure {
     SCENE_DOCUMENT_FAIL_NONE, SCENE_DOCUMENT_FAIL_SNAPSHOT,

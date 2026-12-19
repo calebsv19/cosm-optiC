@@ -17,5 +17,14 @@ int main(void) {
     assert(stock_clearance(faces,2,p,q));
     const TraceFace incident[]={{{0,1,2}},{{0,1,3}}};
     assert(stock_clearance(incident,2,p,q));
-    puts("PASS crossing, coplanar overlap, gap, touch, separated layers and shared edge");
+    q[3]=vec3(.3,.4,0);
+    assert(!stock_clearance(incident,2,p,q));
+    q[3]=vec3(.3,-.4,0);
+    assert(stock_clearance(incident,2,p,q));
+    const TraceFace fan[]={{{0,1,2}},{{0,3,4}}};
+    q[4]=vec3(.3,.4,0);
+    assert(!stock_clearance(fan,2,p,q));
+    q[4]=vec3(.4,-.2,0);
+    assert(stock_clearance(fan,2,p,q));
+    puts("PASS crossing, coplanar overlap, gap, touch, separated layers, shared-edge folds and incident fans");
 }

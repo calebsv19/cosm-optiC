@@ -923,9 +923,25 @@ static bool graph_resolve_cut(const HitInfo3D *hit,RuntimeMaterialPayload3D *out
             double exposed=0;
             if (!finish_support(&sampling[index],&prepared_sampling,hit,&support,&exposed)) return false;
             /* Area coverage, separate from coat support. Outside the UV rect
-             * both weights vanish. Preserve the substrate's specular model. */
+             * both weights vanish. Only a connected F0 overrides specular response. */
             if(sampling[index].interior && exposed>0){
-                const double *c=sampling[index].cut_surface;
+                const SurfaceSampling *sample=&sampling[index];
+                const double *c=sample->cut_surface;
+                double evaluated[4];
+                if(sample->cut_program){
+                    CoreSurfaceGraphResult inner;
+                    if(!core_surface_graph_evaluate(sample->cut_program,&q,&inner))return false;
+                    for(int k=0;k<3;k++)evaluated[k]=inner.color[k];
+                    evaluated[3]=inner.has_roughness?inner.roughness:out->bsdf.roughness;
+                    c=evaluated;
+                    if(sample->cut_f0>=0){
+                        double eta=out->opticalIor>1?out->opticalIor:1.5;
+                        double ref=(eta-1)/(eta+1);
+                        double base=out->hasAuthoredDielectricF0?out->authoredDielectricF0:ref*ref;
+                        out->authoredDielectricF0=base+exposed*(sample->cut_f0-base);
+                        out->hasAuthoredDielectricF0=true;
+                    }
+                }
                 double r=out->bsdf.roughness,keep=1-exposed;
                 out->baseColorR=out->bsdf.baseColorR=keep*out->baseColorR+exposed*c[0];
                 out->baseColorG=out->bsdf.baseColorG=keep*out->baseColorG+exposed*c[1];

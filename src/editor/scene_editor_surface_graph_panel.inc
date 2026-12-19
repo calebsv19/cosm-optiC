@@ -90,7 +90,7 @@ static json_object *graph_node(json_object *row) {
     return json_object_array_get_idx(nodes, graph_node_index);
 }
 static bool graph_panel_select_coordinates(int index) {
-    json_object *row=current(index), *nodes=get(get(row,"surface_graph"),"nodes");
+    json_object *row=graph_panel_current(index), *nodes=get(get(row,"surface_graph"),"nodes");
     int count=nodes?(int)json_object_array_length(nodes):0;
     bool found=false;
     for(int n=0;n<count;++n) {
@@ -238,7 +238,7 @@ static int graph_picker_render(SDL_Renderer *r, SDL_Rect b, json_object *row) {
             graph_picker == 2 ? graph_kinds[i] : json_object_get_string(get(item, "id"));
         const char *kind = item ? json_object_get_string(get(item, "kind")) : id;
         if (graph_picker == 2) {
-            if (composition_row(row) ? (i >= 10 && !structure_kind(kind)) : (i == 7 || i == 8 || structure_kind(kind))) continue;
+            if (composition_interior ? (i == 7 || i == 8 || (i >= 10 && i != 12)) : composition_row(row) ? (i >= 10 && !structure_kind(kind)) : (i == 7 || i == 8 || structure_kind(kind))) continue;
             if ((!strcmp(kind,"mask_shape") || !strcmp(kind,"weather_field")) && version < 3) continue;
             if (!strcmp(kind,"roughness_mix") && version < 2) continue;
         }
@@ -333,9 +333,9 @@ static int graph_panel_render(SDL_Renderer *r, SDL_Rect b, int index, json_objec
     if (!strcmp(kind,"weather_field")) parameter_count=GRAPH_PARAMETERS;
     json_object *declared_inputs = get(node, "inputs");
     int input_count = declared_inputs ? (int)json_object_array_length(declared_inputs) : 0;
-    int output_count = graph_scope ? 2 : composition_row(row) ? 3 : GRAPH_PORT_COUNT;
+    int output_count = graph_scope ? 2 : (composition_interior || composition_row(row)) ? 3 : GRAPH_PORT_COUNT;
     bool has_groups = get(get(row,"surface_graph"),"node_groups") && assignment_section != 2;
-    int maximum = (parameter_count==GRAPH_PARAMETERS?4:0) + 1 + has_groups + parameter_count + input_count + (composition_row(row)?1:0) + (!strncmp(kind,"image_",6)?1:0) + output_count + 2 + (status[0] ? 1 : 0) - b.h / 29;
+    int maximum = (parameter_count==GRAPH_PARAMETERS?4:0) + 1 + has_groups + parameter_count + input_count + (!composition_interior && composition_row(row)?1:0) + (!strncmp(kind,"image_",6)?1:0) + output_count + 2 + (status[0] ? 1 : 0) - b.h / 29;
     if (maximum < 0)
         maximum = 0;
     if (graph_scroll > maximum)
@@ -447,7 +447,7 @@ static int graph_panel_render(SDL_Renderer *r, SDL_Rect b, int index, json_objec
         snprintf(text,sizeof(text),"Image resource: %s >",json_object_get_string(get(node,"resource")));
         graph_row(r,b,row_number++,&graph_resource_rect,text,false);
     }
-    if(composition_row(row)){
+    if(!composition_interior && composition_row(row)){
         SceneEditorDocumentObjectInfo info;int count=1;
         if(assignment_object(index,&info))count=!strcmp(info.type,"rect_prism_primitive")?7:!strcmp(info.type,"plane_primitive")?2:1;
         graph_scope%=count;
@@ -474,14 +474,14 @@ static int graph_panel_render(SDL_Renderer *r, SDL_Rect b, int index, json_objec
     return b.y + (row_number - graph_scroll) * 29;
 }
 static bool graph_panel_commit(int index, json_object *row, unsigned long long rev) {
-    bool ok = SceneEditorDocumentSetSurfaceGraph(
+    bool ok = (composition_interior ? SceneEditorDocumentSetInteriorGraph : SceneEditorDocumentSetSurfaceGraph)(
         index, json_object_to_json_string(get(row, "surface_graph")), rev, status, sizeof(status));
     if (ok)
         snprintf(status, sizeof(status), "Graph updated; Undo available");
     return ok;
 }
 static bool graph_panel_apply(int index, double value) {
-    json_object *row = current(index), *node = graph_node(row);
+    json_object *row = graph_panel_current(index), *node = graph_node(row);
     bool ok = false;
     if (node && editing >= 0 && editing < GRAPH_PARAMETERS &&
         !strcmp(graph_node_id, json_object_get_string(get(node, "id")))) {
@@ -596,7 +596,7 @@ static bool graph_add_kind(int index, json_object *row, const char *kind) {
             json_object_object_add(node, "sharpness", json_object_new_double(2));
     }
     int next = (int)json_object_array_length(nodes);
-    bool ok = SceneEditorDocumentSurfaceGraphAddNode(index, json_object_to_json_string(node),
+    bool ok = SceneEditorDocumentSurfaceGraphAddNodeAt(index, composition_interior, json_object_to_json_string(node),
                                                      graph_picker_revision, status, sizeof(status));
     if (ok) {
         graph_node_index = next;
@@ -627,7 +627,7 @@ static bool graph_panel_click(int index, int x, int y) {
         graph_picker_open(2);
         return true;
     }
-    json_object *row = current(index), *node = graph_node(row);
+    json_object *row = graph_panel_current(index), *node = graph_node(row);
     if (!node) {
         if (row)
             json_object_put(row);
@@ -647,8 +647,7 @@ static bool graph_panel_click(int index, int x, int y) {
         }else snprintf(status,sizeof(status),"Color images use the base_color card");
         handled=true;
     } else if (inside(graph_delete, x, y)) {
-        if (SceneEditorDocumentSurfaceGraphDeleteNode(
-                index, graph_node_id, SceneEditorDocumentRevision(), status, sizeof(status))) {
+        if (SceneEditorDocumentSurfaceGraphDeleteNodeAt(index, composition_interior, graph_node_id, SceneEditorDocumentRevision(), status, sizeof(status))) {
             graph_node_index = 0;
             graph_scroll = 0;
             snprintf(status, sizeof(status), "Node deleted; Undo available");
@@ -766,7 +765,7 @@ static bool graph_panel_event(const SDL_Event *e, int index) {
                 snprintf(status, sizeof(status), "Wait for active rendering before editing");
                 return true;
             }
-            json_object *row = current(index), *node = graph_node(row),
+            json_object *row = graph_panel_current(index), *node = graph_node(row),
                         *nodes = get(get(row, "surface_graph"), "nodes");
             bool ok = false;
             if (graph_picker == 1) {
@@ -782,14 +781,12 @@ static bool graph_panel_event(const SDL_Event *e, int index) {
             } else if (graph_picker == 2)
                 ok = graph_add_kind(index, row, graph_choice_ids[a]);
             else if (graph_picker == 3)
-                ok = SceneEditorDocumentSurfaceGraphConnect(
-                    index, json_object_get_string(get(node, "id")), graph_port(node, graph_input),
+                ok = SceneEditorDocumentSurfaceGraphConnectAt(index, composition_interior, json_object_get_string(get(node, "id")), graph_port(node, graph_input),
                     graph_choice_ids[a], graph_picker_revision, status, sizeof(status));
-            else if(graph_scope)
+            else if(graph_scope && !composition_interior)
                 ok=SceneEditorDocumentSurfaceGraphSetRegionOutput(index,roles[graph_scope],graph_picker==4?"base_color":"roughness",graph_choice_ids[a][0]?graph_choice_ids[a]:NULL,graph_picker_revision,status,sizeof(status));
             else
-                ok = SceneEditorDocumentSurfaceGraphSetOutput(
-                    index, graph_output_keys[graph_picker - 4],
+                ok = SceneEditorDocumentSurfaceGraphSetOutputAt(index, composition_interior, graph_output_keys[graph_picker - 4],
                     graph_choice_ids[a][0] ? graph_choice_ids[a] : NULL, graph_picker_revision,
                     status, sizeof(status));
             if (row)

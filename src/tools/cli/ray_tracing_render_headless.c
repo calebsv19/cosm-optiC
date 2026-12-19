@@ -1202,8 +1202,11 @@ static int run_render(const RayTracingAgentRenderRequest *request,
 
 #include "render/runtime_caustic_photon_receiver_accounting_3d.h"
 
+#include "ray_tracing_mesh_prepare.inc"
 static int run_cli(int argc, char **argv, RayTracingAgentRenderRequest *request,
                    RayTracingHeadlessPreflight *preflight, const char *studio_context) {
+    if (argc >= 2 && !strcmp(argv[1], "--prepare-preview-meshes"))
+        return prepare_preview_meshes(argc - 2, argv + 2);
     if (argc==2 && !strcmp(argv[1],"--shutter-capabilities")) {
         char digest[65];
         if (!ray_tracing_sha256_file(argv[0],digest)) return 2;

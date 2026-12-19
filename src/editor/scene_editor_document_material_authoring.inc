@@ -527,11 +527,33 @@ bool SceneEditorDocumentMaterialDuplicate(int index, unsigned long long revision
                                           size_t size) {
     return SceneEditorDocumentMaterialAssign(index, index, revision, diagnostic, size);
 }
-static json_object *material_graph_copy(int index, unsigned long long revision, char *diagnostic,
+static json_object *interior_sampling(int index){
+    json_object *object=document_object_for_scene_index(index,NULL,0);
+    return document_member(material_ray(object,false),"surface_sampling");
+}
+bool SceneEditorDocumentSetInteriorGraph(int index,const char *text,unsigned long long rev,char *diag,size_t size){
+    if(!material_guard(index,rev,diag,size))return false;
+    json_object *sampling=interior_sampling(index);
+    if(!document_member(sampling,"interior_graph"))return false;
+    json_object *graph=text?json_tokener_parse(text):NULL;
+    if(!RuntimeSurfaceGraphParse(graph,NULL,diag,size)){
+        if(graph)json_object_put(graph);
+        return false;
+    }
+    json_object *copy=material_clone(sampling);
+    if(!copy){json_object_put(graph);return false;}
+    json_object_object_add(copy,"interior_graph",graph);
+    bool ok=SceneEditorDocumentSetSurfaceSampling(index,json_object_to_json_string_ext(
+        copy,JSON_C_TO_STRING_PLAIN),rev,diag,size);
+    json_object_put(copy);
+    return ok;
+}
+static json_object *material_graph_copy(int index, bool interior, unsigned long long revision, char *diagnostic,
                                         size_t size) {
     if (!material_guard(index, revision, diagnostic, size))
         return NULL;
-    json_object *graph = document_member(document_material_row(index), "surface_graph");
+    json_object *graph = interior ? document_member(interior_sampling(index),"interior_graph") :
+                                    document_member(document_material_row(index), "surface_graph");
     if (!graph) {
         document_diag(diagnostic, size, "select a typed graph source for this operation");
         return NULL;
@@ -541,9 +563,9 @@ static json_object *material_graph_copy(int index, unsigned long long revision, 
         document_diag(diagnostic, size, "failed to copy graph source");
     return copy;
 }
-static bool material_publish_graph(int index, json_object *graph, unsigned long long revision,
+static bool material_publish_graph(int index, bool interior, json_object *graph, unsigned long long revision,
                                    char *diagnostic, size_t size) {
-    bool ok = SceneEditorDocumentSetSurfaceGraph(
+    bool ok = (interior ? SceneEditorDocumentSetInteriorGraph : SceneEditorDocumentSetSurfaceGraph)(
         index, json_object_to_json_string_ext(graph, JSON_C_TO_STRING_PLAIN), revision, diagnostic,
         size);
     json_object_put(graph);
@@ -565,7 +587,12 @@ static json_object *material_find_node(json_object *graph, const char *id, size_
 bool SceneEditorDocumentSurfaceGraphAddNode(int index, const char *node_json,
                                             unsigned long long revision, char *diagnostic,
                                             size_t size) {
-    json_object *graph = material_graph_copy(index, revision, diagnostic, size);
+    return SceneEditorDocumentSurfaceGraphAddNodeAt(index, false, node_json, revision, diagnostic, size);
+}
+bool SceneEditorDocumentSurfaceGraphAddNodeAt(int index, bool interior, const char *node_json,
+                                            unsigned long long revision, char *diagnostic,
+                                            size_t size) {
+    json_object *graph = material_graph_copy(index, interior, revision, diagnostic, size);
     if (!graph)
         return false;
     json_object *node = node_json ? json_tokener_parse(node_json) : NULL;
@@ -577,12 +604,17 @@ bool SceneEditorDocumentSurfaceGraphAddNode(int index, const char *node_json,
         return false;
     }
     json_object_array_add(document_member(graph, "nodes"), node);
-    return material_publish_graph(index, graph, revision, diagnostic, size);
+    return material_publish_graph(index, interior, graph, revision, diagnostic, size);
 }
 bool SceneEditorDocumentSurfaceGraphDeleteNode(int index, const char *node_id,
                                                unsigned long long revision, char *diagnostic,
                                                size_t size) {
-    json_object *graph = material_graph_copy(index, revision, diagnostic, size);
+    return SceneEditorDocumentSurfaceGraphDeleteNodeAt(index, false, node_id, revision, diagnostic, size);
+}
+bool SceneEditorDocumentSurfaceGraphDeleteNodeAt(int index, bool interior, const char *node_id,
+                                               unsigned long long revision, char *diagnostic,
+                                               size_t size) {
+    json_object *graph = material_graph_copy(index, interior, revision, diagnostic, size);
     if (!graph)
         return false;
     size_t selected = 0;
@@ -634,7 +666,7 @@ bool SceneEditorDocumentSurfaceGraphDeleteNode(int index, const char *node_id,
         return false;
     }
     json_object_array_del_idx(nodes, selected, 1);
-    return material_publish_graph(index, graph, revision, diagnostic, size);
+    return material_publish_graph(index, interior, graph, revision, diagnostic, size);
 }
 static int material_named_port(json_object *node, const char *port) {
     const char *kind = json_object_get_string(document_member(node, "kind"));
@@ -658,7 +690,12 @@ static int material_named_port(json_object *node, const char *port) {
 bool SceneEditorDocumentSurfaceGraphConnect(int index, const char *node_id, const char *port,
                                             const char *source_node_id, unsigned long long revision,
                                             char *diagnostic, size_t size) {
-    json_object *graph = material_graph_copy(index, revision, diagnostic, size);
+    return SceneEditorDocumentSurfaceGraphConnectAt(index, false, node_id, port, source_node_id, revision, diagnostic, size);
+}
+bool SceneEditorDocumentSurfaceGraphConnectAt(int index, bool interior, const char *node_id, const char *port,
+                                            const char *source_node_id, unsigned long long revision,
+                                            char *diagnostic, size_t size) {
+    json_object *graph = material_graph_copy(index, interior, revision, diagnostic, size);
     if (!graph)
         return false;
     json_object *node = material_find_node(graph, node_id, NULL);
@@ -670,13 +707,19 @@ bool SceneEditorDocumentSurfaceGraphConnect(int index, const char *node_id, cons
     }
     json_object_array_put_idx(document_member(node, "inputs"), (size_t)input,
                               json_object_new_string(source_node_id));
-    return material_publish_graph(index, graph, revision, diagnostic, size);
+    return material_publish_graph(index, interior, graph, revision, diagnostic, size);
 }
 bool SceneEditorDocumentSurfaceGraphSetOutput(int index, const char *output,
                                               const char *source_node_id,
                                               unsigned long long revision, char *diagnostic,
                                               size_t size) {
-    json_object *graph = material_graph_copy(index, revision, diagnostic, size);
+    return SceneEditorDocumentSurfaceGraphSetOutputAt(index, false, output, source_node_id, revision, diagnostic, size);
+}
+bool SceneEditorDocumentSurfaceGraphSetOutputAt(int index, bool interior, const char *output,
+                                              const char *source_node_id,
+                                              unsigned long long revision, char *diagnostic,
+                                              size_t size) {
+    json_object *graph = material_graph_copy(index, interior, revision, diagnostic, size);
     if (!graph)
         return false;
     if (!output || (strcmp(output, "base_color") && strcmp(output, "roughness") && strcmp(output, "dielectric_f0") && !RuntimeSurfaceGraphDetailOutput(output) && !RuntimeSurfaceGraphLayerOutput(output)) ||
@@ -692,12 +735,12 @@ bool SceneEditorDocumentSurfaceGraphSetOutput(int index, const char *output,
         json_object_object_add(outputs, output, json_object_new_string(source_node_id));
     else
         json_object_object_del(outputs, output);
-    return material_publish_graph(index, graph, revision, diagnostic, size);
+    return material_publish_graph(index, interior, graph, revision, diagnostic, size);
 }
 bool SceneEditorDocumentSurfaceGraphSetRegionOutput(int index, const char *face_role,
     const char *output, const char *source_node_id, unsigned long long revision,
     char *diagnostic, size_t size) {
-    json_object *graph=material_graph_copy(index,revision,diagnostic,size);
+    json_object *graph=material_graph_copy(index,false,revision,diagnostic,size);
     if(!graph)return false;
     json_object *object=document_object_for_scene_index(index,diagnostic,size);
     const char *type=json_object_get_string(document_member(object,"object_type"));
@@ -724,7 +767,7 @@ bool SceneEditorDocumentSurfaceGraphSetRegionOutput(int index, const char *face_
         else json_object_object_del(outputs,output);
         if(!json_object_object_length(outputs))json_object_array_del_idx(regions,at,1);
         if(!json_object_array_length(regions))json_object_object_del(graph,"regions");}
-    return material_publish_graph(index,graph,revision,diagnostic,size);
+    return material_publish_graph(index,false,graph,revision,diagnostic,size);
 }
 /* Source reset changes only known response/source parameters, never coordinates,
  * graph wiring, stable IDs, or optional producer metadata. */
@@ -772,7 +815,7 @@ bool SceneEditorDocumentMaterialResetSource(int index, unsigned long long revisi
                 json_object_object_add(node, "sharpness", json_object_new_double(2));
         }
         json_object_put(defaults);
-        return material_publish_graph(index, copy, revision, diagnostic, size);
+        return material_publish_graph(index, false, copy, revision, diagnostic, size);
     }
     /* Retained stack/legacy graph reset is deliberately response-only. Pattern
      * family-specific parameters and pinned image/asset references stay intact. */
@@ -836,7 +879,7 @@ bool SceneEditorDocumentMaterialResetMapping(int index, unsigned long long revis
             document_diag(diagnostic, size, "this source has no coordinate nodes to reset");
             return false;
         }
-        return material_publish_graph(index, copy, revision, diagnostic, size);
+        return material_publish_graph(index, false, copy, revision, diagnostic, size);
     }
     json_object *object = document_object_for_scene_index(index, diagnostic, size);
     json_object *map = document_member(material_ray(object, false), "surface_mapping");

@@ -23,7 +23,8 @@ typedef struct SurfaceSampling {
     Machining machining;
     ScoreField score;
     bool declared, valid, composition, expose_height, interior;
-    double cut_surface[4];
+    double cut_surface[4],cut_f0;
+    CoreSurfaceGraph *cut_program;
     unsigned resident_mip;
     double period[2], normal_strength, height_m, detail_gain;
     RuntimeMaterialPayload3D base;
@@ -48,6 +49,7 @@ static bool surface_preparation_fail(RuntimeSurfacePreparationFailure failure) {
 }
 static const char *sampling_channels[] = {"base_color", "roughness", "normal", "height"};
 static void sampling_free(SurfaceSampling *s) {
+    free(s->cut_program);
     detail_destroy(s->camera);
     sampling_resource_release(s->material_resource);
     for (int c = 0; c < 4; ++c)
@@ -181,11 +183,32 @@ static bool sampling_read(json_object *o, json_object *row, SurfaceSampling *s) 
         return true;
     s->declared = true;
     s->composition = composition_source(row);
-    s->interior=token(decl,"required_capability","optic.stock_interior_v5");
+    bool procedural=token(decl,"required_capability","optic.stock_graph_v6");
+    s->interior=procedural || token(decl,"required_capability","optic.stock_interior_v5");
     bool physical=s->interior || token(decl,"required_capability","optic.stock_exposure_v4");
     json_object *surface=NULL;
-    if(json_object_object_get_ex(decl,"interior_v1",&surface)!=s->interior)return false;
-    if(s->interior){
+    if(json_object_object_get_ex(decl,"interior_v1",&surface)!=(s->interior && !procedural))return false;
+    json_object *graph=NULL;
+    if(json_object_object_get_ex(decl,"interior_graph",&graph)!=procedural)return false;
+    s->cut_f0=-1;
+    if(procedural){
+        if(!token(graph,"required_capability","optic.surface_graph_v1") &&
+           !token(graph,"required_capability","optic.surface_mask_ramp_v1") &&
+           !token(graph,"required_capability","optic.opaque_finish_mix_v1"))return false;
+        s->cut_program=calloc(1,sizeof(*s->cut_program));
+        if(!s->cut_program || !RuntimeSurfaceGraphParse(graph,s->cut_program,NULL,0))return false;
+        json_object *outputs=field(graph,"outputs");
+        json_object_object_foreach(outputs,key,source) {
+            if(!strcmp(key,"base_color") || !strcmp(key,"roughness"))continue;
+            if(strcmp(key,"dielectric_f0"))return false;
+            json_object *nodes=field(graph,"nodes");
+            for(size_t k=0;k<json_object_array_length(nodes);k++){
+                json_object *node=json_object_array_get_idx(nodes,k);
+                if(json_object_equal(source,field(node,"id")))
+                    s->cut_f0=json_object_get_double(field(node,"value"));
+            }
+        }
+    }else if(s->interior){
         const char *keys[]={"interior_red","interior_green","interior_blue","interior_roughness"};
         if(!json_object_is_type(surface,json_type_object) || json_object_object_length(surface)!=4)return false;
         for(int k=0;k<4;k++)
@@ -217,7 +240,7 @@ static bool sampling_read(json_object *o, json_object *row, SurfaceSampling *s) 
     if (!json_object_is_type(decl, json_type_object) ||
         (!v2 && !token(decl, "required_capability", "optic.surface_sampling_v1")) ||
         !json_object_is_type(field(decl, "version"), json_type_int) ||
-        json_object_get_int64(field(decl, "version")) != (s->interior?5:physical?4:s->expose_height?3:v2?2:1) || !token(decl, "filter", "trilinear") ||
+        json_object_get_int64(field(decl, "version")) != (procedural?6:s->interior?5:physical?4:s->expose_height?3:v2?2:1) || !token(decl, "filter", "trilinear") ||
         !token(decl, "address", "repeat") || !token(decl, "color_space", "linear") ||
         !vector(decl, "period_tiles", s->period, 2) || !mapping(o) ||
         field(o, "procedural_solid_material_ref") || field(row, "authored_texture") ||

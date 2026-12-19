@@ -100,9 +100,31 @@ static bool family_apply_finish(int index,json_object *object,const char *name,
     json_object *copy=material_clone(src);
     if(!copy)return false;
     json_object *existing=finish_record(copy);
+    if(!strcmp(name,"finish_graph")){
+        json_object *v=document_member(copy,"interior_v1");
+        if(!v || !document_member(copy,"exposure_stock_v1")){
+            document_diag(diag,size,"Assign a cut interior before converting it to a graph.");
+            json_object_put(copy);
+            return false;
+        }
+        json_object *g=json_tokener_parse("{\"version\":1,\"required_capability\":\"optic.surface_graph_v1\",\"color_space\":\"linear\",\"nodes\":[{\"id\":\"cut_color\",\"kind\":\"color\"},{\"id\":\"cut_rough\",\"kind\":\"scalar\"}],\"outputs\":{\"base_color\":\"cut_color\",\"roughness\":\"cut_rough\"}}");
+        if(!g)goto fail;
+        json_object *nodes=document_member(g,"nodes"),*rgb=json_object_new_array();
+        const char *channels[]={"interior_red","interior_green","interior_blue"};
+        for(int k=0;k<3;k++)json_object_array_add(rgb,json_object_get(document_member(v,channels[k])));
+        json_object_object_add(json_object_array_get_idx(nodes,0),"value",rgb);
+        json_object_object_add(json_object_array_get_idx(nodes,1),"value",json_object_get(document_member(v,"interior_roughness")));
+        json_object_object_del(copy,"interior_v1");
+        json_object_object_add(copy,"interior_graph",g);
+        json_object_object_add(copy,"version",json_object_new_int(6));
+        json_object_object_add(copy,"required_capability",json_object_new_string("optic.stock_graph_v6"));
+        bool ok=SceneEditorDocumentSetSurfaceSampling(index,json_object_to_json_string(copy),revision,diag,size);
+        json_object_put(copy);
+        return ok;
+    }
     bool interior=!strcmp(name,"finish_interior");
     if(interior || !strcmp(name,"finish_inherit_interior")){
-        if(!document_member(copy,"exposure_stock_v1") || interior==!!document_member(copy,"interior_v1")){
+        if(!document_member(copy,"exposure_stock_v1") || interior==(document_member(copy,"interior_v1") || document_member(copy,"interior_graph"))){
             document_diag(diag,size,"Cut the stock first, then select a different interior mode.");
             json_object_put(copy);
             return false;
@@ -115,7 +137,7 @@ static bool family_apply_finish(int index,json_object *object,const char *name,
             json_object_object_add(surface,"interior_blue",json_object_new_double(.09));
             json_object_object_add(surface,"interior_roughness",json_object_new_double(.65));
             json_object_object_add(copy,"interior_v1",surface);
-        }else json_object_object_del(copy,"interior_v1");
+        }else {json_object_object_del(copy,"interior_v1");json_object_object_del(copy,"interior_graph");}
         json_object_object_add(copy,"version",json_object_new_int(interior?5:4));
         json_object_object_add(copy,"required_capability",json_object_new_string(
             interior?"optic.stock_interior_v5":"optic.stock_exposure_v4"));
@@ -142,6 +164,7 @@ static bool family_apply_finish(int index,json_object *object,const char *name,
             json_object_object_add(stock,"loss_mm",json_object_new_double(0));
         } else {
             json_object_object_del(copy,"exposure_stock_v1");
+            json_object_object_del(copy,"interior_graph");
             json_object_object_del(copy,"interior_v1");
         }
         json_object_object_add(copy,"version",json_object_new_int(cut?4:3));

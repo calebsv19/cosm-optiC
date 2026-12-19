@@ -44,7 +44,26 @@ static bool composition_row(json_object *row) {
 }
 static bool composition_index(int index) {json_object *row=current(index);bool yes=composition_row(row);if(row)json_object_put(row);return yes;}
 static bool composition_resources;
-static SDL_Rect composition_tabs[2];
+static bool composition_interior;
+static SDL_Rect composition_tabs[3];
+static json_object *interior_source(int index){
+    size_t size=SceneEditorDocumentSurfaceSamplingJSONSize(index);
+    char *text=size?malloc(size):NULL;
+    json_object *sampling=text && SceneEditorDocumentGetSurfaceSamplingJSON(index,text,size)?json_tokener_parse(text):NULL;
+    free(text);
+    json_object *g=sampling?json_object_get(get(sampling,"interior_graph")):NULL;
+    if(sampling)json_object_put(sampling);
+    return g;
+}
+static json_object *graph_panel_current(int index){
+    json_object *row=current(index);
+    if(row && composition_interior){
+        json_object *g=interior_source(index);
+        if(!g){json_object_put(row);return NULL;}
+        json_object_object_add(row,"surface_graph",g);
+    }
+    return row;
+}
 static bool inside(SDL_Rect r,int x,int y) {return r.w>0 && x>=r.x && x<r.x+r.w && y>=r.y && y<r.y+r.h;}
 static void cancel(void) {editing=-1;do{scene_editor_shared_field_end(draft);SDL_StopTextInput();}while(0);}
 static void draw(SDL_Renderer* r,SDL_Rect b,const char* text,bool active) {
@@ -86,7 +105,7 @@ void SceneEditorSurfaceMaterialPanelInvalidateControls(void) {
     resource_invalidate();
 }
 int SceneEditorSurfaceMaterialPanelRender(SDL_Renderer* r,SDL_Rect b,int index) {
-    if(selected!=index) {cancel();graph_panel_reset();resource_reset();composition_resources=false;selected=index;scope=layer_index=graph_node_index=0;}
+    if(selected!=index) {cancel();graph_panel_reset();resource_reset();composition_resources=composition_interior=false;selected=index;scope=layer_index=graph_node_index=0;}
     memset(fields,0,sizeof(fields));scope_rect=layer_rect=enable_rect=reset_rect=(SDL_Rect){0};
     if(SceneEditorSurfaceMaterialSection()==1 && SceneEditorSolidGraphAttached(index)) return solid_render(r,b,index);
     solid_end();
@@ -120,7 +139,17 @@ int SceneEditorSurfaceMaterialPanelRender(SDL_Renderer* r,SDL_Rect b,int index) 
     if(section==1 && composition) {
         SDL_Rect clip;if(SDL_RenderIsClipEnabled(r)){SDL_RenderGetClipRect(r,&clip);SDL_IntersectRect(&b,&clip,&b);}
         if(b.h<29){json_object_put(row);return b.y;}
-        for(int i=0;i<2;++i){composition_tabs[i]=(SDL_Rect){b.x+i*(b.w/2),b.y,b.w/2-2,25};SceneEditorSharedUiPanelButton(r,400,384+(i),composition_tabs[i],i?"Image resources":"Graph",composition_resources==(i==1),true);}
+        json_object *interior=interior_source(index);
+        if(!interior && composition_interior){cancel();graph_panel_reset();composition_interior=false;}
+        int tabs=interior?3:2;
+        for(int i=0;i<tabs;i++){
+            composition_tabs[i]=(SDL_Rect){b.x+i*(b.w/tabs),b.y,b.w/tabs-2,25};
+            SceneEditorSharedUiPanelButton(r,400,384+i,composition_tabs[i],
+                i==2?"Interior":i?(interior?"Maps":"Image resources"):"Graph",
+                i==(composition_interior?2:composition_resources?1:0),true);
+        }
+        if(composition_interior)json_object_object_add(row,"surface_graph",interior);
+        else if(interior)json_object_put(interior);
         b.y+=29;b.h-=29;
         if(composition_resources){int end=resource_render(r,b,index);json_object_put(row);return end;}
     }
@@ -195,8 +224,8 @@ bool SceneEditorSurfaceMaterialPanelEvent(const SDL_Event* e,int index) {
     if(SceneEditorSurfaceMaterialSection()==3)return inspection_event(e,index);
     if(SceneEditorSurfaceMaterialSection()==0)return SceneEditorOpticalResponsePanelEvent(e,index);
     if(e->type==SDL_MOUSEBUTTONDOWN && e->button.button==SDL_BUTTON_LEFT)
-        for(int i=0;i<2;++i)if(inside(composition_tabs[i],e->button.x,e->button.y)){
-            cancel();graph_panel_reset();resource_reset();composition_resources=i==1;return true;}
+        for(int i=0;i<3;++i)if(inside(composition_tabs[i],e->button.x,e->button.y)){
+            cancel();graph_panel_reset();resource_reset();composition_resources=i==1;composition_interior=i==2;graph_node_index=0;return true;}
     if(resource_event(e,index))return true;
     if(SceneEditorSurfaceMaterialSection()==1 && composition_index(index) && composition_resources)return false;
     if(SceneEditorSurfaceMaterialSection()==2 && (!RuntimeSurfaceGraphActive(index) || composition_index(index)))
@@ -258,6 +287,7 @@ bool SceneEditorSurfaceMaterialPanelActive(void) {return solid_editing>=0 || edi
 bool SceneEditorSurfaceMaterialPanelControl(const char* name,SDL_Rect* out) {
     if(SceneEditorOpticalResponsePanelControl(name,out))return true;
     if(!name || !out) return false;
+    if(!strcmp(name,"composition:interior")){*out=composition_tabs[2];return out->w>0;}
     if(!strcmp(name,"composition:graph") || !strcmp(name,"composition:resources")){*out=composition_tabs[!strcmp(name,"composition:resources")];return out->w>0;}
     if(!strcmp(name,"solid_canvas")) { *out=canvas_tab; return out->w>0; }
     if(!strcmp(name,"solid_add")) { *out=canvas_actions[1]; return out->w>0; }

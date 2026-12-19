@@ -53,6 +53,45 @@ static bool stock_faces(json_object *mesh,Vec3 *p,Vec3 *q,size_t n,bool detach_c
 }
 /* Derive only from the pinned original, including after undo or reopening. */
 #include "scene_editor_exposure_mesh.inc"
+/* Refinement appends children in split order. Repack faces and their
+ * per-corner attributes together so every original material span stays contiguous. */
+static bool stock_groups(json_object *groups,json_object *mesh){
+    if(!json_object_is_type(groups,json_type_array))return false;
+    size_t count=json_object_array_length(groups);
+    if(!count || count>256)return false;
+    json_object *faces=document_member(mesh,"triangles");
+    json_object *attr=document_member(mesh,"surface_attributes");
+    json_object *corners=document_member(attr,"corners");
+    size_t n=json_object_array_length(faces);
+    json_object *sorted=json_object_new_array(),*uv=json_object_new_array();
+    bool ok=false;
+    if(!sorted || !uv)goto done;
+    for(size_t g=0;g<count;g++){
+        json_object *group=json_object_array_get_idx(groups,g);
+        json_object *id=document_member(group,"group_id"),*span=document_member(group,"triangle_span");
+        if(!json_object_is_type(span,json_type_object)||!json_object_is_type(id,json_type_string))goto done;
+        for(size_t j=0;j<g;j++)if(json_object_equal(id,document_member(json_object_array_get_idx(groups,j),"group_id")))goto done;
+        size_t start=json_object_array_length(sorted);
+        for(size_t i=0;i<n;i++){
+            json_object *face=json_object_array_get_idx(faces,i);
+            if(!json_object_equal(id,document_member(face,"surface_group_id")))continue;
+            json_object_array_add(sorted,json_object_get(face));
+            for(int k=0;k<3;k++)json_object_array_add(uv,json_object_get(json_object_array_get_idx(corners,3*i+k)));
+        }
+        size_t length=json_object_array_length(sorted)-start;
+        if(!length)goto done;
+        json_object_object_add(span,"start",json_object_new_int((int)start));
+        json_object_object_add(span,"count",json_object_new_int((int)length));
+    }
+    if(json_object_array_length(sorted)!=n || json_object_array_length(uv)!=3*n)goto done;
+    json_object_object_add(mesh,"triangles",json_object_get(sorted));
+    json_object_object_add(attr,"corners",json_object_get(uv));
+    ok=true;
+done:
+    if(sorted)json_object_put(sorted);
+    if(uv)json_object_put(uv);
+    return ok;
+}
 static bool stock_modify(int index,json_object *object,json_object *sampling,char created[PATH_MAX]){
     json_object *h=document_member(sampling,"history_v1");
     json_object *old=document_member(material_ray(object,false),"surface_sampling");
@@ -64,7 +103,7 @@ static bool stock_modify(int index,json_object *object,json_object *sampling,cha
     json_object *stock=document_member(sampling,"exposure_stock_v1");
     json_object *previous=document_member(old,"exposure_stock_v1");
     bool restore=previous && !stock;
-    bool interior=stock && document_member(sampling,"interior_v1");
+    bool interior=stock && (document_member(sampling,"interior_v1") || document_member(sampling,"interior_graph"));
     json_object *history=h;
     if(stock || restore) {
         if(document_member(h,"loss_mm") || document_member(prior,"loss_mm"))return false;
@@ -92,7 +131,7 @@ static bool stock_modify(int index,json_object *object,json_object *sampling,cha
     if(!current || (pinned ? strcmp(pinned,sha) : strcmp(current,source)))return false;
     /* Color, coat and texture priority edits do not require re-tessellation. */
     if(stock && previous && pinned && json_object_equal(previous,stock) &&
-       interior==!!document_member(old,"interior_v1") &&
+       interior==(document_member(old,"interior_v1") || document_member(old,"interior_graph")) &&
        (!interior || json_object_equal(history,document_member(stock,"baked_history"))) &&
        json_object_equal(document_member(stock,"chart"),document_member(material_ray(object,false),"surface_mapping")) &&
        json_object_equal(document_member(stock,"period"),document_member(sampling,"period_tiles")) &&
@@ -187,10 +226,7 @@ static bool stock_modify(int index,json_object *object,json_object *sampling,cha
         depth=calloc(n,sizeof *depth);
         if(!depth || !exposure_mesh(&chart,mesh,sampling,stock,(int)n,depth))goto done;
         json_object *groups=document_member(asset,"surface_groups");
-        if(!json_object_is_type(groups,json_type_array) || json_object_array_length(groups)!=1)goto done;
-        json_object *span=document_member(json_object_array_get_idx(groups,0),"triangle_span");
-        if(!json_object_is_type(span,json_type_object))goto done;
-        json_object_object_add(span,"count",json_object_new_int((int)json_object_array_length(document_member(mesh,"triangles"))));
+        if(!stock_groups(groups,mesh))goto done;
     }
     double mask_limit=stock?.001*stock_number(document_member(stock,"exposure_depth_mm")):0;
     if((cut || stock) && !trace_cut(mesh,&log,p,q,(int)n,depth,mask_limit,interior))goto done;

@@ -29,6 +29,37 @@ static bool stock_disjoint(const Vec3 a[3],const Vec3 b[3]){
     }
     return false;
 }
+/* Ignore only the legitimate shared point or edge, not the entire
+ * incident pair. Clip a small collar from A and test its remaining polygon. */
+static bool stock_pair_clear(const Vec3 a[3],const Vec3 b[3],unsigned shared){
+    if(!shared)return stock_disjoint(a,b);
+    if(shared==7)return false;
+    if((shared & (shared-1))!=0){
+        /* Two non-coplanar triangles can only meet along their common
+         * edge. In the coplanar case the opposite vertices must straddle it. */
+        int k=shared==3?2:shared==5?1:0;
+        Vec3 start=a[(k+1)%3],edge=vec3_sub(a[(k+2)%3],start);
+        Vec3 n=vec3_cross(edge,vec3_sub(a[k],start));
+        for(int t=0;t<3;t++){
+            Vec3 rel=vec3_sub(b[t],start);
+            if(fabs(vec3_dot(n,rel))>1e-11*vec3_length(n))return true;
+            if(vec3_dot(n,vec3_cross(edge,rel))<0)return true;
+        }
+        return false;
+    }
+    Vec3 poly[4];
+    int n=0;
+    for(int k=0;k<3;k++){
+        int j=(k+1)%3;
+        bool from=(shared>>k)&1,to=(shared>>j)&1;
+        if(!from)poly[n++]=a[k];
+        if(from!=to){
+            Vec3 origin=from?a[k]:a[j],dest=from?a[j]:a[k];
+            poly[n++]=vec3_add(origin,vec3_scale(vec3_sub(dest,origin),1e-6));
+        }
+    }
+    return stock_disjoint(poly,b) && (n==3 || stock_disjoint((Vec3[]){poly[0],poly[2],poly[3]},b));
+}
 typedef struct StockBox {double lo[3],hi[3];bool moved;} StockBox;
 static bool stock_clearance(const TraceFace *faces,int count,const Vec3 *p,const Vec3 *q){
     StockBox *box=calloc(count,sizeof *box);
@@ -52,11 +83,12 @@ static bool stock_clearance(const TraceFace *faces,int count,const Vec3 *p,const
             if(box[i].hi[k]<box[j].lo[k] || box[j].hi[k]<box[i].lo[k]){skip=true;break;}
         if(skip)continue;
         Vec3 a[3],b[3];
+        unsigned shared=0;
         for(int k=0;k<3;k++){
             a[k]=q[faces[i].v[k]];b[k]=q[faces[j].v[k]];
-            for(int t=0;t<3;t++)if(faces[i].v[k]==faces[j].v[t])skip=true;
+            for(int t=0;t<3;t++)if(faces[i].v[k]==faces[j].v[t])shared|=1u<<k;
         }
-        if(!skip && !stock_disjoint(a,b)){valid=false;break;}
+        if(!stock_pair_clear(a,b,shared)){valid=false;break;}
     }
     free(box);
     return valid;
