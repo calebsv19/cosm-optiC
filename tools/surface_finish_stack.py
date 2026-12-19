@@ -38,7 +38,7 @@ def append_instance(graph, package, key, prefix, edits=None):
                 'Publish leaf parameters only')
         node.update(copy.deepcopy(changes))
         node['id'] = bindings[name] = prefix+'_'+name
-        require(len(dest['nodes'])<32 and all(n['id']!=node['id'] for n in dest['nodes']),
+        require(len(dest['nodes'])<64 and all(n['id']!=node['id'] for n in dest['nodes']),
                 'Full root or duplicate parameter')
         dest['nodes'].append(node)
         labels[node['id']] = label

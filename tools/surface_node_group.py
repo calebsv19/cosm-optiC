@@ -69,7 +69,7 @@ def instantiate(graph, package, prefix, slot=None, edits=None, name=None):
     taken = set(ports(slot).values()) & dest['outputs'].keys()
     require(not taken, 'Occupied slot. Disconnect its outputs before inserting a group')
     source = copy.deepcopy(package['nodes'])
-    require(len(source)+len(dest['nodes'])<=32,'Graph exceeds 32 nodes after expansion')
+    require(len(source)+len(dest['nodes'])<=64,'Graph exceeds 64 nodes after expansion')
     ids = {n['id']: prefix+'_'+n['id'] for n in source}
     require(len(ids)==len(source) and not set(ids.values()).intersection(n['id'] for n in dest['nodes']),
             'Duplicate node ID or instance prefix')
