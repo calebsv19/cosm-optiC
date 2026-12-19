@@ -136,3 +136,9 @@ Version 0.9.0 adds mask shaping (coverage and smooth edge width) and linear RGB 
 segments. A segment takes two color inputs and one scalar factor. Ordered stops clamp
 the result outside the interval. Chain segments to add stops. Zero mask width selects
 a hard threshold, and coverage endpoints select constant zero and one.
+
+Version 1.0.0 supports 64 nodes, including image inputs. The inline program and
+input arrays have changed size. Rebuild all consumers and the library together.
+New graph entry points carry the ABI suffix at link time. Serialized graphs keep
+their original operators and outputs. Readers limited to 32 nodes must reject
+larger documents before editing or rendering them.

@@ -3,7 +3,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#define CORE_SURFACE_GRAPH_MAX_NODES 32
+#define CORE_SURFACE_GRAPH_MAX_NODES 64
+/* ABI 1 requires matching consumers. A mismatched library fails at link time. */
+#define core_surface_graph_prepare core_surface_graph_prepare_abi1
+#define core_surface_graph_evaluate core_surface_graph_evaluate_abi1
+#define core_surface_graph_evaluate_with_inputs core_surface_graph_evaluate_with_inputs_abi1
 /* Pure, bounded program. Inputs refer to node indices; storage order is arbitrary. */
 typedef enum {
     CORE_SG_SCALAR,

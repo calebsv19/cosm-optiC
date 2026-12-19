@@ -160,7 +160,26 @@ static void composition_oracle(void) {
     assert(out.roughness == .2);
 }
 
+static void test_full_capacity(void) {
+    CoreSurfaceGraph g = {.count=CORE_SURFACE_GRAPH_MAX_NODES, .color_output=0, .roughness_output=1};
+    g.nodes[0].kind=CORE_SG_COLOR;
+    for (size_t i=1;i<g.count-1;i++)
+        g.nodes[i]=(CoreSurfaceGraphNode){.kind=CORE_SG_MULTIPLY,.inputs={(int)i+1,(int)g.count-1}};
+    g.nodes[g.count-1]=(CoreSurfaceGraphNode){.kind=CORE_SG_IMAGE_SCALAR,.resource=CORE_SG_RESOURCE_ROUGHNESS};
+    CoreSurfaceGraphInputs inputs={0};
+    inputs.nodes[g.count-1]=(CoreSurfaceGraphInput){.kind=CORE_SG_IMAGE_SCALAR,.valid=true,.value={.99}};
+    CoreSurfaceGraphQuery q={0};
+    CoreSurfaceGraphResult r;
+    assert(core_surface_graph_prepare(&g,NULL,0));
+    assert(core_surface_graph_evaluate_with_inputs(&g,&q,&inputs,&r));
+    assert(fabs(r.roughness-pow(.99,g.count-1))<1e-12);
+    g.nodes[g.count-2].inputs[0]=1;
+    assert(!core_surface_graph_prepare(&g,NULL,0));
+    g.count++;
+    assert(!core_surface_graph_prepare(&g,NULL,0));
+}
 int main(void) {
+    test_full_capacity();
     composition_oracle();
     noise_periodic_oracle();
     CoreSurfaceGraph g = {0};
@@ -213,7 +232,7 @@ int main(void) {
     bad.nodes[3].inputs[0] = 99;
     assert(!core_surface_graph_prepare(&bad, diagnostic, sizeof(diagnostic)));
     bad = g;
-    bad.count = 33;
+    bad.count = CORE_SURFACE_GRAPH_MAX_NODES + 1;
     assert(!core_surface_graph_prepare(&bad, diagnostic, sizeof(diagnostic)));
     g.nodes[3].kind = CORE_SG_NOISE3D;
     g.nodes[3].seed = 123;
