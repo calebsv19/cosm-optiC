@@ -337,6 +337,12 @@ static void test_continuous_hit_program(void) {
     feature_field.features[0].rim_width = 0.2;
     feature_field.features[0].feature_id = 24u;
     assert(ProceduralSurfaceFeatureFieldV1_BuildIndex(&feature_field));
+    assert(!program.feature_field);
+    assert(ProceduralSolidMaterialRuntimeProgramV1_AttachFeatureField(
+        &program, &feature_field));
+    assert(program.feature_field && program.feature_field != &feature_field);
+    assert(program.feature_field->grid_index_count == feature_field.grid_index_count);
+    assert(!ProceduralSolidMaterialRuntimeProgramV1_AttachFeatureField(&program, NULL));
     assert(ProceduralSolidMaterialRuntimeProgramV1_AttachFeatureField(
         &program, &feature_field));
     curve_field.segment_count = 1u;
@@ -354,6 +360,12 @@ static void test_continuous_hit_program(void) {
         .depth_start = .08, .depth_end = .08,
         .edge_softness = .1, .rim_width = .16};
     assert(ProceduralSurfaceFeatureCurveFieldV1_BuildIndex(&curve_field));
+    assert(!program.curve_field);
+    assert(ProceduralSolidMaterialRuntimeProgramV1_AttachCurveField(
+        &program, &curve_field));
+    assert(program.curve_field && program.curve_field != &curve_field);
+    assert(program.curve_field->grid_index_count == curve_field.grid_index_count);
+    assert(!ProceduralSolidMaterialRuntimeProgramV1_AttachCurveField(&program, NULL));
     assert(ProceduralSolidMaterialRuntimeProgramV1_AttachCurveField(
         &program, &curve_field));
     assert(memcmp(vertices, original_vertices, sizeof(vertices)) == 0);

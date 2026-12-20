@@ -215,6 +215,14 @@ static int runtime_mesh_asset_cache_slot_for(const char* asset_id, const char* p
     return (int)slot;
 }
 
+static _Thread_local bool one_shot_documents;
+
+bool ray_tracing_runtime_mesh_assets_set_one_shot(bool enabled) {
+    const bool previous = one_shot_documents;
+    one_shot_documents = enabled;
+    return previous;
+}
+
 bool runtime_mesh_asset_load_document_cached(const char* resolved_path,
                                                     const char* asset_id,
                                                     char source_sha256[65],
@@ -361,6 +369,16 @@ bool runtime_mesh_asset_load_document_cached(const char* resolved_path,
     }
 
 document_loaded:
+    /* Both JSON and validated pack loads own their arrays here. Move
+     * the missed document before publishing a cache entry. The loader
+     * deduplicates instances, and the set now owns all cleanup. */
+    if (one_shot_documents) {
+        *out_document = entry->document;
+        memset(entry, 0, sizeof(*entry));
+        g_runtime_mesh_asset_timing.asset_load_total_ms +=
+            runtime_mesh_asset_elapsed_ms_since(&load_start);
+        return true;
+    }
     memcpy(entry->source_sha256, source_sha256, 65);
     snprintf(entry->asset_id, sizeof(entry->asset_id), "%s", asset_id);
     snprintf(entry->path, sizeof(entry->path), "%s", resolved_path);

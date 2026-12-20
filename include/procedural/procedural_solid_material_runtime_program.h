@@ -36,9 +36,9 @@ typedef struct ProceduralSolidMaterialRuntimeProgramV1 {
     ProceduralSolidMaterialGeometryInputs *corner_inputs;
     size_t *corner_vertex_indices;
     bool feature_field_valid;
-    ProceduralSurfaceFeatureFieldV1 feature_field;
+    ProceduralSurfaceFeatureFieldV1 *feature_field;
     bool curve_field_valid;
-    ProceduralSurfaceFeatureCurveFieldV1 curve_field;
+    ProceduralSurfaceFeatureCurveFieldV1 *curve_field;
     bool wood_grain_valid;
     ProceduralSurfaceWoodGrainFieldV1 wood_grain;
 } ProceduralSolidMaterialRuntimeProgramV1;

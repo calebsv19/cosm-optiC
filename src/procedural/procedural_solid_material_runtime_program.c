@@ -39,6 +39,8 @@ void ProceduralSolidMaterialRuntimeProgramV1_Init(
 void ProceduralSolidMaterialRuntimeProgramV1_Free(
     ProceduralSolidMaterialRuntimeProgramV1 *program) {
     if (!program) return;
+    free(program->feature_field);
+    free(program->curve_field);
     free(program->corner_inputs);
     free(program->corner_vertex_indices);
     memset(program, 0, sizeof(*program));
@@ -143,7 +145,11 @@ bool ProceduralSolidMaterialRuntimeProgramV1_AttachFeatureField(
     if (!program || !program->valid || !field ||
         !ProceduralSurfaceFeatureFieldV1_Validate(field) ||
         field->grid_index_count == 0u) return false;
-    program->feature_field = *field;
+    if (!program->feature_field) {
+        program->feature_field = malloc(sizeof(*field));
+        if (!program->feature_field) return false;
+    }
+    *program->feature_field = *field;
     program->feature_field_valid = true;
     return true;
 }
@@ -189,7 +195,11 @@ bool ProceduralSolidMaterialRuntimeProgramV1_AttachCurveField(
     if (!program || !program->valid || !field ||
         !ProceduralSurfaceFeatureCurveFieldV1_Validate(field) ||
         field->grid_index_count == 0u) return false;
-    program->curve_field = *field;
+    if (!program->curve_field) {
+        program->curve_field = malloc(sizeof(*field));
+        if (!program->curve_field) return false;
+    }
+    *program->curve_field = *field;
     program->curve_field_valid = true;
     return true;
 }
@@ -259,7 +269,7 @@ bool ProceduralSolidMaterialRuntimeProgramV1_EvaluateTriangleHit(
             sample.geometry.normal_y * sample.geometry.normal_y +
             sample.geometry.normal_z * sample.geometry.normal_z);
         if (!isfinite(normal_length) || normal_length <= 1e-12) return false;
-        if (!ProceduralSurfaceFeatureFieldV1_Sample(&program->feature_field,
+        if (!ProceduralSurfaceFeatureFieldV1_Sample(program->feature_field,
                 (ProceduralSurfaceFeatureVec3){sample.geometry.object_x,
                     sample.geometry.object_y, sample.geometry.object_z},
                 (ProceduralSurfaceFeatureVec3){sample.geometry.normal_x / normal_length,
@@ -275,7 +285,7 @@ bool ProceduralSolidMaterialRuntimeProgramV1_EvaluateTriangleHit(
             sample.geometry.normal_y * sample.geometry.normal_y +
             sample.geometry.normal_z * sample.geometry.normal_z);
         if (!isfinite(normal_length) || normal_length <= 1e-12 ||
-            !ProceduralSurfaceFeatureCurveFieldV1_Sample(&program->curve_field,
+            !ProceduralSurfaceFeatureCurveFieldV1_Sample(program->curve_field,
                 (ProceduralSurfaceFeatureVec3){sample.geometry.object_x,
                     sample.geometry.object_y, sample.geometry.object_z},
                 (ProceduralSurfaceFeatureVec3){sample.geometry.normal_x / normal_length,

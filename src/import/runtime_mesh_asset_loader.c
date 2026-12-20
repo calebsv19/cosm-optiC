@@ -462,7 +462,23 @@ static bool runtime_mesh_asset_append_instance(RayTracingRuntimeMeshAssetSet* se
     return true;
 }
 
+/* Each mesh row contributes at most one asset, including object-scoped
+ * variants. Reserve once before loading so documents never move. */
+static int runtime_mesh_asset_capacity(json_object *objects) {
+    int count = 0;
+    const size_t rows = json_object_array_length(objects);
+    for (size_t i = 0; i < rows; ++i) {
+        json_object *row = json_object_array_get_idx(objects, i);
+        if (!json_object_is_type(row, json_type_object)) continue;
+        const char *type = runtime_mesh_asset_string_field(row, "object_type");
+        if (type && !strcmp(type, "mesh_asset_instance") &&
+            ++count == RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS) break;
+    }
+    return count;
+}
+
 static bool runtime_mesh_asset_load_unique_asset(const char* runtime_scene_path,
+                                                 int capacity,
                                                  const char* graph_owner,
                                                  const char* asset_id,
                                                  const char* explicit_runtime_path,
@@ -492,7 +508,7 @@ static bool runtime_mesh_asset_load_unique_asset(const char* runtime_scene_path,
         runtime_mesh_asset_diag(out_diagnostics, out_diagnostics_size, "mesh asset id missing");
         return false;
     }
-    if (set->asset_count >= RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS) {
+    if (set->asset_count >= capacity) {
         runtime_mesh_asset_diag(out_diagnostics, out_diagnostics_size, "too many mesh assets");
         return false;
     }
@@ -532,17 +548,12 @@ static bool runtime_mesh_asset_load_unique_asset(const char* runtime_scene_path,
         snprintf(out_resolved_path, out_resolved_path_size, "%s", resolved_path);
     }
 
-    if (set->asset_count == 1 && set->assets == &set->inline_asset) {
-        /* Allocate once. Addresses of previously loaded documents must stay
-         * stable after publishing the set to renderer and editor consumers. */
-        RayTracingRuntimeMeshAsset *assets =
-            calloc(RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS, sizeof(*assets));
+    if (!set->asset_count && capacity > 1) {
+        RayTracingRuntimeMeshAsset *assets = calloc((size_t)capacity, sizeof(*assets));
         if (!assets) {
             runtime_mesh_asset_diag(out_diagnostics, out_diagnostics_size, "mesh table allocation failed");
             return false;
         }
-        assets[0] = set->inline_asset;
-        memset(&set->inline_asset, 0, sizeof(set->inline_asset));
         set->assets = assets;
     }
     /* The inline slot starts zeroed by set_init, and subsequent slots
@@ -614,6 +625,9 @@ void ray_tracing_runtime_mesh_asset_set_free(RayTracingRuntimeMeshAssetSet* set)
         free(set->assets[i].procedural_solid_composed_triangle_materials);
         ProceduralSolidMaterialRuntimeProgramV1_Free(
             &set->assets[i].procedural_solid_material_runtime_program);
+        free(set->assets[i].procedural_surface_feature_field);
+        free(set->assets[i].procedural_surface_feature_curve_field);
+        free(set->assets[i].procedural_solid_authored_material_dependencies);
         ProceduralImportedSurfaceRegionV1_Free(
             &set->assets[i].procedural_imported_surface_region);
         for (size_t selector = 0u;
@@ -830,6 +844,7 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
     if (json_object_object_get_ex(root, "world_scale", &world_scale_obj)) {
         world_scale = json_object_get_double(world_scale_obj);
     }
+    const int capacity = runtime_mesh_asset_capacity(objects);
     json_object* bindings = NULL;
     if (!runtime_mesh_asset_index_bindings(root, &bindings)) {
         runtime_mesh_asset_diag(out_diagnostics, out_diagnostics_size, "mesh binding index allocation failed");
@@ -900,6 +915,7 @@ static bool ray_tracing_runtime_mesh_assets_load_scene_file_with_options(
         const char *scope = runtime_mesh_asset_string_field(variant, "scope");
         const char *graph_owner = scope && strcmp(scope, "object") == 0 ? object_id : "";
         if (!runtime_mesh_asset_load_unique_asset(runtime_scene_path,
+                                                 capacity,
                                                  graph_owner,
                                                  asset_id,
                                                  explicit_runtime_path,

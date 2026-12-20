@@ -12,6 +12,15 @@
 #include "render/runtime_ray_3d.h"
 #include "render/runtime_triangle_bvh_3d.h"
 
+static _Thread_local bool single_frame_geometry;
+static uint64_t single_frame_transfers;
+
+bool runtime_native_3d_set_single_frame_geometry(bool enabled) {
+    const bool previous = single_frame_geometry;
+    single_frame_geometry = enabled;
+    return previous;
+}
+
 static RuntimeScene3D gRuntimeNative3DPreparedSceneCache;
 static bool gRuntimeNative3DPreparedSceneCacheInitialized = false;
 static bool gRuntimeNative3DPreparedSceneCacheValid = false;
@@ -274,6 +283,7 @@ void RuntimeNative3DPreparedSceneCacheStatsSnapshot(
     out_stats->valid = gRuntimeNative3DPreparedSceneCacheValid;
     out_stats->hits = gRuntimeNative3DPreparedSceneCacheHits;
     out_stats->misses = gRuntimeNative3DPreparedSceneCacheMisses;
+    out_stats->singleFrameTransfers = single_frame_transfers;
     out_stats->stores = gRuntimeNative3DPreparedSceneCacheStores;
     out_stats->invalidations = gRuntimeNative3DPreparedSceneCacheInvalidations;
     out_stats->staticGeometryReuseEnabled =
@@ -427,6 +437,7 @@ void RuntimeNative3DPreparedSceneCacheResetForTests(void) {
     gRuntimeNative3DPreparedSceneCachedGeneration = 0u;
     gRuntimeNative3DPreparedSceneCacheHits = 0u;
     gRuntimeNative3DPreparedSceneCacheMisses = 0u;
+    single_frame_transfers = 0u;
     gRuntimeNative3DPreparedSceneCacheStores = 0u;
     gRuntimeNative3DPreparedSceneCacheInvalidations = 0u;
     gRuntimeNative3DPreparedSceneCacheTimeIndependentHits = 0u;
@@ -505,6 +516,21 @@ bool runtime_native_3d_prepared_scene_prepare_geometry(
             runtime_native_3d_prepare_elapsed_ms_since(&stage_started_at);
         gRuntimeNative3DPreparedSceneDataflowStats.sceneBuildMsTotal += build_ms;
         gRuntimeNative3DPreparedSceneDataflowStats.lastSceneBuildMs = build_ms;
+    }
+    /* Transfer sole ownership on cold single-still prepares. A later
+     * prepare rebuilds from the source instead of retaining a world copy. */
+    if (single_frame_geometry && !read_only_audit &&
+        !gRuntimeNative3DPreparedSceneCacheValid && !gRuntimeNative3DPreparedSceneCacheStores &&
+        RuntimeRay3D_CurrentTraceRoute() == RUNTIME_RAY_3D_TRACE_ROUTE_TLAS_BLAS &&
+        built_scene.triangleMesh.triangleCount > 0 && !built_scene.curveInstanceCount &&
+        RuntimeSceneAcceleration3D_BindPreparedSceneForTracing(&built_scene)) {
+        RuntimeScene3D_Free(scene);
+        *scene = built_scene;
+        single_frame_transfers += 1u;
+        memset(&built_scene, 0, sizeof(built_scene));
+        runtime_native_3d_prepare_bind_scene_for_frame(scene, false);
+        RuntimeScene3D_RefreshMaterialFlags(scene);
+        return true;
     }
     (void)clock_gettime(CLOCK_MONOTONIC, &stage_started_at);
     RuntimeScene3D_Free(&gRuntimeNative3DPreparedSceneCache);

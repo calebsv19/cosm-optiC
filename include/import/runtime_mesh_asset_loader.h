@@ -91,8 +91,7 @@ typedef struct RayTracingRuntimeMeshAsset {
     ProceduralSolidAuthoredMaterialV1
         procedural_solid_authored_materials[PROCEDURAL_SOLID_REGION_MAX];
     RayTracingRuntimeMeshAssetFileDependency
-        procedural_solid_authored_material_dependencies[
-            PROCEDURAL_SOLID_REGION_MAX];
+        *procedural_solid_authored_material_dependencies;
     bool procedural_solid_material_graph_observed;
     bool procedural_solid_material_graph_absent;
     bool procedural_solid_material_graph_valid;
@@ -130,7 +129,7 @@ typedef struct RayTracingRuntimeMeshAsset {
         RAY_TRACING_RUNTIME_MESH_ASSET_PATH_MAX];
     RayTracingRuntimeMeshAssetFileDependency
         procedural_surface_feature_field_dependency;
-    ProceduralSurfaceFeatureFieldV1 procedural_surface_feature_field;
+    ProceduralSurfaceFeatureFieldV1 *procedural_surface_feature_field;
     bool procedural_surface_wood_grain_observed;
     bool procedural_surface_wood_grain_absent;
     bool procedural_surface_wood_grain_valid;
@@ -145,7 +144,7 @@ typedef struct RayTracingRuntimeMeshAsset {
     RayTracingRuntimeMeshAssetFileDependency
         procedural_surface_feature_curve_field_dependency;
     ProceduralSurfaceFeatureCurveFieldV1
-        procedural_surface_feature_curve_field;
+        *procedural_surface_feature_curve_field;
     size_t procedural_solid_material_graph_material_count;
     ProceduralSolidAuthoredMaterialV1 procedural_solid_material_graph_materials[
         PROCEDURAL_SOLID_MATERIAL_GRAPH_MAX_LAYERS];
@@ -293,6 +292,9 @@ bool ray_tracing_runtime_mesh_assets_load_scene_file_to_last(const char* runtime
                                                             size_t out_diagnostics_size);
 const RayTracingRuntimeMeshAssetSet* ray_tracing_runtime_mesh_assets_last(void);
 
+/* Returns the prior thread-local setting. Scope to a single CLI still.
+ * Existing cache hits and persistent pack validation remain unchanged. */
+bool ray_tracing_runtime_mesh_assets_set_one_shot(bool enabled);
 void ray_tracing_runtime_mesh_assets_reset_cache(void);
 void ray_tracing_runtime_mesh_assets_cache_stats(unsigned long long* out_hits,
                                                 unsigned long long* out_misses,

@@ -1127,6 +1127,8 @@ void ray_tracing_render_headless_write_summary(
             (unsigned long long)preflight->prepared_scene_cache_stats.misses);
     fprintf(file, "    \"stores\": %llu,\n",
             (unsigned long long)preflight->prepared_scene_cache_stats.stores);
+    fprintf(file, "    \"single_frame_transfers\": %llu,\n",
+            (unsigned long long)preflight->prepared_scene_cache_stats.singleFrameTransfers);
     fprintf(file, "    \"invalidations\": %llu,\n",
             (unsigned long long)preflight->prepared_scene_cache_stats.invalidations);
     fprintf(file, "    \"static_geometry_reuse_enabled\": %s,\n",

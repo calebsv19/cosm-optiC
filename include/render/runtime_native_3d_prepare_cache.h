@@ -4,6 +4,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* Scoped to the calling thread. Returns the prior setting for restoration. */
+bool runtime_native_3d_set_single_frame_geometry(bool enabled);
+
 typedef enum RuntimeNative3DFrameBVHSkipDecision {
     RUNTIME_NATIVE_3D_FRAME_BVH_SKIP_DECISION_NOT_REQUESTED = 0,
     RUNTIME_NATIVE_3D_FRAME_BVH_SKIP_DECISION_ROUTE_REQUIRES_FLATTENED_BVH = 1,
@@ -19,6 +22,7 @@ typedef struct RuntimeNative3DPreparedSceneCacheStats {
     uint64_t hits;
     uint64_t misses;
     uint64_t stores;
+    uint64_t singleFrameTransfers;
     uint64_t invalidations;
     bool staticGeometryReuseEnabled;
     uint64_t timeIndependentHits;

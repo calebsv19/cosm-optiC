@@ -467,6 +467,24 @@ static int test_runtime_mesh_asset_loader_cache_preserves_vertex_normal_contract
         }
         ray_tracing_runtime_mesh_asset_set_free(set);
     }
+    /* Exercise both the pre-existing hit and the ownership transfer on a
+     * miss. Resetting the cache must not invalidate either returned mesh. */
+    const bool prior = ray_tracing_runtime_mesh_assets_set_one_shot(true);
+    for (int pass = 0; pass < 2; ++pass) {
+        int cached = -1;
+        ray_tracing_runtime_mesh_asset_set_init(set);
+        ok = ray_tracing_runtime_mesh_assets_load_scene_file(
+            scene_path, set, diagnostics, sizeof(diagnostics));
+        ray_tracing_runtime_mesh_assets_cache_stats(NULL, NULL, NULL, &cached);
+        assert_true("one_shot_cache_population", ok && cached == (pass == 0 ? 1 : 0));
+        ray_tracing_runtime_mesh_assets_reset_cache();
+        assert_true("one_shot_mesh_survives_cache_reset",
+                    ok && set->asset_count == 1 &&
+                    set->assets[0].document.vertices[1].position.x == 1.0);
+        ray_tracing_runtime_mesh_asset_set_free(set);
+    }
+    assert_true("one_shot_mode_restored",
+                ray_tracing_runtime_mesh_assets_set_one_shot(prior) && !prior);
     ray_tracing_runtime_mesh_assets_reset_cache();
     remove(asset_path);
     remove(scene_path);
@@ -548,6 +566,23 @@ static int test_runtime_mesh_asset_loader_resolves_and_loads_mrt0_fixture(void) 
         }
     }
     SceneEditorMeshPreviewStoreReset();
+    if (ok && set->asset_count == 3) {
+        assert_true("plain_mesh_table_below_half_gib",
+                    sizeof(*set->assets) * RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS <
+                    512ULL * 1024 * 1024);
+        for (int i = 0; i < 3; ++i) {
+            const RayTracingRuntimeMeshAsset *a = &set->assets[i];
+            assert_true("plain_mesh_omits_optional_storage",
+                        !a->procedural_solid_authored_material_dependencies &&
+                        !a->procedural_surface_feature_field &&
+                        !a->procedural_surface_feature_curve_field);
+        }
+        const CoreMeshAssetRuntimeDocument *first = &set->assets[0].document;
+        ray_tracing_runtime_mesh_assets_take_last_for_scene(kMrt0ScenePath, set);
+        assert_true("published_document_stable",
+                    first == &ray_tracing_runtime_mesh_assets_last()->assets[0].document);
+        ray_tracing_runtime_mesh_assets_reset_last();
+    }
     ray_tracing_runtime_mesh_asset_set_free(set);
     return 0;
 }

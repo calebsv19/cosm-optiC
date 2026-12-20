@@ -1,4 +1,6 @@
+#include "render/runtime_native_3d_prepare_cache.h"
 #include "import/particle_recording.h"
+#include "import/runtime_mesh_asset_loader.h"
 #include "render/runtime_spectral_transport.h"
 #include "tools/ray_tracing_headless_spectral.h"
 #include "tools/ray_tracing_headless_shutter.h"
@@ -1343,6 +1345,12 @@ static int run_cli(int argc, char **argv, RayTracingAgentRenderRequest *request,
                                                              request,
                                                              render_mode);
 
+    const bool previous_one_shot = ray_tracing_runtime_mesh_assets_set_one_shot(
+        !studio_context && request->frame_count == 1 && request->temporal_frames == 1);
+    const bool previous_geometry_mode = runtime_native_3d_set_single_frame_geometry(
+        !studio_context && request->frame_count == 1 && request->temporal_frames == 1 &&
+        request->integrator_3d == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL &&
+        RayTracingHeadlessSpectral_IsOrdinary(request));
     run_code = render_mode
                    ? run_render(request,
                                 preflight,
@@ -1354,6 +1362,8 @@ static int run_cli(int argc, char **argv, RayTracingAgentRenderRequest *request,
                                    job_status_path,
                                    job_id,
                                    request_path);
+    runtime_native_3d_set_single_frame_geometry(previous_geometry_mode);
+    ray_tracing_runtime_mesh_assets_set_one_shot(previous_one_shot);
     if (!ray_tracing_headless_photon_capture_end()) {
         snprintf(preflight->diagnostics, sizeof(preflight->diagnostics),
                  "photon preparation diagnostics failed");

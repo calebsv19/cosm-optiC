@@ -426,13 +426,20 @@ static bool load_material_graph(
             runtime_scene_path, reference, asset, out_diagnostics,
             out_diagnostics_size)) goto fail;
     if (feature_field_reference) {
+        if (!asset->procedural_surface_feature_field) {
+            asset->procedural_surface_feature_field = calloc(1, sizeof(*asset->procedural_surface_feature_field));
+            if (!asset->procedural_surface_feature_field) {
+                set_diag(out_diagnostics, out_diagnostics_size, "surface field allocation failed");
+                goto fail;
+            }
+        }
         if (asset->procedural_surface_feature_field_absent ||
             !resolve_relative(runtime_scene_path, feature_field_reference,
                               feature_field_path, sizeof(feature_field_path)) ||
             !ProceduralSolidMesh_Digest(&asset->document, mesh_digest) ||
             !ProceduralSurfaceFeatureFieldV1_LoadJsonFile(
-                feature_field_path, &asset->procedural_surface_feature_field) ||
-            strcmp(mesh_digest, asset->procedural_surface_feature_field.
+                feature_field_path, asset->procedural_surface_feature_field) ||
+            strcmp(mesh_digest, asset->procedural_surface_feature_field->
                 source_mesh_digest_sha256) != 0 ||
             !capture_dependency(feature_field_path,
                 &asset->procedural_surface_feature_field_dependency)) {
@@ -486,6 +493,13 @@ static bool load_material_graph(
         asset->procedural_surface_wood_grain_absent = true;
     }
     if (feature_curve_field_reference) {
+        if (!asset->procedural_surface_feature_curve_field) {
+            asset->procedural_surface_feature_curve_field = calloc(1, sizeof(*asset->procedural_surface_feature_curve_field));
+            if (!asset->procedural_surface_feature_curve_field) {
+                set_diag(out_diagnostics, out_diagnostics_size, "surface field allocation failed");
+                goto fail;
+            }
+        }
         if (asset->procedural_surface_feature_curve_field_absent ||
             !resolve_relative(runtime_scene_path,
                               feature_curve_field_reference,
@@ -494,9 +508,9 @@ static bool load_material_graph(
             !ProceduralSolidMesh_Digest(&asset->document, mesh_digest) ||
             !ProceduralSurfaceFeatureCurveFieldV1_LoadJsonFile(
                 feature_curve_field_path,
-                &asset->procedural_surface_feature_curve_field) ||
+                asset->procedural_surface_feature_curve_field) ||
             strcmp(mesh_digest,
-                   asset->procedural_surface_feature_curve_field.
+                   asset->procedural_surface_feature_curve_field->
                        source_mesh_digest_sha256) != 0 ||
             !capture_dependency(
                 feature_curve_field_path,
@@ -573,11 +587,11 @@ static bool load_material_graph(
     if (asset->procedural_surface_feature_field_valid &&
         !ProceduralSolidMaterialRuntimeProgramV1_AttachFeatureField(
             &asset->procedural_solid_material_runtime_program,
-            &asset->procedural_surface_feature_field)) goto fail;
+            asset->procedural_surface_feature_field)) goto fail;
     if (asset->procedural_surface_feature_curve_field_valid &&
         !ProceduralSolidMaterialRuntimeProgramV1_AttachCurveField(
             &asset->procedural_solid_material_runtime_program,
-            &asset->procedural_surface_feature_curve_field)) goto fail;
+            asset->procedural_surface_feature_curve_field)) goto fail;
     if (asset->procedural_surface_wood_grain_valid &&
         !ProceduralSolidMaterialRuntimeProgramV1_AttachWoodGrain(
             &asset->procedural_solid_material_runtime_program,
@@ -702,6 +716,16 @@ bool runtime_mesh_asset_load_procedural_solid_authored_material_ref(
                  "procedural solid authored dependency stat failed");
         return false;
     }
+    const size_t count = binding.assignment_count;
+    if (count > PROCEDURAL_SOLID_REGION_MAX ||
+        (count && !(asset->procedural_solid_authored_material_dependencies =
+                        malloc(count * sizeof(*dependencies))))) {
+        set_diag(out_diagnostics, out_diagnostics_size,
+                 "authored dependency allocation failed");
+        return false;
+    }
+    if (count) memcpy(asset->procedural_solid_authored_material_dependencies,
+                      dependencies, count * sizeof(*dependencies));
     asset->procedural_solid_authored_material_valid = true;
     snprintf(asset->procedural_solid_authored_binding_path,
              sizeof(asset->procedural_solid_authored_binding_path),
@@ -711,8 +735,6 @@ bool runtime_mesh_asset_load_procedural_solid_authored_material_ref(
         binding.assignment_count;
     memcpy(asset->procedural_solid_authored_materials, materials,
            sizeof(materials));
-    memcpy(asset->procedural_solid_authored_material_dependencies,
-           dependencies, sizeof(dependencies));
     if (!load_material_graph(
             runtime_scene_path, reference, asset, digest,
             out_diagnostics, out_diagnostics_size)) {
