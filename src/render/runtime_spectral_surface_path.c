@@ -1,3 +1,5 @@
+#include "render/runtime_spectral_rows.h"
+_Thread_local RuntimeSpectralRows runtime_spectral_rows;
 #include "runtime_spectral_native_material.h"
 #include "runtime_spectral_glass.h"
 #include "runtime_spectral_surface_path_internal.h"
@@ -666,8 +668,15 @@ bool RuntimeSpectralSurfacePath_Render(RuntimeSpectralSurfacePath *state,
     }
     out->surface_path=(RuntimeSpectralSurfacePathReadout){0};
     RuntimeSpectralSurfacePath_GetMetadata(state,state->scene,out);
+    const int first = runtime_spectral_rows.begin;
+    const int stop = runtime_spectral_rows.end ? runtime_spectral_rows.end : frame->height;
+    if (runtime_spectral_rows.end && (first < 0 || stop <= first || stop > frame->height ||
+        state->band_workers > 1 || !state->component_path[0] || getenv("OPTIC_V3_FILM"))) {
+        snprintf(diag,size,"row output requires serial linear-component rendering");
+        return false;
+    }
     if(state->component_path[0]) {
-        state->component_writer=spectral_components_begin(state->component_path,frame->width,frame->height);
+        state->component_writer=spectral_components_begin(state->component_path,frame->width,stop-first);
         if(!state->component_writer) {snprintf(diag,size,"surface_path_v1: cannot open linear component output");return false;}
     }
     if(getenv("OPTIC_V3_FILM")) {
@@ -679,7 +688,7 @@ bool RuntimeSpectralSurfacePath_Render(RuntimeSpectralSurfacePath *state,
         }
     }
     out->surface_path.film_threads=state->band_workers>1 ? state->band_workers : 1;
-    int bands=(frame->height+7)/8;
+    int bands=(stop-first+7)/8;
     if (state->band_workers > 1) {
         if (RuntimeNative3DTileSchedulerCancelToken_IsRequested(cancel)) {
             snprintf(diag,size,"surface_path_v1: canceled before band dispatch");goto abort;
@@ -687,7 +696,7 @@ bool RuntimeSpectralSurfacePath_Render(RuntimeSpectralSurfacePath *state,
         if (!build_caustics(state,out,diag,size) ||
             !render_parallel_bands(state,frame,pixels,out,cancel,callback,user,diag,size)) goto abort;
     } else for(int band=0;band<bands;++band) {
-        int y=band*8,end=y+8<frame->height?y+8:frame->height;
+        int y=first+band*8,end=y+8<stop?y+8:stop;
         if(!RuntimeSpectralSurfacePath_Region(state,frame,0,y,frame->width,end,pixels,NULL,0,out,cancel,diag,size))goto abort;
         IntegratorTile tile={.originX=0,.originY=y,.width=frame->width,.height=end-y};
         RuntimeNative3DTileSchedulerProgress progress={.dirtyTiles=&tile,.dirtyTileCount=1,.startedSubpasses=1,

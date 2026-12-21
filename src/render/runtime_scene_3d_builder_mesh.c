@@ -1,3 +1,4 @@
+#include <limits.h>
 #include "render/runtime_scene_3d_builder_internal.h"
 
 #include "import/runtime_mesh_asset_loader_authored_material.h"
@@ -223,6 +224,8 @@ static void runtime_scene_3d_builder_apply_motion_to_mesh_instance(
     }
 }
 
+#include "runtime_world_view.inc"
+
 bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
     RuntimeScene3D* scene,
     const RayTracingRuntimeMeshAssetSet* mesh_assets,
@@ -258,6 +261,8 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
             return false;
         }
         extra_primitives += 1;
+        if (mesh_assets->assets[instance->asset_index].document.triangle_count >
+            (size_t)(INT_MAX - extra_triangles - scene->triangleMesh.triangleCount)) return false;
         extra_triangles += (int)mesh_assets->assets[instance->asset_index].document.triangle_count;
     }
     runtime_scene_3d_builder_timing_mutable()->mesh_append_triangles_expected += extra_triangles;
@@ -269,7 +274,17 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
         runtime_scene_3d_builder_set_diag("append mesh assets failed: primitive reserve failed");
         return false;
     }
-    if (!runtime_scene_3d_builder_reserve_triangles(
+    WorldFaces *world = NULL;
+    if (!rigid_shutter && !require_ready_bvh && world_eligible(scene, mesh_assets)) {
+        world = world_begin(mesh_assets->instance_count, extra_triangles);
+        if (!world) return false;
+        scene->triangleMesh.world = &world->view;
+    }
+    if (!world && RuntimeMeshBLASCache3D_IndexedRequested()) {
+        runtime_scene_3d_builder_set_diag("compact geometry requires ordinary static mesh instances");
+        return false;
+    }
+    if (!world && !runtime_scene_3d_builder_reserve_triangles(
             scene,
             scene->triangleMesh.triangleCount + extra_triangles)) {
         runtime_scene_3d_builder_timing_mutable()->mesh_append_reserve_ms +=
@@ -329,6 +344,24 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
                  "%s",
                  instance->object_id);
 
+        if (world) {
+            WorldPlacement *p = &world->placements[primitive_index];
+            *p = (WorldPlacement){document, sampled_instance, bounds, pivot, positions,
+                                  scene_object_index, smooth};
+            int start = scene->triangleMesh.triangleCount;
+            for (size_t j = 0; j < document->triangle_count; ++j) {
+                const CoreMeshAssetRuntimeTriangle *src = &document->triangles[j];
+                Vec3 a = world_position(p, src->a), b = world_position(p, src->b);
+                Vec3 cross = vec3_cross(vec3_sub(b,a), vec3_sub(world_position(p,src->c),a));
+                if (vec3_length(cross) <= 1e-18) continue;
+                world->faces[scene->triangleMesh.triangleCount++] = (WorldFace){primitive_index,(int)j};
+            }
+            int added = scene->triangleMesh.triangleCount - start;
+            runtime_scene_3d_builder_timing_mutable()->mesh_append_triangles_appended += added;
+            if (added) ++scene->primitiveCount;
+            else { free(p->positions); p->positions = NULL; }
+            continue;
+        }
         for (size_t j = 0; j < document->triangle_count; ++j) {
             const CoreMeshAssetRuntimeTriangle* src = &document->triangles[j];
             Vec3 p0 = positions ? positions[src->a] :
@@ -362,49 +395,18 @@ bool runtime_scene_3d_builder_append_mesh_asset_set_for_shutter(
                 RuntimeScene3D_Reset(scene);
                 return false;
             }
-            /* Odd reflections reverse winding, but the source solid's outside
-             * stays outside. Preserve corner order and barycentric attributes. */
-            if (instance->scale_x * instance->scale_y * instance->scale_z < 0.0) {
-                RuntimeTriangle3D *dst = &scene->triangleMesh.triangles[scene->triangleMesh.triangleCount - 1];
-                dst->normal = vec3_scale(dst->normal, -1.0);
-            }
-            if (smooth) {
-                RuntimeTriangle3D* appended =
-                    &scene->triangleMesh.triangles[scene->triangleMesh.triangleCount - 1];
-                appended->vertexNormal0 = runtime_scene_3d_builder_transform_mesh_normal(
-                    &document->vertices[src->a], instance);
-                appended->vertexNormal1 = runtime_scene_3d_builder_transform_mesh_normal(
-                    &document->vertices[src->b], instance);
-                appended->vertexNormal2 = runtime_scene_3d_builder_transform_mesh_normal(
-                    &document->vertices[src->c], instance);
-                appended->hasVertexNormals =
-                    vec3_length(appended->vertexNormal0) > 1e-9 &&
-                    vec3_length(appended->vertexNormal1) > 1e-9 &&
-                    vec3_length(appended->vertexNormal2) > 1e-9;
-            }
-            if(document->surface_corner_count==document->triangle_count*3 && document->surface_corners) {
-                RuntimeTriangle3D *dst=&scene->triangleMesh.triangles[scene->triangleMesh.triangleCount-1];
-                dst->surfaceCorners = RuntimeTriangleMesh3D_AllocateCorners(&scene->triangleMesh);
-                if (!dst->surfaceCorners) {
+            RuntimeTriangle3D *face = &scene->triangleMesh.triangles[scene->triangleMesh.triangleCount-1];
+            CoreMeshAssetSurfaceCorner *corners = NULL;
+            if (document->surface_corner_count == document->triangle_count*3 && document->surface_corners) {
+                corners = RuntimeTriangleMesh3D_AllocateCorners(&scene->triangleMesh);
+                if (!corners) {
                     runtime_scene_3d_builder_set_diag("mesh surface corner allocation failed");
                     free(positions);
                     RuntimeScene3D_Reset(scene);
                     return false;
                 }
-                dst->hasSurfaceUV=true;memcpy(dst->uvSetId,document->uv_set_id,sizeof(dst->uvSetId));
-                Vec3 normals[3];
-                for(int k=0;k<3;++k) {
-                    CoreMeshAssetSurfaceCorner c=document->surface_corners[j*3+k];
-                    CoreMeshAssetRuntimeVertex v={0};v.normal=c.normal;
-                    Vec3 n=runtime_scene_3d_builder_transform_mesh_normal(&v,instance);
-                    Vec3 t=runtime_scene_3d_builder_rotate_instance(vec3(c.tangent.x*instance->scale_x,c.tangent.y*instance->scale_y,c.tangent.z*instance->scale_z),instance);
-                    t=vec3_normalize(vec3_sub(t,vec3_scale(n,vec3_dot(n,t))));
-                    c.normal=(CoreObjectVec3){n.x,n.y,n.z};c.tangent=(CoreObjectVec3){t.x,t.y,t.z};
-                    if(instance->scale_x*instance->scale_y*instance->scale_z<0) c.handedness=-c.handedness;
-                    dst->surfaceCorners[k]=c;normals[k]=n;
-                }
-                dst->hasVertexNormals=true;dst->vertexNormal0=normals[0];dst->vertexNormal1=normals[1];dst->vertexNormal2=normals[2];
             }
+            mesh_attributes(face, document, instance, smooth, j, corners);
             if (asset->procedural_surface_valid &&
                 asset->procedural_material.valid &&
                 asset->procedural_material.vertex_count ==

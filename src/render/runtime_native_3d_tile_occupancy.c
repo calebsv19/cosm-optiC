@@ -358,7 +358,7 @@ bool RuntimeNative3DTileOccupancy_Build(RuntimeNative3DTileOccupancy* occupancy,
     for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
         if (!runtime_native_3d_tile_occupancy_mark_triangle(occupancy,
                                                             projector,
-                                                            &scene->triangleMesh.triangles[i])) {
+                                                            RUNTIME_FACE_AT(&scene->triangleMesh, i))) {
             runtime_native_3d_tile_occupancy_disable(occupancy);
             return false;
         }

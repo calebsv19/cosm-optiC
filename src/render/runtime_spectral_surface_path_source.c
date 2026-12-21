@@ -9,19 +9,19 @@ static bool prepare_mesh_faces(SpectralThermalPlane *surface, const RuntimeScene
     const RuntimeTriangleMesh3D *mesh=&scene->triangleMesh;
     int count=0;
     for (int i=0;i<mesh->triangleCount;++i)
-        if (mesh->triangles[i].primitiveIndex==primitive) ++count;
+        if (RUNTIME_FACE_AT(mesh,i)->primitiveIndex==primitive) ++count;
     if (count) surface->faces=calloc((size_t)count,sizeof(*surface->faces));
     if (!surface->faces) {
         snprintf(diag,size,"surface_emission_v1: %s has no available triangle sampling table",id);
         return false;
     }
     for (int i=0;i<mesh->triangleCount;++i) {
-        const RuntimeTriangle3D *t=&mesh->triangles[i];
+        const RuntimeTriangle3D *t=RUNTIME_FACE_AT(mesh,i);
         if (t->primitiveIndex!=primitive) continue;
         double area=.5*vec3_length(vec3_cross(vec3_sub(t->p1,t->p0),vec3_sub(t->p2,t->p0)));
         if (area==0) continue;
         surface->area_m2+=area;
-        surface->faces[surface->face_count++]=(SpectralEmitterFace){t,surface->area_m2};
+        surface->faces[surface->face_count++]=(SpectralEmitterFace){i,surface->area_m2};
     }
     if (!(surface->area_m2>0) || !isfinite(surface->area_m2)) {
         snprintf(diag,size,"surface_emission_v1: %s needs positive finite world-space area",id);
@@ -141,7 +141,7 @@ static SourceSample sample_thermal(const RuntimeSpectralSurfacePath *state, int 
             if (pick<surface->faces[mid].cumulative_area) hi=mid;
             else lo=mid+1;
         }
-        const RuntimeTriangle3D *t=surface->faces[lo].triangle;
+        const RuntimeTriangle3D *t=RUNTIME_FACE_AT(&state->scene->triangleMesh,surface->faces[lo].triangleIndex);
         Vec3 e1=vec3_sub(t->p1,t->p0),e2=vec3_sub(t->p2,t->p0);
         double r=sqrt(u);
         target=vec3_add(t->p0,vec3_add(vec3_scale(e1,r*(1-v)),vec3_scale(e2,r*v)));

@@ -17,17 +17,18 @@ bool spectral_mesh_admit(SpectralReconstruction *r, const RuntimeScene3D *s,
   if (m->count)
     return spectral_reconstruction_fail(
         r, "continuous mesh admits one convex obstacle");
-  const RuntimeTriangle3D *tri[128];
+  Vec3 points[128][3];
   int nt = 0;
   Vec3 center = {0};
   m->lo = vec3(INFINITY, INFINITY, INFINITY);
   m->hi = vec3(-INFINITY, -INFINITY, -INFINITY);
   for (int i = 0; i < s->triangleMesh.triangleCount; i++)
-    if (s->triangleMesh.triangles[i].primitiveIndex == primitive) {
+    if (RUNTIME_FACE_AT(&s->triangleMesh, i)->primitiveIndex == primitive) {
       if (nt == 128)
         return spectral_reconstruction_fail(
             r, "continuous mesh triangle budget exceeded");
-      const RuntimeTriangle3D *t = tri[nt++] = &s->triangleMesh.triangles[i];
+      const RuntimeTriangle3D *t = RUNTIME_FACE_AT(&s->triangleMesh, i);
+      points[nt][0]=t->p0; points[nt][1]=t->p1; points[nt++][2]=t->p2;
       Vec3 p[] = {t->p0, t->p1, t->p2};
       for (int j = 0; j < 3; j++) {
         if (!isfinite(p[j].x) || !isfinite(p[j].y) || !isfinite(p[j].z))
@@ -45,7 +46,7 @@ bool spectral_mesh_admit(SpectralReconstruction *r, const RuntimeScene3D *s,
   double extent = vec3_length(vec3_sub(m->hi, m->lo));
   double eps = 128 * DBL_EPSILON * fmax(extent, vec3_length(center));
   for (int i = 0; i < nt; i++) {
-    Vec3 p[] = {tri[i]->p0, tri[i]->p1, tri[i]->p2};
+    Vec3 p[] = {points[i][0], points[i][1], points[i][2]};
     Vec3 normal = vec3_cross(vec3_sub(p[1], p[0]), vec3_sub(p[2], p[0]));
     double length = vec3_length(normal);
     if (!(length > eps * extent))
@@ -57,7 +58,7 @@ bool spectral_mesh_admit(SpectralReconstruction *r, const RuntimeScene3D *s,
     if (!(distance(plane, center) < -eps))
       goto invalid;
     for (int j = 0; j < nt; j++) {
-      Vec3 q[] = {tri[j]->p0, tri[j]->p1, tri[j]->p2};
+      Vec3 q[] = {points[j][0], points[j][1], points[j][2]};
       for (int k = 0; k < 3; k++)
         if (distance(plane, q[k]) > eps)
           goto invalid;
@@ -65,7 +66,7 @@ bool spectral_mesh_admit(SpectralReconstruction *r, const RuntimeScene3D *s,
     for (int e = 0; e < 3; e++) {
       int matches = 0;
       for (int j = 0; j < nt; j++) {
-        Vec3 q[] = {tri[j]->p0, tri[j]->p1, tri[j]->p2};
+        Vec3 q[] = {points[j][0], points[j][1], points[j][2]};
         for (int k = 0; k < 3; k++)
           if ((equal(p[e], q[k]) && equal(p[(e + 1) % 3], q[(k + 1) % 3])) ||
               (equal(p[e], q[(k + 1) % 3]) && equal(p[(e + 1) % 3], q[k])))

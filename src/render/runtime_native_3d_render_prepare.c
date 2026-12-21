@@ -134,7 +134,7 @@ static double runtime_native_3d_render_resolve_default_light_radius(
     }
 
     for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
-        const RuntimeTriangle3D* tri = &scene->triangleMesh.triangles[i];
+        const RuntimeTriangle3D* tri = RUNTIME_FACE_AT(&scene->triangleMesh, i);
         const Vec3 points[3] = {tri->p0, tri->p1, tri->p2};
 
         for (int p = 0; p < 3; ++p) {
@@ -185,7 +185,7 @@ static bool runtime_native_3d_render_scene_center(const RuntimeScene3D* scene, V
     }
 
     for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
-        const RuntimeTriangle3D* tri = &scene->triangleMesh.triangles[i];
+        const RuntimeTriangle3D* tri = RUNTIME_FACE_AT(&scene->triangleMesh, i);
         const Vec3 points[3] = {tri->p0, tri->p1, tri->p2};
         for (int p = 0; p < 3; ++p) {
             const Vec3 point = points[p];
@@ -666,7 +666,7 @@ static bool runtime_native_3d_render_closed_water_shell_matches(
         return false;
     }
     for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
-        const RuntimeTriangle3D* triangle = &scene->triangleMesh.triangles[i];
+        const RuntimeTriangle3D* triangle = RUNTIME_FACE_AT(&scene->triangleMesh, i);
         const Vec3 points[3] = {triangle->p0, triangle->p1, triangle->p2};
         if (triangle->sceneObjectIndex != scene_object_index) continue;
         for (int point_i = 0; point_i < 3; ++point_i) {

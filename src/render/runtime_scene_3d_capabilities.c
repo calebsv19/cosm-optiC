@@ -25,7 +25,7 @@ void RuntimeScene3D_RefreshCapabilities(RuntimeScene3D* scene) {
         }
     }
     for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
-        int scene_object_index = scene->triangleMesh.triangles[i].sceneObjectIndex;
+        int scene_object_index = RUNTIME_GEOMETRY_AT(&scene->triangleMesh, i)->sceneObjectIndex;
         if (scene_object_index >= 0 && scene_object_index < MAX_OBJECTS) {
             seen[scene_object_index] = true;
             scene->objectMaterialSummaries[scene_object_index].seen = true;

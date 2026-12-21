@@ -45,10 +45,25 @@ typedef struct {
     bool boundaryEntering;
 } BVHCandidate;
 
-bool RuntimeRay3D_TriangleCandidate(const Ray3D *,const RuntimeTriangle3D *,int,double,double,BVHCandidate *);
+bool RuntimeRay3D_TriangleCandidate(const Ray3D *,const RuntimeTriangle3D *,int,double,double,bool,BVHCandidate *);
 void RuntimeRay3D_ResolveCandidate(const Ray3D *,const RuntimeTriangle3D *,const BVHCandidate *,HitInfo3D *);
 typedef bool (*BVHAcceptHit)(const BVHCandidate *,void *);
+/* Per-asset intersection data only. Resolve the winning face on the world mesh. */
+typedef struct {
+    uint32_t a, b, c;
+    int localIndex;
+} RuntimeIndexedFace3D;
+
+typedef struct RuntimeIndexedBLAS3D {
+    RuntimeTriangleBVH3D *bvh;
+    Vec3 *positions;
+    RuntimeIndexedFace3D *faces;
+    size_t vertexCount;
+    int count;
+} RuntimeIndexedBLAS3D;
+
 RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_Candidate(const RuntimeTriangleMesh3D *,
+    const RuntimeIndexedBLAS3D *,
     const Ray3D *,double,double,BVHCandidate *,BVHAcceptHit,void *);
 
 typedef struct RuntimeTriangleBVH3DBoundsF {

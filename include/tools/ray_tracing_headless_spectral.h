@@ -2,6 +2,11 @@
 #define TOOLS_RAY_TRACING_HEADLESS_SPECTRAL_H
 #include "render/runtime_spectral_transport.h"
 #include <stdio.h>
+
+typedef struct {
+    int prepares, indexed_instances, world_faces;
+} RayTracingCompactGeometry;
+extern _Thread_local RayTracingCompactGeometry *ray_tracing_compact_receipt;
 #include "app/agent_render_request.h"
 #include "render/runtime_native_3d_render.h"
 

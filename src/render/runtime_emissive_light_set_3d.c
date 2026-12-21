@@ -375,7 +375,7 @@ bool RuntimeEmissiveLightSet3D_BuildForScene(RuntimeEmissiveLightSet3D* set,
 
     if (!set || !scene) return false;
     RuntimeEmissiveLightSet3D_Init(&rebuilt);
-    if (!scene->triangleMesh.triangles || scene->triangleMesh.triangleCount <= 0) {
+    if ((!scene->triangleMesh.triangles && !scene->triangleMesh.world) || scene->triangleMesh.triangleCount <= 0) {
         RuntimeEmissiveLightSet3D_Free(set);
         *set = rebuilt;
         set->valid = true;
@@ -383,7 +383,7 @@ bool RuntimeEmissiveLightSet3D_BuildForScene(RuntimeEmissiveLightSet3D* set,
     }
 
     for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
-        const RuntimeTriangle3D* triangle = &scene->triangleMesh.triangles[i];
+        const RuntimeTriangle3D* triangle = RUNTIME_FACE_AT(&scene->triangleMesh, i);
         const RuntimePrimitive3D* primitive = NULL;
         RuntimeMaterialPayload3D payload = {0};
         double area = 0.0;

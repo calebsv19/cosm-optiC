@@ -533,6 +533,11 @@ bool runtime_native_3d_prepared_scene_prepare_geometry(
         return true;
     }
     (void)clock_gettime(CLOCK_MONOTONIC, &stage_started_at);
+    /* A document-backed frame must never escape to the global cache. */
+    if (built_scene.triangleMesh.world) {
+        RuntimeScene3D_Free(&built_scene);
+        return false;
+    }
     RuntimeScene3D_Free(&gRuntimeNative3DPreparedSceneCache);
     gRuntimeNative3DPreparedSceneCache = built_scene;
     memset(&built_scene, 0, sizeof(built_scene));

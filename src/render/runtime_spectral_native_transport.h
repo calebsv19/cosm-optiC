@@ -46,7 +46,7 @@ static inline double native_emitter_sample(const RuntimeSpectralSurfacePath *con
             hi = mid;
     }
     const RuntimeEmissiveLightCandidate3D *face = &set->candidates[lo];
-    const RuntimeTriangle3D *tri = &scene->triangleMesh.triangles[face->triangleIndex];
+    const RuntimeTriangle3D *tri = RUNTIME_FACE_AT(&scene->triangleMesh, face->triangleIndex);
     double a = sqrt(spectral_path_random(rng)), b = spectral_path_random(rng);
     Vec3 point = vec3_add(vec3_scale(tri->p0, 1 - a),
                           vec3_add(vec3_scale(tri->p1, a * (1 - b)), vec3_scale(tri->p2, a * b)));

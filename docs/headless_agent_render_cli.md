@@ -3567,3 +3567,63 @@ The density grid is spatially reconstructed from accepted particle positions;
 this handoff supplies discrete time samples. Temporal exposure or interpolation
 requires its own explicit scene/camera/volume clock mapping and conservation
 checks.
+
+## Compact mesh geometry for standalone stills
+
+Pass `--compact-geometry` to the native executable for both preflight and
+render of the same ordinary Disney V3 spectral mesh still. The option applies
+only to the invocation. Record it with the request and executable hashes for
+replay. Omitting it keeps the normal geometry path.
+
+Use a single frame and temporal sample, mesh instances only, and native
+two-level acceleration. Volumes, shutter requests, studio batches, photon
+diagnostics, procedural solids and curves are outside this mode. An unsupported
+representation fails instead of silently expanding the world. Check the exit
+code and summary diagnostics before consuming output.
+
+A successful summary includes `compact_geometry.policy` equal to
+`indexed_world_v1`. Check `verified_prepares` for 1 at preflight and 2 at
+render, and check `indexed_instances` and `world_faces` against the expected
+scene. These counts describe the prepared scene, not totals across frames.
+The renderer retains the source meshes through frame cleanup. Intersection
+candidates use indexed vertices and reconstruct orientation on hits. Material
+and UV evaluation use the selected world face. This trades additional hit
+arithmetic for lower geometry storage. Texture residency, output storage and
+process memory limits still apply.
+
+Run `python3 -B tests/integration/test_compact_geometry.py "$CLI"` with the
+local native executable to compare an emissive mesh and receiver on both paths.
+
+## Full-width spectral film rows
+
+For a single ordinary serial V3 spectral still, keep the full request and
+scene unchanged. Add `--film-rows 17 32` to preflight and render for rows 17
+through 31, counted from zero at the top of the original film. Each address
+needs a fresh output root or isolated job directory. Pass the same options
+and executable for all addresses. Combine with `--compact-geometry` only for
+eligible mesh scenes. No environment switch selects rows.
+
+Use positive film dimensions, one temporal frame, all samples, linear components,
+no overwrite and at most one renderer worker. Do not enable denoising, tiling,
+sequences, shutter, volumes, probe arrays, sample audits, adaptive grids,
+caustic passes or optical capture. An optional path trace belongs to the row
+containing its full-film pixel. The full film remains allocated. The option
+divides sampling work, not scene preparation or memory requirements.
+
+A row invocation writes a partial BMP and a partial linear component array.
+The native summary schema is `optic_film_rows_v1`. Require `film_rows` with
+original width, height, frame, inclusive begin, exclusive end, top_left origin
+and samples equal to all. When compact mode is selected, also verify the
+ordinary sibling compact_geometry record. Check the actual film worker count.
+The film, camera and samples are in original coordinates. Output file heights
+are end minus begin. Counters and completion refer only to this address.
+
+Before assembly verify exact input, config, executable, summary and output
+hashes for each address. Require complete coverage exactly once and matching
+camera, film, light and sampling identities. Preserve all eleven XYZ triples
+per pixel in top-down order. Read each BMP's declared pixel offset, signed
+height and row stride. Never average strips or accept a partial result as a
+complete frame. Assembly and distributed scheduling are separate operations.
+
+Run `python3 -B tests/integration/test_spectral_film_rows.py "$CLI"` for
+native dense and compact row equivalence against a complete film.

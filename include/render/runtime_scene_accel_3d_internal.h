@@ -29,7 +29,9 @@ typedef struct RuntimeSceneAcceleration3DInstanceBounds {
     Vec3 rotation;
     Vec3 scale;
     Vec3 pivotScaled;
+    /* Exactly one representation for a ready local mesh. Cache owns both. */
     const RuntimeTriangleMesh3D* localMesh;
+    const struct RuntimeIndexedBLAS3D* indexedBLAS;
     const RuntimeCurveSceneInstance3D* curveInstance;
     int* sceneTriangleIndexByLocalTriangle;
     int sceneTriangleIndexByLocalTriangleCount;

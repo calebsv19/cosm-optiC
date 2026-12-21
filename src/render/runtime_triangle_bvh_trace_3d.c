@@ -211,6 +211,7 @@ static bool runtime_triangle_bvh_hit_better(const BVHCandidate* candidate,
 
 RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_Candidate(
     const RuntimeTriangleMesh3D* mesh,
+    const RuntimeIndexedBLAS3D *indexed,
     const Ray3D* ray,
     double t_min,
     double t_max,
@@ -221,7 +222,9 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_Candidate(
     int stack_limit = runtime_triangle_bvh_traversal_stack_limit();
     BVHCandidate best_hit;
     bool found = false;
-    if (!RuntimeTriangleMesh3D_HasReadyBVH(mesh) || !ray || !out_hit) {
+    const RuntimeTriangleBVH3D *bvh = indexed ? indexed->bvh :
+        (RuntimeTriangleMesh3D_HasReadyBVH(mesh) ? mesh->bvh : NULL);
+    if (!bvh || !ray || !out_hit) {
         return RUNTIME_TRIANGLE_BVH_3D_TRACE_MISS;
     }
 
@@ -239,8 +242,8 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_Candidate(
         double current_limit = found ? fmin(t_max, best_hit.t + 1e-9) : t_max;
         const RuntimeTriangleBVH3DNode* node = NULL;
         double node_enter = 0.0;
-        if (node_index < 0 || node_index >= mesh->bvh->nodeCount) continue;
-        node = &mesh->bvh->nodes[node_index];
+        if (node_index < 0 || node_index >= bvh->nodeCount) continue;
+        node = &bvh->nodes[node_index];
         runtime_triangle_bvh_counter_add(&g_node_visits, 1u);
         /* Sibling tests already bounded all three slabs. A smaller upper
          * limit can only remove candidates. Keep the conservative margin
@@ -258,15 +261,30 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_Candidate(
         if (node->count > 0) {
             runtime_triangle_bvh_counter_add(&g_leaf_visits, 1u);
             for (int i = 0; i < node->count; ++i) {
-                int triangle_index = mesh->bvh->indices[node->start + i];
+                int triangle_index = bvh->indices[node->start + i];
                 BVHCandidate hit;
                 runtime_triangle_bvh_counter_add(&g_triangle_tests, 1u);
+                RuntimeTriangle3D geometry;
+                const RuntimeTriangle3D *triangle;
+                if (indexed) {
+                    /* Same candidate kernel and tie policy. Shading attributes
+                     * are never read until the authoritative world remap. */
+                    const RuntimeIndexedFace3D *face = &indexed->faces[triangle_index];
+                    geometry.p0 = indexed->positions[face->a];
+                    geometry.p1 = indexed->positions[face->b];
+                    geometry.p2 = indexed->positions[face->c];
+                    geometry.localTriangleIndex = face->localIndex;
+                    geometry.primitiveIndex = -1;
+                    triangle = &geometry;
+                } else {
+                    triangle = &mesh->triangles[triangle_index];
+                }
                 if (!RuntimeRay3D_TriangleCandidate(ray,
-                                                    &mesh->triangles[triangle_index],
+                                                    triangle,
                                                     triangle_index,
                                                     t_min,
                                                     found ? fmin(t_max, best_hit.t + 1e-9) : t_max,
-                                                    &hit)) {
+                                                    indexed != NULL, &hit)) {
                     continue;
                 }
                 runtime_triangle_bvh_counter_add(&g_triangle_hits, 1u);
@@ -287,21 +305,21 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_Candidate(
             double left_enter = 0.0;
             double right_enter = 0.0;
 #if defined(__aarch64__) && defined(__ARM_NEON)
-            unsigned mask=intersect_siblings(ray,inverse,&mesh->bvh->nodes[node->left],
-                &mesh->bvh->nodes[node->right],t_min,current_limit,&left_enter,&right_enter);
+            unsigned mask=intersect_siblings(ray,inverse,&bvh->nodes[node->left],
+                &bvh->nodes[node->right],t_min,current_limit,&left_enter,&right_enter);
             bool hit_left=(mask&1u)!=0,hit_right=(mask&2u)!=0;
 #else
             bool hit_left = runtime_triangle_bvh_intersect_aabb(
                 ray, inverse,
-                mesh->bvh->nodes[node->left].min,
-                mesh->bvh->nodes[node->left].max,
+                bvh->nodes[node->left].min,
+                bvh->nodes[node->left].max,
                 t_min,
                 found ? fmin(t_max, best_hit.t + 1e-9) : t_max,
                 &left_enter);
             bool hit_right = runtime_triangle_bvh_intersect_aabb(
                 ray, inverse,
-                mesh->bvh->nodes[node->right].min,
-                mesh->bvh->nodes[node->right].max,
+                bvh->nodes[node->right].min,
+                bvh->nodes[node->right].max,
                 t_min,
                 found ? fmin(t_max, best_hit.t + 1e-9) : t_max,
                 &right_enter);
@@ -355,7 +373,7 @@ RuntimeTriangleBVH3DTraceResult RuntimeTriangleBVH3D_TraceFirstHitStatus(
     const RuntimeTriangleMesh3D *mesh,const Ray3D *ray,double t_min,double t_max,HitInfo3D *out) {
     if (!out) return RUNTIME_TRIANGLE_BVH_3D_TRACE_MISS;
     BVHCandidate winner;
-    RuntimeTriangleBVH3DTraceResult status=RuntimeTriangleBVH3D_Candidate(mesh,ray,t_min,t_max,&winner,NULL,NULL);
+    RuntimeTriangleBVH3DTraceResult status=RuntimeTriangleBVH3D_Candidate(mesh,NULL,ray,t_min,t_max,&winner,NULL,NULL);
     if (status==RUNTIME_TRIANGLE_BVH_3D_TRACE_HIT)
         RuntimeRay3D_ResolveCandidate(ray,&mesh->triangles[winner.triangleIndex],&winner,out);
     else HitInfo3D_Reset(out);

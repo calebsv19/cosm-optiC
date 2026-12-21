@@ -47,14 +47,13 @@ static bool receiver_patches(RuntimeSpectralSurfaceMap *m,const RuntimeSpectralP
                              const RuntimeScene3D *scene) {
     if (!p->surface_path.enabled) return true;
     int count=scene->triangleMesh.triangleCount;
-    const RuntimeTriangle3D *tri=scene->triangleMesh.triangles;
     size_t faces=0;
     for (int i=0;i<scene->primitiveCount;++i) {
         const RuntimePrimitive3D *prim=&scene->primitives[i];
         if (prim->kind!=RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH ||
             !receiver_row(p,prim->source.objectId)) continue;
         size_t before=faces;
-        for (int j=0;j<count;++j) if (tri[j].primitiveIndex==i) ++faces;
+        for (int j=0;j<count;++j) if (RUNTIME_FACE_AT(&scene->triangleMesh,j)->primitiveIndex==i) ++faces;
         if (before==faces) return false;
     }
     if (!faces) return true;
@@ -64,7 +63,7 @@ static bool receiver_patches(RuntimeSpectralSurfaceMap *m,const RuntimeSpectralP
     if (!edges) return false;
     size_t n=0;
     for (int i=0;i<count;++i) {
-        const RuntimeTriangle3D *t=tri+i;
+        const RuntimeTriangle3D *t=RUNTIME_FACE_AT(&scene->triangleMesh,i);
         int k=t->primitiveIndex;
         if (k<0 || k>=scene->primitiveCount ||
             scene->primitives[k].kind!=RUNTIME_PRIMITIVE_3D_KIND_TRIANGLE_MESH ||
@@ -83,7 +82,7 @@ static bool receiver_patches(RuntimeSpectralSurfaceMap *m,const RuntimeSpectralP
         if (j-i!=2) continue;
         ReceiverEdge a=edges[i],b=edges[i+1];
         if (a.reversed==b.reversed ||
-            vec3_length(vec3_sub(tri[a.face].normal,tri[b.face].normal))>1e-10) continue;
+            vec3_length(vec3_sub(RUNTIME_FACE_AT(&scene->triangleMesh,a.face)->normal,RUNTIME_FACE_AT(&scene->triangleMesh,b.face)->normal))>1e-10) continue;
         int x=receiver_root(patch,a.face),y=receiver_root(patch,b.face);
         if (x!=y) patch[x>y?x:y].root=x<y?x:y;
         patch[a.face].boundary &= ~(1u<<a.side);
@@ -127,13 +126,13 @@ static double receiver_edge_mass(Vec3 a,Vec3 b,Vec3 normal) {
 
 static double receiver_mass(const RuntimeSpectralSurfaceMap *m,const RuntimeScene3D *scene,
                             int root,Vec3 center,double radius) {
-    const RuntimeTriangle3D *tri=scene->triangleMesh.triangles;
     double mass=0;
     for (int i=m->patches[root].first;i>=0;i=m->patches[i].next) {
-        Vec3 v[]={tri[i].p0,tri[i].p1,tri[i].p2};
+        const RuntimeTriangle3D *face=RUNTIME_FACE_AT(&scene->triangleMesh,i);
+        Vec3 v[]={face->p0,face->p1,face->p2};
         for (int k=0;k<3;++k) if (m->patches[i].boundary & (1u<<k))
             mass+=receiver_edge_mass(vec3_scale(vec3_sub(v[k],center),1/radius),
-                                    vec3_scale(vec3_sub(v[(k+1)%3],center),1/radius),tri[root].normal);
+                                    vec3_scale(vec3_sub(v[(k+1)%3],center),1/radius),RUNTIME_FACE_AT(&scene->triangleMesh,root)->normal);
     }
     return mass;
 }
@@ -142,9 +141,9 @@ static int receiver_frame(const RuntimeSpectralSurfaceMap *m,const RuntimeScene3
                           const RuntimeSpectralPathReadout *hit,RuntimePlane3D *frame) {
     int i=hit->receiver_triangle;
     if (!m->patches || i<0 || i>=s->triangleMesh.triangleCount ||
-        s->triangleMesh.triangles[i].primitiveIndex!=hit->primitive) return -1;
+        RUNTIME_FACE_AT(&s->triangleMesh, i)->primitiveIndex!=hit->primitive) return -1;
     int root=m->patches[i].root;
-    const RuntimeTriangle3D *t=s->triangleMesh.triangles+root;
+    const RuntimeTriangle3D *t=RUNTIME_FACE_AT(&s->triangleMesh,root);
     frame->origin=t->p0;
     frame->axisU=vec3_normalize(vec3_sub(t->p1,t->p0));
     frame->axisV=vec3_cross(t->normal,frame->axisU);

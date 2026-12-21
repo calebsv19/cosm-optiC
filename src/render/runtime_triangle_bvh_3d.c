@@ -603,6 +603,7 @@ bool RuntimeTriangleMesh3D_CopyBVH(RuntimeTriangleMesh3D* dst,
 
 
 bool RuntimeTriangleMesh3D_BuildBVH(RuntimeTriangleMesh3D* mesh) {
+    if (mesh && mesh->world) return false;
     RuntimeTriangleBVH3D* bvh = NULL;
     clock_t build_start = 0;
     clock_t build_end = 0;

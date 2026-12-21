@@ -344,6 +344,18 @@ static bool runtime_scene_accel_3d_scene_is_compatible(
     return false;
 }
 
+int RuntimeSceneAcceleration3D_IndexedInstanceCount(const RuntimeScene3D *scene) {
+    if (!runtime_scene_accel_3d_scene_is_compatible(scene) ||
+        !gRuntimeSceneAcceleration3DTLASNodes || !gRuntimeSceneAcceleration3DInstances ||
+        gRuntimeSceneAcceleration3DInstanceCount != scene->primitiveCount) return 0;
+    int count = 0;
+    for (int i = 0; i < gRuntimeSceneAcceleration3DInstanceCount; ++i) {
+        const RuntimeSceneAcceleration3DInstanceBounds *item = &gRuntimeSceneAcceleration3DInstances[i];
+        if (item->meshAccelerated && item->indexedBLAS && !item->localMesh) ++count;
+    }
+    return count;
+}
+
 static uint64_t runtime_scene_accel_3d_hash_bytes(uint64_t hash,
                                                   const void* data,
                                                   size_t size) {
@@ -422,7 +434,7 @@ static uint64_t runtime_scene_accel_3d_geometry_signature_prefix(
         }
         if (i == last_sampled) continue;
         last_sampled = i;
-        triangle = &scene->triangleMesh.triangles[i];
+        triangle = RUNTIME_FACE_AT(&scene->triangleMesh, i);
         hash = runtime_scene_accel_3d_hash_int(hash, i);
         hash = runtime_scene_accel_3d_hash_vec3(hash, triangle->p0);
         hash = runtime_scene_accel_3d_hash_vec3(hash, triangle->p1);
@@ -481,9 +493,9 @@ static bool runtime_scene_accel_3d_has_compatible_dynamic_water_extension(
         return false;
     }
     first_water_triangle =
-        &scene->triangleMesh.triangles[gRuntimeSceneAcceleration3DPreparedTriangleCount];
+        RUNTIME_FACE_AT(&scene->triangleMesh, gRuntimeSceneAcceleration3DPreparedTriangleCount);
     last_water_triangle =
-        &scene->triangleMesh.triangles[scene->triangleMesh.triangleCount - 1];
+        RUNTIME_FACE_AT(&scene->triangleMesh, scene->triangleMesh.triangleCount - 1);
     if (first_water_triangle->primitiveIndex !=
             gRuntimeSceneAcceleration3DPreparedPrimitiveCount ||
         last_water_triangle->primitiveIndex !=
@@ -737,7 +749,7 @@ static int runtime_scene_accel_3d_remap_scene_triangle(
 
     trace_counters()->identityRemapFallbackScans += 1u;
     for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
-        const RuntimeTriangle3D* triangle = &scene->triangleMesh.triangles[i];
+        const RuntimeTriangle3D* triangle = RUNTIME_FACE_AT(&scene->triangleMesh, i);
         if (triangle->primitiveIndex == instance->primitiveIndex &&
             triangle->localTriangleIndex == local_triangle_index) {
             return i;
@@ -774,7 +786,7 @@ static bool runtime_scene_accel_3d_remap_hit(
         return false;
     }
 
-    scene_triangle = &scene->triangleMesh.triangles[scene_triangle_index];
+    scene_triangle = RUNTIME_FACE_AT(&scene->triangleMesh, scene_triangle_index);
     if (!RuntimeRay3D_IntersectTriangle(world_ray,
                                        scene_triangle,
                                        scene_triangle_index,
@@ -831,7 +843,7 @@ static bool runtime_scene_accel_3d_trace_scene_triangle(
         return false;
     }
     if (!RuntimeRay3D_IntersectTriangle(ray,
-                                        &scene->triangleMesh.triangles[scene_triangle_index],
+                                        RUNTIME_FACE_AT(&scene->triangleMesh, scene_triangle_index),
                                         scene_triangle_index,
                                         t_min,
                                         t_max,
@@ -884,7 +896,7 @@ runtime_scene_accel_3d_trace_primitive_instance(
     } else {
         for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
             HitInfo3D candidate = {0};
-            const RuntimeTriangle3D* triangle = &scene->triangleMesh.triangles[i];
+            const RuntimeTriangle3D* triangle = RUNTIME_FACE_AT(&scene->triangleMesh, i);
             if (triangle->primitiveIndex != instance->primitiveIndex) continue;
             if (!runtime_scene_accel_3d_trace_scene_triangle(scene,
                                                              instance,
@@ -978,7 +990,7 @@ static RuntimeSceneAcceleration3DTraceStatus runtime_scene_accel_3d_trace_instan
         ++trace_counters()->studioSphereHits;
         return RUNTIME_SCENE_ACCEL_3D_TRACE_HIT;
     }
-    if (!instance->meshAccelerated || !instance->localMesh) {
+    if (!instance->meshAccelerated || (!instance->localMesh && !instance->indexedBLAS)) {
         return runtime_scene_accel_3d_trace_primitive_instance(scene,
                                                                instance,
                                                                world_ray,
@@ -986,7 +998,7 @@ static RuntimeSceneAcceleration3DTraceStatus runtime_scene_accel_3d_trace_instan
                                                                t_max,
                                                                out_hit);
     }
-    if (!RuntimeTriangleMesh3D_HasReadyBVH(instance->localMesh)) {
+    if (!instance->indexedBLAS && !RuntimeTriangleMesh3D_HasReadyBVH(instance->localMesh)) {
         return RUNTIME_SCENE_ACCEL_3D_TRACE_UNREADY;
     }
 
@@ -1014,7 +1026,7 @@ static RuntimeSceneAcceleration3DTraceStatus runtime_scene_accel_3d_trace_instan
     for (int retry=0;retry<8;++retry) {
         trace_counters()->blasTraceCalls += 1u;
         ShadowProbe probe={scene,instance,world_ray,t_min,t_max,out_hit,false,false};
-        blas_result = RuntimeTriangleBVH3D_Candidate(instance->localMesh,
+        blas_result = RuntimeTriangleBVH3D_Candidate(instance->localMesh, instance->indexedBLAS,
                                                                &local_ray,
                                                                local_t_min,
                                                                local_t_max,

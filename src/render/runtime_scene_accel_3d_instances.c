@@ -79,7 +79,7 @@ bool RuntimeSceneAcceleration3D_CaptureInstanceBounds(
                  scene->primitives[p].source.objectId);
     }
     for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
-        const RuntimeTriangle3D *tri = &scene->triangleMesh.triangles[i];
+        const RuntimeTriangle3D *tri = RUNTIME_GEOMETRY_AT(&scene->triangleMesh, i);
         int p = tri->primitiveIndex;
         if (p < 0 || p >= scene->primitiveCount || instances[p].primitiveIndex < 0) continue;
         RuntimeSceneAcceleration3DInstanceBounds *bounds = &instances[p];
@@ -107,7 +107,7 @@ bool RuntimeSceneAcceleration3D_CaptureInstanceBounds(
         for (int k = 0; k < count; ++k) bounds->sceneTriangleIndexByLocalTriangle[k] = -1;
     }
     for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
-        const RuntimeTriangle3D *tri = &scene->triangleMesh.triangles[i];
+        const RuntimeTriangle3D *tri = RUNTIME_GEOMETRY_AT(&scene->triangleMesh, i);
         int p = tri->primitiveIndex, local = tri->localTriangleIndex;
         if (p < 0 || p >= scene->primitiveCount || local < 0) continue;
         RuntimeSceneAcceleration3DInstanceBounds *bounds = &instances[p];
@@ -436,6 +436,7 @@ bool RuntimeSceneAcceleration3D_ApplyMeshAssetRecords(
             accel_instance->pivotScaled = primitive->shape.meshTransform.pivotScaled;
         }
         accel_instance->localMesh = blas_view.localMesh;
+        accel_instance->indexedBLAS = blas_view.indexedBLAS;
     }
     free(slots);
     return true;

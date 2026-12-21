@@ -138,7 +138,41 @@ typedef struct {
     /* Only the prepared cache and read-only audit may share plain triangles.
      * BVH and corner allocations are never aliased by this path. */
     struct RuntimeTriangleBacking3D* readOnlyBacking;
+    struct RuntimeWorldView3D *world;
 } RuntimeTriangleMesh3D;
+
+/* Immutable instance view. Scratch belongs to the reader, including UVs.
+ * Never persist a scratch pointer. Keep face indices across calls instead. */
+typedef struct {
+    RuntimeTriangle3D triangle;
+    CoreMeshAssetSurfaceCorner corners[3];
+} RuntimeFaceScratch3D;
+typedef struct RuntimeWorldView3D {
+    void (*read)(const struct RuntimeWorldView3D *, int, RuntimeFaceScratch3D *, bool);
+    void (*release)(struct RuntimeWorldView3D *);
+} RuntimeWorldView3D;
+
+static inline const RuntimeTriangle3D *RuntimeTriangleMesh3D_Read(
+    const RuntimeTriangleMesh3D *mesh, int index, RuntimeFaceScratch3D *scratch) {
+    if (!mesh->world) return &mesh->triangles[index];
+    mesh->world->read(mesh->world, index, scratch, true);
+    return &scratch->triangle;
+}
+
+/* Bounds and identity scans need only positions and indices. */
+static inline const RuntimeTriangle3D *RuntimeTriangleMesh3D_Geometry(
+    const RuntimeTriangleMesh3D *mesh, int index, RuntimeFaceScratch3D *scratch) {
+    if (!mesh->world) return &mesh->triangles[index];
+    mesh->world->read(mesh->world, index, scratch, false);
+    return &scratch->triangle;
+}
+
+#define RUNTIME_GEOMETRY_AT(mesh, index) \
+    RuntimeTriangleMesh3D_Geometry((mesh), (index), &(RuntimeFaceScratch3D){0})
+
+/* Valid through the enclosing block, like the compound literal itself. */
+#define RUNTIME_FACE_AT(mesh, index) \
+    RuntimeTriangleMesh3D_Read((mesh), (index), &(RuntimeFaceScratch3D){0})
 
 typedef struct RuntimeLight3D {
     Vec3 position;

@@ -417,7 +417,7 @@ bool RuntimeRay3D_IntersectTriangle(const Ray3D* ray,
                                     FISICS_DIM(length) FISICS_UNIT(meter) double t_max,
                                     HitInfo3D* out_hit) {
     BVHCandidate candidate;
-    if (!out_hit || !RuntimeRay3D_TriangleCandidate(ray,triangle,triangle_index,t_min,t_max,&candidate))
+    if (!out_hit || !RuntimeRay3D_TriangleCandidate(ray,triangle,triangle_index,t_min,t_max,false,&candidate))
         return false;
     RuntimeRay3D_ResolveCandidate(ray,triangle,&candidate,out_hit);
     return true;
@@ -428,7 +428,7 @@ bool RuntimeRay3D_TriangleCandidate(const Ray3D* ray,
                                     int triangle_index,
                                     FISICS_DIM(length) FISICS_UNIT(meter) double t_min,
                                     FISICS_DIM(length) FISICS_UNIT(meter) double t_max,
-                                    BVHCandidate* out_hit) {
+                                    bool indexed, BVHCandidate* out_hit) {
     Vec3 edge1;
     Vec3 edge2;
     Vec3 pvec;
@@ -478,8 +478,18 @@ bool RuntimeRay3D_TriangleCandidate(const Ray3D* ray,
         return false;
     }
 
+    /* Only successful local candidates need orientation. Match the builder's
+     * normalization before applying the ordinary shading normal convention. */
+    Vec3 normal;
+    if (indexed) {
+        Vec3 cross = vec3_cross(edge1, edge2);
+        normal = vec3_normalize(vec3_scale(cross, 1.0 / vec3_length(cross)));
+        if (!(vec3_length(normal) > 1e-9)) normal = vec3_normalize(cross);
+    } else {
+        normal = runtime_ray_3d_triangle_normal(triangle);
+    }
     *out_hit=(BVHCandidate){t,bary_v,bary_w,triangle_index,triangle->localTriangleIndex,
-        triangle->primitiveIndex,vec3_dot(runtime_ray_3d_triangle_normal(triangle),ray->direction)<0.0};
+        triangle->primitiveIndex,vec3_dot(normal,ray->direction)<0.0};
     return true;
 }
 
@@ -687,7 +697,7 @@ static bool runtime_ray_3d_trace_scene_first_hit_flat(
     for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
         HitInfo3D hit = {0};
         if (!RuntimeRay3D_IntersectTriangle(ray,
-                                            &scene->triangleMesh.triangles[i],
+                                            RUNTIME_FACE_AT(&scene->triangleMesh, i),
                                             i,
                                             t_min,
                                             found ? best_hit.t : t_max,

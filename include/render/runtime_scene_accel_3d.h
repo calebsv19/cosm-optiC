@@ -10,6 +10,8 @@
 #include "render/runtime_ray_3d.h"
 #include "render/runtime_scene_3d.h"
 
+int RuntimeSceneAcceleration3D_IndexedInstanceCount(const RuntimeScene3D *scene);
+
 typedef enum RuntimeSceneAcceleration3DReuseStatus {
     RUNTIME_SCENE_ACCEL_3D_REUSE_DISABLED = 0,
     RUNTIME_SCENE_ACCEL_3D_REUSE_REBUILT,

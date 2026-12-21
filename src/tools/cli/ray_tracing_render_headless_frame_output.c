@@ -1,3 +1,4 @@
+#include "render/runtime_spectral_rows.h"
 #include "tools/ray_tracing_render_headless_internal.h"
 
 #include <stdio.h>
@@ -127,11 +128,14 @@ int ray_tracing_headless_write_rendered_frame_output(
     uint8_t frame_max_g = 0u;
     uint8_t frame_max_b = 0u;
     size_t frame_nonzero_pixels = 0u;
+    const int output_height = runtime_spectral_rows.end ?
+        runtime_spectral_rows.end - runtime_spectral_rows.begin : request->height;
+    pixels += (size_t)runtime_spectral_rows.begin * request->width * RUNTIME_NATIVE_3D_PIXEL_STRIDE_BYTES;
 
     (void)clock_gettime(CLOCK_MONOTONIC, &stage_started_at);
     frame_nonzero_pixels = ray_tracing_headless_count_nonzero_pixels(pixels,
                                                                      request->width,
-                                                                     request->height,
+                                                                     output_height,
                                                                      &frame_max_r,
                                                                      &frame_max_g,
                                                                      &frame_max_b);
@@ -147,12 +151,12 @@ int ray_tracing_headless_write_rendered_frame_output(
                                                     sizeof(temporary_frame_path)) ||
         !RayTracing2Native3DOverlay_ExportFrameBMP(temporary_frame_path,
                                                    request->width,
-                                                   request->height,
+                                                   output_height,
                                                    pixels,
                                                    NULL) ||
         !ray_tracing_durable_validate_bmp(temporary_frame_path,
                                           request->width,
-                                          request->height) ||
+                                          output_height) ||
         !ray_tracing_durable_commit_external_write(temporary_frame_path, frame_path)) {
         if (temporary_frame_path[0]) (void)unlink(temporary_frame_path);
         preflight->frame_write_ms += ray_tracing_elapsed_ms_since(&stage_started_at);

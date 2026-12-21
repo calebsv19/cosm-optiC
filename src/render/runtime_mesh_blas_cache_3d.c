@@ -7,7 +7,7 @@
 #include "math/vec3.h"
 #include "render/runtime_mesh_accel_pack_3d.h"
 #include "render/runtime_scene_3d.h"
-#include "render/runtime_triangle_bvh_3d.h"
+#include "render/runtime_triangle_bvh_internal_3d.h"
 
 #include <limits.h>
 #include <errno.h>
@@ -45,6 +45,7 @@ typedef struct RuntimeMeshBLASCache3DEntry {
     char procedural_solid_authored_binding_digest_sha256[
         PROCEDURAL_SOLID_MATERIAL_BINDING_DIGEST_CAPACITY];
     RuntimeTriangleMesh3D local_mesh;
+    RuntimeIndexedBLAS3D indexed;
 } RuntimeMeshBLASCache3DEntry;
 
 static RuntimeMeshBLASCache3DEntry
@@ -295,12 +296,33 @@ static bool runtime_mesh_blas_cache_3d_entry_matches(
                authored_binding_digest) == 0;
 }
 
+static _Thread_local bool indexed_requested;
+
+bool RuntimeMeshBLASCache3D_IndexedRequested(void) {
+    return indexed_requested;
+}
+
+bool RuntimeMeshBLASCache3D_SetIndexed(bool enabled) {
+    bool previous = indexed_requested;
+    indexed_requested = enabled;
+    return previous;
+}
+
+static void release_geometry(RuntimeMeshBLASCache3DEntry *entry) {
+    RuntimeTriangleMesh3D_Free(&entry->local_mesh);
+    runtime_triangle_bvh_destroy(entry->indexed.bvh);
+    free(entry->indexed.positions);
+    free(entry->indexed.faces);
+    entry->indexed = (RuntimeIndexedBLAS3D){0};
+}
+
 static int runtime_mesh_blas_cache_3d_find(
     const RayTracingRuntimeMeshAsset* asset,
     long long mtime_sec,
     long long mtime_nsec,
     long long file_size) {
     for (int i = 0; i < RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS; ++i) {
+        if (!indexed_requested && gRuntimeMeshBLASCache3D[i].indexed.bvh) continue;
         if (runtime_mesh_blas_cache_3d_entry_matches(&gRuntimeMeshBLASCache3D[i],
                                                      asset,
                                                      mtime_sec,
@@ -327,7 +349,7 @@ static int runtime_mesh_blas_cache_3d_slot_for(const RayTracingRuntimeMeshAsset*
         if (strcmp(entry->asset_id, asset->asset_id) == 0 &&
            strcmp(entry->graph_owner, asset->graph_owner) == 0 &&
             strcmp(entry->path, asset->path) == 0) {
-            RuntimeTriangleMesh3D_Free(&entry->local_mesh);
+            release_geometry(entry);
             memset(entry, 0, sizeof(*entry));
             gRuntimeMeshBLASCache3DDiagnostics.blasCacheInvalidations += 1u;
             return i;
@@ -358,6 +380,42 @@ runtime_mesh_blas_cache_3d_material_vertex(
     value.roughness = sample->final_roughness;
     value.snowLikelihood = sample->snow_likelihood;
     return value;
+}
+
+/* Compact only after persistent-pack validation and material binding.
+ * A failed conversion leaves the original fully usable. Retain no pointers
+ * into the loader document, which may be released before the BLAS cache. */
+static bool move_indexed(const CoreMeshAssetRuntimeDocument *doc,
+                         RuntimeTriangleMesh3D *mesh, RuntimeIndexedBLAS3D *out) {
+    if (!RuntimeTriangleMesh3D_HasReadyBVH(mesh) || mesh->triangleCount <= 0 ||
+        !mesh->triangles || !doc->vertices || !doc->triangles ||
+        doc->vertex_count > UINT32_MAX || !doc->vertex_count ||
+        doc->vertex_count > SIZE_MAX / sizeof(Vec3) ||
+        (size_t)mesh->triangleCount > SIZE_MAX / sizeof(RuntimeIndexedFace3D)) return false;
+    Vec3 *positions = malloc(doc->vertex_count * sizeof(*positions));
+    RuntimeIndexedFace3D *faces = malloc((size_t)mesh->triangleCount * sizeof(*faces));
+    if (!positions || !faces) goto fallback;
+    for (size_t i = 0; i < doc->vertex_count; ++i)
+        positions[i] = runtime_mesh_blas_cache_3d_vertex_position(&doc->vertices[i]);
+    for (int i = 0; i < mesh->triangleCount; ++i) {
+        const RuntimeTriangle3D *t = &mesh->triangles[i];
+        int j = t->localTriangleIndex;
+        if (j < 0 || (size_t)j >= doc->triangle_count || t->primitiveIndex != -1) goto fallback;
+        const CoreMeshAssetRuntimeTriangle *f = &doc->triangles[j];
+        if (f->a >= doc->vertex_count || f->b >= doc->vertex_count || f->c >= doc->vertex_count ||
+            memcmp(&positions[f->a], &t->p0, sizeof(Vec3)) ||
+            memcmp(&positions[f->b], &t->p1, sizeof(Vec3)) ||
+            memcmp(&positions[f->c], &t->p2, sizeof(Vec3))) goto fallback;
+        faces[i] = (RuntimeIndexedFace3D){f->a, f->b, f->c, j};
+    }
+    *out = (RuntimeIndexedBLAS3D){mesh->bvh, positions, faces, doc->vertex_count, mesh->triangleCount};
+    mesh->bvh = NULL;
+    RuntimeTriangleMesh3D_Free(mesh);
+    return true;
+fallback:
+    free(positions);
+    free(faces);
+    return false;
 }
 
 static bool runtime_mesh_blas_cache_3d_build_local_mesh(
@@ -672,7 +730,7 @@ bool RuntimeMeshBLASCache3D_PrepareAssetSet(
 
         in_use[slot] = true;
         entry = &gRuntimeMeshBLASCache3D[slot];
-        RuntimeTriangleMesh3D_Free(&entry->local_mesh);
+        release_geometry(entry);
         memset(entry, 0, sizeof(*entry));
         entry->valid = true;
         memcpy(entry->source_sha256, asset->source_sha256, sizeof(entry->source_sha256));
@@ -709,7 +767,14 @@ bool RuntimeMeshBLASCache3D_PrepareAssetSet(
                 "BLAS authored material binding failed: digest unavailable");
             return false;
         }
-        entry->local_mesh = local_mesh;
+        if (!indexed_requested) {
+            entry->local_mesh = local_mesh;
+        } else if (!move_indexed(&asset->document, &local_mesh, &entry->indexed)) {
+            RuntimeTriangleMesh3D_Free(&local_mesh);
+            memset(entry, 0, sizeof(*entry));
+            runtime_mesh_blas_cache_3d_set_diag("compact geometry requires indexed mesh acceleration");
+            return false;
+        }
     }
 
     gRuntimeMeshBLASCache3DDiagnostics.enabled = had_assets;
@@ -753,7 +818,7 @@ bool RuntimeMeshBLASCache3D_FindAsset(const RayTracingRuntimeMeshAsset* asset,
     }
 
     entry = &gRuntimeMeshBLASCache3D[cached_index];
-    out_view->ready = RuntimeTriangleMesh3D_HasReadyBVH(&entry->local_mesh);
+    out_view->ready = entry->indexed.bvh || RuntimeTriangleMesh3D_HasReadyBVH(&entry->local_mesh);
     snprintf(out_view->assetId, sizeof(out_view->assetId), "%s", entry->asset_id);
     snprintf(out_view->path, sizeof(out_view->path), "%s", entry->path);
     out_view->mtimeSec = entry->mtime_sec;
@@ -761,7 +826,8 @@ bool RuntimeMeshBLASCache3D_FindAsset(const RayTracingRuntimeMeshAsset* asset,
     out_view->fileSize = entry->file_size;
     out_view->vertexCount = entry->vertex_count;
     out_view->sourceTriangleCount = entry->source_triangle_count;
-    out_view->localMesh = &entry->local_mesh;
+    out_view->localMesh = entry->indexed.bvh ? NULL : &entry->local_mesh;
+    out_view->indexedBLAS = entry->indexed.bvh ? &entry->indexed : NULL;
     return out_view->ready;
 }
 
@@ -775,7 +841,7 @@ void RuntimeMeshBLASCache3D_SnapshotDiagnostics(
 
 void RuntimeMeshBLASCache3D_ResetForTests(void) {
     for (int i = 0; i < RAY_TRACING_RUNTIME_MESH_ASSET_MAX_ASSETS; ++i) {
-        RuntimeTriangleMesh3D_Free(&gRuntimeMeshBLASCache3D[i].local_mesh);
+        release_geometry(&gRuntimeMeshBLASCache3D[i]);
         memset(&gRuntimeMeshBLASCache3D[i], 0, sizeof(gRuntimeMeshBLASCache3D[i]));
     }
     gRuntimeMeshBLASCache3DDiagnostics =

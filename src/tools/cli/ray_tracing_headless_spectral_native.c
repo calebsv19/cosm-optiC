@@ -4,6 +4,9 @@
 #include "render/runtime_spectral_transport.h"
 #include "render/runtime_spectral_surface_path.h"
 #include <time.h>
+#include "render/runtime_scene_accel_3d.h"
+
+_Thread_local RayTracingCompactGeometry *ray_tracing_compact_receipt;
 
 bool RayTracingHeadlessSpectral_IsOrdinary(const RayTracingAgentRenderRequest *request) {
     const RuntimeSpectralPencil *p=&request->spectral;
@@ -15,7 +18,23 @@ static const RuntimeSpectralPencil *explicit_profile(const RayTracingAgentRender
 }
 bool RayTracingHeadlessSpectral_PrepareNative(const RayTracingAgentRenderRequest *r,
     const RayEvaluatedSceneSnapshot *scene,RuntimeNative3DPreparedFrame *frame) {
-    return RuntimeNative3DPrepareEvaluatedFrameWithProfile(frame,r->width,r->height,scene,NULL,NULL,NULL,explicit_profile(r));
+    if (!RuntimeNative3DPrepareEvaluatedFrameWithProfile(frame,r->width,r->height,scene,NULL,NULL,NULL,explicit_profile(r)))
+        return false;
+    RayTracingCompactGeometry *proof = ray_tracing_compact_receipt;
+    if (!proof) return true;
+    const RuntimeTriangleMesh3D *mesh = &frame->scene.triangleMesh;
+    int count = RuntimeSceneAcceleration3D_IndexedInstanceCount(&frame->scene);
+    if (!mesh->world || mesh->triangles || mesh->triangleCount <= 0 ||
+        count <= 0 || count != frame->scene.primitiveCount ||
+        (proof->prepares && (count != proof->indexed_instances || mesh->triangleCount != proof->world_faces))) {
+        fprintf(stderr, "compact geometry unavailable or inconsistent at native prepare\n");
+        RuntimeNative3DPreparedFrame_Free(frame);
+        return false;
+    }
+    proof->indexed_instances = count;
+    proof->world_faces = mesh->triangleCount;
+    ++proof->prepares;
+    return true;
 }
 typedef struct {const RayTracingAgentRenderRequest *request;struct timespec start;} NativeProgress;
 static bool progress(const RuntimeNative3DTileSchedulerProgress *p,void *user) {

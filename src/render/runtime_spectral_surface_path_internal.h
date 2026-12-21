@@ -70,7 +70,7 @@ bool spectral_components_pixel(SpectralComponentWriter *,const RuntimeSpectralPa
 bool spectral_components_finish(SpectralComponentWriter *,const char *,bool,RuntimeSpectralSurfacePathReadout *);
 void spectral_components_abort(SpectralComponentWriter *);
 typedef struct {
-    const RuntimeTriangle3D *triangle;
+    int triangleIndex;
     double cumulative_area;
 } SpectralEmitterFace;
 typedef struct {

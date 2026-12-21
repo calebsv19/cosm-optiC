@@ -1,3 +1,4 @@
+#include "render/runtime_spectral_rows.h"
 #include "tools/ray_tracing_headless_spectral.h"
 #include "tools/ray_tracing_render_headless_internal.h"
 
@@ -87,7 +88,20 @@ void ray_tracing_render_headless_write_summary(
     const RayTracingHeadlessPreflight *preflight) {
     if (!file || !request || !preflight) return;
     fprintf(file, "{\n");
-    fprintf(file, "  \"schema_version\": \"ray_tracing_headless_summary_v1\",\n");
+    if (runtime_spectral_rows.end) {
+        fprintf(file,"  \"schema_version\":\"optic_film_rows_v1\",\n"
+                     "  \"film_rows\":{\"width\":%d,\"height\":%d,\"begin\":%d,\"end\":%d,"
+                     "\"frame\":%d,\"origin\":\"top_left\",\"samples\":\"all\"},\n",
+                     request->width,request->height,runtime_spectral_rows.begin,
+                     runtime_spectral_rows.end,request->start_frame);
+    } else
+        fprintf(file, "  \"schema_version\": \"ray_tracing_headless_summary_v1\",\n");
+    const RayTracingCompactGeometry *proof = ray_tracing_compact_receipt;
+    if (proof) {
+        fprintf(file, "  \"compact_geometry\":{\"policy\":\"indexed_world_v1\","
+                      "\"verified_prepares\":%d,\"indexed_instances\":%d,\"world_faces\":%d},\n",
+                proof->prepares, proof->indexed_instances, proof->world_faces);
+    }
     if (preflight->studio_context_sha256[0]) {
         fprintf(file, "  \"context_sha256\": ");
         RayTracingJsonWriteString(file,preflight->studio_context_sha256);

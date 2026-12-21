@@ -91,6 +91,8 @@ static bool share_plain_triangles(RuntimeTriangleMesh3D* dst, RuntimeTriangleMes
 
 void RuntimeTriangleMesh3D_Free(RuntimeTriangleMesh3D* mesh) {
     if (!mesh) return;
+    if (mesh->world) mesh->world->release(mesh->world);
+    mesh->world = NULL;
     RuntimeTriangleMesh3D_ClearBVH(mesh);
     while (mesh->cornerBlocks) {
         RuntimeTriangleCornerBlock3D* next = mesh->cornerBlocks->next;
@@ -112,7 +114,7 @@ void RuntimeTriangleMesh3D_Free(RuntimeTriangleMesh3D* mesh) {
 
 bool RuntimeTriangleMesh3D_CopyRange(RuntimeTriangleMesh3D* dst,
                                      const RuntimeTriangleMesh3D* src, int first, int count) {
-    if (!dst || !src || dst == src || dst->triangles || dst->cornerBlocks ||
+    if (!dst || !src || dst == src || dst->world || dst->triangles || dst->cornerBlocks ||
         first < 0 || count < 0 || first > src->triangleCount ||
         count > src->triangleCount - first) return false;
     if (count == 0) return true;
@@ -155,6 +157,7 @@ bool RuntimeTriangleMesh3D_CopyFrom(RuntimeTriangleMesh3D* dst,
 
 bool RuntimeTriangleMesh3D_MakeWritable(RuntimeTriangleMesh3D* mesh) {
     if (!mesh) return false;
+    if (mesh->world) return false;
     if (!mesh->readOnlyBacking) return true;
     RuntimeTriangleMesh3D owned = {0};
     if (!RuntimeTriangleMesh3D_CopyFrom(&owned, mesh)) return false;

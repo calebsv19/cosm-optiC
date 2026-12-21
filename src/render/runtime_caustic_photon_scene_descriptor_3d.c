@@ -89,7 +89,7 @@ bool RuntimeCausticPhotonSceneDescriptor3D_HarvestMeshDielectricBatch(
     }
 
     for (int tri_i = 0; tri_i < scene->triangleMesh.triangleCount; ++tri_i) {
-        const RuntimeTriangle3D* triangle = &scene->triangleMesh.triangles[tri_i];
+        const RuntimeTriangle3D* triangle = RUNTIME_FACE_AT(&scene->triangleMesh, tri_i);
         RuntimeCausticPhotonMeshDielectricDescriptor3D* descriptor = NULL;
         RuntimeMaterialPayload3D payload;
         HitInfo3D hit;

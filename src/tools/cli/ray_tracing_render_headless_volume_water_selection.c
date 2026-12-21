@@ -415,7 +415,7 @@ void ray_tracing_headless_note_water_surface_mesh(
     RuntimeWaterBodyPrepare3DReport body_report = {0};
     if (!preflight || !frame || !preflight->water_surface_source_found) return;
     for (int i = 0; i < frame->scene.triangleMesh.triangleCount; ++i) {
-        const int scene_object_index = frame->scene.triangleMesh.triangles[i].sceneObjectIndex;
+        const int scene_object_index = RUNTIME_FACE_AT(&frame->scene.triangleMesh, i)->sceneObjectIndex;
         if (scene_object_index >= 0 &&
             scene_object_index < sceneSettings.objectCount &&
             strcmp(sceneSettings.sceneObjects[scene_object_index].type, "water_surface") == 0) {

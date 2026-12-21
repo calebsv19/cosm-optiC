@@ -220,14 +220,14 @@ static bool runtime_emissive_direct_3d_accumulate_triangle(
     double light_pdf = 0.0;
 
     if (!scene || !hit || !io_result ||
-        !scene->triangleMesh.triangles ||
+        (!scene->triangleMesh.triangles && !scene->triangleMesh.world) ||
         triangle_index < 0 ||
         triangle_index >= scene->triangleMesh.triangleCount ||
         !(emissive > 0.0)) {
         return false;
     }
 
-    triangle = &scene->triangleMesh.triangles[triangle_index];
+    triangle = RUNTIME_FACE_AT(&scene->triangleMesh, triangle_index);
     if (triangle->sceneObjectIndex < 0 ||
         triangle->sceneObjectIndex == hit->sceneObjectIndex) {
         return false;
@@ -358,14 +358,14 @@ static bool runtime_emissive_direct_3d_shade_hit_full_scan_fallback(
     bool contributed = false;
 
     if (!scene || !hit || !io_result ||
-        !scene->triangleMesh.triangles ||
+        (!scene->triangleMesh.triangles && !scene->triangleMesh.world) ||
         scene->triangleMesh.triangleCount <= 0) {
         return false;
     }
 
     io_result->fullScanFallbackCount += 1;
     for (int i = 0; i < scene->triangleMesh.triangleCount; ++i) {
-        const RuntimeTriangle3D* triangle = &scene->triangleMesh.triangles[i];
+        const RuntimeTriangle3D* triangle = RUNTIME_FACE_AT(&scene->triangleMesh, i);
         RuntimeMaterialPayload3D payload = {0};
         double area = 0.0;
 
@@ -414,7 +414,7 @@ bool RuntimeEmissiveDirect3D_ShadeHit(const RuntimeScene3D* scene,
         *out_result = result;
         return false;
     }
-    if (!scene->triangleMesh.triangles || scene->triangleMesh.triangleCount <= 0) {
+    if ((!scene->triangleMesh.triangles && !scene->triangleMesh.world) || scene->triangleMesh.triangleCount <= 0) {
         *out_result = result;
         return false;
     }

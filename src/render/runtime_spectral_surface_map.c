@@ -154,7 +154,7 @@ static void surface_map_key(const RuntimeSpectralPencil *p, const RuntimeScene3D
             ray_tracing_sha256_update(&h, &prim->shape.plane, sizeof(prim->shape.plane));
     }
     for (int i = 0; i < s->triangleMesh.triangleCount; ++i) {
-        const RuntimeTriangle3D *t = &s->triangleMesh.triangles[i];
+        const RuntimeTriangle3D *t = RUNTIME_FACE_AT(&s->triangleMesh, i);
         Vec3 shape[] = {t->p0, t->p1, t->p2, t->normal};
         ray_tracing_sha256_update(&h, shape, sizeof(shape));
         ray_tracing_sha256_update(&h, &t->primitiveIndex, sizeof(t->primitiveIndex));

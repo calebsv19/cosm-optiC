@@ -15,9 +15,13 @@ typedef struct RuntimeMeshBLASCache3DView {
     long long fileSize;
     size_t vertexCount;
     size_t sourceTriangleCount;
+    /* Exactly one representation for a ready local mesh. Cache owns both. */
     const RuntimeTriangleMesh3D* localMesh;
+    const struct RuntimeIndexedBLAS3D* indexedBLAS;
 } RuntimeMeshBLASCache3DView;
 
+bool RuntimeMeshBLASCache3D_SetIndexed(bool enabled);
+bool RuntimeMeshBLASCache3D_IndexedRequested(void);
 bool RuntimeMeshBLASCache3D_PrepareAssetSet(
     const RayTracingRuntimeMeshAssetSet* mesh_assets);
 bool RuntimeMeshBLASCache3D_FindAsset(const RayTracingRuntimeMeshAsset* asset,

@@ -175,7 +175,7 @@ void ray_tracing_headless_audit_prepared_frame(
 
     Vec3 lo[RAY_TRACING_HEADLESS_OBJECT_AUDIT_MAX], hi[RAY_TRACING_HEADLESS_OBJECT_AUDIT_MAX];
     for (int i = 0; i < frame->scene.triangleMesh.triangleCount; ++i) {
-        const RuntimeTriangle3D *triangle = &frame->scene.triangleMesh.triangles[i];
+        const RuntimeTriangle3D *triangle = RUNTIME_GEOMETRY_AT(&frame->scene.triangleMesh, i);
         RayTracingHeadlessObjectAuditEntry *entry =
             ray_tracing_headless_object_audit_ensure_entry(preflight,
                                                            triangle->sceneObjectIndex);

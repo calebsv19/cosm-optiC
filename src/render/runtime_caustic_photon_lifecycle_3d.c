@@ -43,7 +43,7 @@ void RuntimeCausticPhotonMapLifecycle3D_BuildInputFromScene(
     memset(out_input, 0, sizeof(*out_input));
     if (!scene) return;
     for (i = 0; i < scene->triangleMesh.triangleCount; ++i) {
-        const RuntimeTriangle3D* triangle = &scene->triangleMesh.triangles[i];
+        const RuntimeTriangle3D* triangle = RUNTIME_FACE_AT(&scene->triangleMesh, i);
         geometry = lifecycle_hash_vec3(geometry, triangle->p0);
         geometry = lifecycle_hash_vec3(geometry, triangle->p1);
         geometry = lifecycle_hash_vec3(geometry, triangle->p2);

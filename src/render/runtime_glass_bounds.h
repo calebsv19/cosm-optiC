@@ -26,7 +26,7 @@ static bool separated_meshes(const RuntimeScene3D *scene,int a,int b,Vec3 direct
         double upper=-DBL_MAX,lower=b<0?vec3_dot(pb,axis):DBL_MAX;
         double scale=b<0?vec3_length(pb):1;
         for (int i=0;i<count;++i) {
-            const RuntimeTriangle3D *t=&scene->triangleMesh.triangles[i];
+            const RuntimeTriangle3D *t=RUNTIME_FACE_AT(&scene->triangleMesh, i);
             if (t->primitiveIndex!=a && (b<0 || t->primitiveIndex!=b)) continue;
             Vec3 vertices[]={t->p0,t->p1,t->p2};
             for (int k=0;k<3;++k) {

@@ -1,3 +1,4 @@
+#include "render/runtime_mesh_blas_cache_3d.h"
 #include "render/runtime_native_3d_prepare_cache.h"
 #include "import/particle_recording.h"
 #include "import/runtime_mesh_asset_loader.h"
@@ -10,6 +11,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include "render/runtime_spectral_rows.h"
 #include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -537,9 +539,19 @@ static int run_preflight(const RayTracingAgentRenderRequest *request,
     if (spectral) preflight.route.integratorMode3D = request->integrator_3d;
     preflight.route_native_3d = RayTracingModeBackend_IsNative3D(&preflight.route);
     if (!preflight.route_native_3d) {
-        snprintf(preflight.diagnostics,
-                 sizeof(preflight.diagnostics),
-                 "native 3D route not ready");
+        const char *reason = "3D mode not selected";
+        if (preflight.route.requestedMode == SPACE_MODE_3D) {
+            RuntimeSceneBridge3DPrimitiveSeedState seeds = {0};
+            runtime_scene_bridge_get_last_3d_primitive_seed_state(&seeds);
+            reason = "invalid primitive seed state";
+            if (seeds.valid) {
+                const char *detail = RuntimeScene3DBuilder_LastDiagnostics();
+                reason = detail && detail[0] && strcmp(detail, "ok") != 0
+                    ? detail : "route probe returned no renderable triangles or curves";
+            }
+        }
+        snprintf(preflight.diagnostics, sizeof(preflight.diagnostics),
+                 "native 3D route not ready: %s", reason);
         ray_tracing_render_headless_write_progress_and_job_status(request->progress_path,
                                       request,
                                       "failed",
@@ -625,6 +637,19 @@ static int run_preflight(const RayTracingAgentRenderRequest *request,
                     ? (void *)request : compound_ingestion.active ? &compound_ingestion : NULL);
         }
     }
+    if (runtime_spectral_rows.end && preflight.prepared_frame) {
+        const RuntimeSpectralSurfacePathConfig *p = frame.spectralFrame ?
+            &frame.spectralFrame->profile.surface_path : NULL;
+        if (!p || !p->enabled || !p->linear_components || p->sample_grid[0] ||
+            p->deposited_xyz || p->caustic_passes || p->probe_count || p->sample_audit_enabled ||
+            evaluated_scene.snapshot.has_sequence || !RuntimeSpectralTransport_IsSurfacePath(&frame)) {
+            RuntimeNative3DPreparedFrame_Free(&frame);
+            preflight.prepared_frame = false;
+            snprintf(preflight.diagnostics,sizeof(preflight.diagnostics),"unsupported row film profile");
+            *out_preflight=preflight;
+            return 4;
+        }
+    }
     if (preflight.prepared_frame && spectral && frame.spectralFrame) {
         (void)RuntimeSpectralTransport_Capture(&frame,false,&preflight.spectral_transport);
     }
@@ -665,7 +690,7 @@ static int run_preflight(const RayTracingAgentRenderRequest *request,
              triangle_index < frame.scene.triangleMesh.triangleCount;
              ++triangle_index) {
             const RuntimeTriangle3D* triangle =
-                &frame.scene.triangleMesh.triangles[triangle_index];
+                RUNTIME_FACE_AT(&frame.scene.triangleMesh, triangle_index);
             if (!triangle->hasRegionMaterial) continue;
             preflight.procedural_solid_material_bound_triangles += 1;
             if (triangle->regionMaterialId >= 0 &&
@@ -1237,6 +1262,7 @@ static int run_cli(int argc, char **argv, RayTracingAgentRenderRequest *request,
     bool render_mode = false;
     bool photon_capture = false;
     const char* photon_path_ids = NULL;
+    bool compact = false;
     bool summary_file_only = false;
     char diagnostics[256] = {0};
     int run_code = 0;
@@ -1256,6 +1282,17 @@ static int run_cli(int argc, char **argv, RayTracingAgentRenderRequest *request,
             summary_override = argv[++i];
         } else if (strcmp(argv[i], "--summary-file-only") == 0) {
             summary_file_only = true;
+        } else if (!strcmp(argv[i], "--film-rows") && i+2 < argc && !runtime_spectral_rows.end) {
+            int edge[2];
+            for (int j=0; j<2; ++j) {
+                const char *v=argv[++i];
+                if (!*v || strlen(v)>4 || strspn(v,"0123456789")!=strlen(v)) return 2;
+                edge[j]=(int)strtol(v,NULL,10);
+            }
+            if (edge[0]>=edge[1]) return 2;
+            runtime_spectral_rows=(RuntimeSpectralRows){edge[0],edge[1]};
+        } else if (!compact && strcmp(argv[i], "--compact-geometry") == 0) {
+            compact = true;
         } else if (strcmp(argv[i], "--job-id") == 0 && i + 1 < argc) {
             job_id = argv[++i];
         } else if (strcmp(argv[i], "--job-status") == 0 && i + 1 < argc) {
@@ -1277,10 +1314,12 @@ static int run_cli(int argc, char **argv, RayTracingAgentRenderRequest *request,
         }
     }
 
+    if (compact && (studio_context || shutter_request_path || photon_capture)) return 2;
     if ((photon_capture && render_mode) || (photon_path_ids && !photon_capture)) {
         fprintf(stderr, "photon diagnostics require preparation-only mode\n");
         return 2;
     }
+    if (runtime_spectral_rows.end && (shutter_request_path || studio_context || photon_capture)) return 2;
     if (shutter_request_path) {
         if (request_path || summary_override || summary_file_only || job_id || job_status_path || photon_capture) {
             fprintf(stderr, "shutter requests use local preflight or render and an exposure receipt\n");
@@ -1323,12 +1362,28 @@ static int run_cli(int argc, char **argv, RayTracingAgentRenderRequest *request,
             (void)setenv("RAY_TRACING_REQUEST_SHA256", request_sha256, 0);
         }
     }
+    if (runtime_spectral_rows.end && (runtime_spectral_rows.end>request->height ||
+        request->integrator_3d!=RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL ||
+        !RayTracingHeadlessSpectral_IsOrdinary(request) || request->frame_count!=1 ||
+        request->temporal_frames!=1 || request->volume_enabled || request->overwrite || request->resource_max_workers>1 ||
+        getenv("OPTIC_V3_FILM") || (request->has_denoise_enabled_override && request->denoise_enabled_override))) {
+        fprintf(stderr,"unsupported film rows request\n");
+        return 2;
+    }
     if (summary_override && summary_override[0]) {
         snprintf(request->summary_path, sizeof(request->summary_path), "%s", summary_override);
     }
     if (summary_file_only && request->summary_path[0] == '\0') {
         fprintf(stderr,
                 "ray_tracing_render_headless: --summary-file-only requires a resolved summary path\n");
+        return 2;
+    }
+    const bool eligible_geometry = (
+        !studio_context && request->frame_count == 1 && request->temporal_frames == 1 &&
+        request->integrator_3d == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL &&
+        RayTracingHeadlessSpectral_IsOrdinary(request));
+    if (compact && (!eligible_geometry || request->volume_enabled)) {
+        fprintf(stderr, "compact geometry requires one ordinary standalone spectral mesh still\n");
         return 2;
     }
     if (photon_capture &&
@@ -1347,10 +1402,11 @@ static int run_cli(int argc, char **argv, RayTracingAgentRenderRequest *request,
 
     const bool previous_one_shot = ray_tracing_runtime_mesh_assets_set_one_shot(
         !studio_context && request->frame_count == 1 && request->temporal_frames == 1);
-    const bool previous_geometry_mode = runtime_native_3d_set_single_frame_geometry(
-        !studio_context && request->frame_count == 1 && request->temporal_frames == 1 &&
-        request->integrator_3d == RAY_TRACING_3D_INTEGRATOR_DISNEY_V3_SPECTRAL &&
-        RayTracingHeadlessSpectral_IsOrdinary(request));
+    const bool previous_geometry_mode = runtime_native_3d_set_single_frame_geometry(eligible_geometry);
+    RayTracingCompactGeometry proof = {0};
+    RayTracingCompactGeometry *previous_receipt = ray_tracing_compact_receipt;
+    ray_tracing_compact_receipt = compact ? &proof : NULL;
+    const bool previous_indexed = RuntimeMeshBLASCache3D_SetIndexed(compact);
     run_code = render_mode
                    ? run_render(request,
                                 preflight,
@@ -1362,6 +1418,11 @@ static int run_cli(int argc, char **argv, RayTracingAgentRenderRequest *request,
                                    job_status_path,
                                    job_id,
                                    request_path);
+    RuntimeMeshBLASCache3D_SetIndexed(previous_indexed);
+    if (compact && !run_code && proof.prepares != (render_mode ? 2 : 1)) {
+        snprintf(preflight->diagnostics, sizeof(preflight->diagnostics), "missing compact geometry proof");
+        run_code = 7;
+    }
     runtime_native_3d_set_single_frame_geometry(previous_geometry_mode);
     ray_tracing_runtime_mesh_assets_set_one_shot(previous_one_shot);
     if (!ray_tracing_headless_photon_capture_end()) {
@@ -1379,7 +1440,9 @@ static int run_cli(int argc, char **argv, RayTracingAgentRenderRequest *request,
                                                               request,
                                                               preflight,
                                                               run_code);
-    if (!ray_tracing_render_headless_write_summary_file(request->summary_path, request, preflight)) {
+    bool saved = ray_tracing_render_headless_write_summary_file(request->summary_path, request, preflight);
+    ray_tracing_compact_receipt = previous_receipt;
+    if (!saved) {
         fprintf(stderr,
                 "ray_tracing_render_headless: failed to write summary %s\n",
                 request->summary_path);
